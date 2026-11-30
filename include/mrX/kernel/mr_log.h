@@ -64,7 +64,7 @@ mr_uint32_t mr_log_mask(void);
 
 /* Log format macro definition */
 #define __MR_LOG_FORMAT(_level, _fmt)                                          \
-    (" [" _level "/" MR_LOG_TAG "] " _fmt "\r\n")
+    (" [" _level "/" MR_LOG_TAG "] " _fmt "\n")
 #define __MR_LOG_0(_level, _level_str, _fmt)                                   \
     mr_log((_level), __MR_LOG_FORMAT(_level_str, _fmt))
 #define __MR_LOG_1(_level, _level_str, _fmt, ...)                              \

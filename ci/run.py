@@ -301,6 +301,9 @@ def main() -> int:
         srcs = collect_sources([rpc_idl_c], target)
         inc_dirs = [gen_inc, ROOT / "include"]
         cflags = list(target.cflags)
+        picolibc_inc = Path("/usr/lib/picolibc/riscv64-unknown-elf/include")
+        if target.name == "riscv32" and picolibc_inc.is_dir():
+            cflags.extend(["-isystem", str(picolibc_inc)])
         use_pthread = args.pthread and not target.baremetal
         if use_pthread:
             cflags.append("-DMR_USE_TEST_PTHREAD")

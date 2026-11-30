@@ -92,8 +92,11 @@ jobs:
           $toolchain = Join-Path $env:MSYS2_LOCATION '${{ matrix.bin_dir }}'
           $compiler = Get-Item -LiteralPath (Join-Path $toolchain 'gcc.exe')
           $env:PATH = "$toolchain;$env:PATH"
-          $extra = if ('${{ matrix.coverage }}' -eq 'true') { @('--coverage') } else { @() }
-          python ci/run.py --skip-scripts --target ${{ matrix.target }} --config ${{ matrix.config }} --build-dir build/ci/${{ matrix.name }} --cc $compiler.FullName @extra
+          if ('${{ matrix.coverage }}' -eq 'true') {
+            python ci/run.py --skip-scripts --target ${{ matrix.target }} --config ${{ matrix.config }} --build-dir build/ci/${{ matrix.name }} --cc $compiler.FullName --coverage
+          } else {
+            python ci/run.py --skip-scripts --target ${{ matrix.target }} --config ${{ matrix.config }} --build-dir build/ci/${{ matrix.name }} --cc $compiler.FullName
+          }
 
       - name: Upload C coverage report
         if: matrix.coverage
@@ -114,19 +117,19 @@ jobs:
           - name: arm-none-eabi-full
             target: arm-none-eabi
             config: ci/baremetal_test.config
-            apt_packages: gcc-arm-none-eabi binutils-arm-none-eabi
+            apt_packages: gcc-arm-none-eabi binutils-arm-none-eabi libnewlib-arm-none-eabi
           - name: arm-none-eabi-minimal
             target: arm-none-eabi
             config: ci/baremetal_minimal.config
-            apt_packages: gcc-arm-none-eabi binutils-arm-none-eabi
+            apt_packages: gcc-arm-none-eabi binutils-arm-none-eabi libnewlib-arm-none-eabi
           - name: arm-none-eabi-extra
             target: arm-none-eabi
             config: ci/baremetal_extra.config
-            apt_packages: gcc-arm-none-eabi binutils-arm-none-eabi
+            apt_packages: gcc-arm-none-eabi binutils-arm-none-eabi libnewlib-arm-none-eabi
           - name: riscv32-full
             target: riscv32
             config: ci/baremetal_test.config
-            apt_packages: gcc-riscv64-unknown-elf binutils-riscv64-unknown-elf
+            apt_packages: gcc-riscv64-unknown-elf binutils-riscv64-unknown-elf picolibc-riscv64-unknown-elf
     steps:
       - name: Checkout
         uses: actions/checkout@v4
