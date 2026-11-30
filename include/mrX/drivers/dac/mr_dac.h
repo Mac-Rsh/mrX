@@ -519,7 +519,7 @@ MR_INLINE mr_int64_t mr_dac_volt2raw(mr_int32_t ref_mv, mr_uint8_t resolution,
                                      mr_f32_t volt) {
     /* Convert to raw */
     return mr_dac_millivolt2raw(ref_mv, resolution,
-                                (mr_int64_t)(volt * 1000.0f));
+                                (mr_int64_t)(volt * 1000.0f + (volt >= 0.0f ? 0.5f : -0.5f)));
 }
 
 /**

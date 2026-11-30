@@ -153,11 +153,11 @@ MR_TEST(printf, truncation_boundary) {
 MR_TEST(printf, pointer_format) {
     int local;
 
-    /* Default pointer format is "0x" plus 16 hex digits on x64, so the
-     * emitted length is 18 regardless of the pointer value
+    /* Default pointer format is "0x" plus 2*sizeof(void*) hex digits, so the
+     * emitted length is 10 on 32-bit and 18 on 64-bit regardless of value
      */
-    MR_TEST_ASSERT_EQ_INT(mr_printf("%p", MR_NULL), 18);
-    MR_TEST_ASSERT_EQ_INT(mr_printf("%p", (void *)&local), 18);
+    MR_TEST_ASSERT_EQ_INT(mr_printf("%p", MR_NULL), (int)(2 + sizeof(void *) * 2));
+    MR_TEST_ASSERT_EQ_INT(mr_printf("%p", (void *)&local), (int)(2 + sizeof(void *) * 2));
 }
 
 MR_TEST(printf, char_and_bases) {

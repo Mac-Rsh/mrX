@@ -265,12 +265,12 @@ MR_TEST(slab, repeated_free) {
 }
 
 MR_TEST(slab, unaligned_map) {
-    mr_uint8_t raw[sizeof(mr_atomic_t) * 2U + 1U];
+    mr_atomic_t raw[3];
     mr_uint8_t buf[64];
     mr_slab_t slab;
     mr_uint32_t num;
 
-    num = mr_slab_init(&slab, raw + 1, sizeof(mr_atomic_t) * 2U, buf, 8, 8);
+    num = mr_slab_init(&slab, (mr_uint8_t *)raw + 1, sizeof(mr_atomic_t) * 2U, buf, 8, 8);
     MR_TEST_ASSERT_EQ_UINT(num, 0);
 }
 

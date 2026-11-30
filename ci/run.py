@@ -380,7 +380,7 @@ def main() -> int:
                     "--cobertura", str(build_dir / "coverage.xml"),
                 ])
                 if gcov_bin:
-                    gcovr_cmd.extend(["--gcov-executable", gcov_bin])
+                    gcovr_cmd.extend(["--gcov-executable", gcov_bin.replace("\\", "/")])
                 run_cmd(gcovr_cmd, env=env)
         else:
             print(f"\n=== [4/4] Cross-compile output summary ({target.name}) ===", flush=True)
