@@ -311,12 +311,14 @@ static mr_err_t adc_channel_configure(const mr_driver_t *drv,
         return -MR_ENOSYS;
     }
 
-    /* Lock */
+    /* Disable interrupt */
     mask = mr_port_irq_disable();
 
     /* Check stream state */
 #if defined(ADC_USE_STREAM)
-    if ((priv->stream.drv != MR_NULL) && !priv->stream.complete) {
+    if ((priv->stream.drv != MR_NULL) && (!priv->stream.complete)) {
+
+        /* Enable interrupt */
         mr_port_irq_enable(mask);
         return -MR_EBUSY;
     }
@@ -324,6 +326,8 @@ static mr_err_t adc_channel_configure(const mr_driver_t *drv,
 
     /* Check ADC state */
     if (priv->busy) {
+
+        /* Enable interrupt */
         mr_port_irq_enable(mask);
         return -MR_EBUSY;
     }
@@ -331,7 +335,7 @@ static mr_err_t adc_channel_configure(const mr_driver_t *drv,
     /* Save channel gain */
     priv->gain[channel] = config->gain;
 
-    /* Unlock */
+    /* Enable interrupt */
     mr_port_irq_enable(mask);
 #else
     if (config->gain != MR_ADC_GAIN_1) {
@@ -385,12 +389,14 @@ static mr_ssize_t adc_read(const mr_driver_t *drv, mr_adc_seq_t *seq) {
         return 0;
     }
 
-    /* Lock */
+    /* Disable interrupt */
     mask = mr_port_irq_disable();
 
     /* Check stream state */
 #if defined(ADC_USE_STREAM)
-    if ((priv->stream.drv != MR_NULL) && !priv->stream.complete) {
+    if ((priv->stream.drv != MR_NULL) && (!priv->stream.complete)) {
+
+        /* Enable interrupt */
         mr_port_irq_enable(mask);
         return -MR_EBUSY;
     }
@@ -398,6 +404,8 @@ static mr_ssize_t adc_read(const mr_driver_t *drv, mr_adc_seq_t *seq) {
 
     /* Check ADC state */
     if (priv->busy) {
+
+        /* Enable interrupt */
         mr_port_irq_enable(mask);
         return -MR_EBUSY;
     }
@@ -405,7 +413,7 @@ static mr_ssize_t adc_read(const mr_driver_t *drv, mr_adc_seq_t *seq) {
     /* Mark ADC busy */
     priv->busy = MR_TRUE;
 
-    /* Unlock */
+    /* Enable interrupt */
     mr_port_irq_enable(mask);
 
 #if defined(ADC_PGA) && defined(ADC_BUFEN)
@@ -414,8 +422,12 @@ static mr_ssize_t adc_read(const mr_driver_t *drv, mr_adc_seq_t *seq) {
         for (channel = 0U; channel < 16U; channel++) {
             if (((seq->channels & (1U << channel)) != 0U)
                 && (priv->gain[channel] != MR_ADC_GAIN_1)) {
+                /* Disable interrupt */
                 mask = mr_port_irq_disable();
+
                 priv->busy = MR_FALSE;
+
+                /* Enable interrupt */
                 mr_port_irq_enable(mask);
                 return -MR_ENOSYS;
             }
@@ -450,9 +462,13 @@ static mr_ssize_t adc_read(const mr_driver_t *drv, mr_adc_seq_t *seq) {
         }
     }
 
-    /* Mark ADC idle */
+    /* Disable interrupt */
     mask = mr_port_irq_disable();
+
+    /* Mark ADC idle */
     priv->busy = MR_FALSE;
+
+    /* Enable interrupt */
     mr_port_irq_enable(mask);
     return (bytes != 0U) ? (mr_ssize_t)bytes : ret;
 }
@@ -605,11 +621,13 @@ static void adc_dma_event(mr_waiter_t *waiter, void *param,
     MR_IGNORE(waiter);
     MR_IGNORE(data);
 
-    /* Lock */
+    /* Disable interrupt */
     mask = mr_port_irq_disable();
 
     /* Check stream state */
     if ((priv->stream.drv == MR_NULL) || priv->stream.complete) {
+
+        /* Enable interrupt */
         mr_port_irq_enable(mask);
         return;
     }
@@ -640,7 +658,7 @@ static void adc_dma_event(mr_waiter_t *waiter, void *param,
         mr_adc_event_raise(priv->stream.drv, events);
     }
 
-    /* Unlock */
+    /* Enable interrupt */
     mr_port_irq_enable(mask);
 }
 
@@ -676,18 +694,22 @@ static mr_err_t adc_stream_start(const mr_driver_t *drv, mr_adc_seq_t *seq,
         return -MR_ENOSYS;
     }
 
-    /* Lock */
+    /* Disable interrupt */
     mask = mr_port_irq_disable();
 
     /* Check stream state */
     if (priv->busy || ((priv->stream.drv != MR_NULL)
-                      && !priv->stream.complete)) {
+                      && (!priv->stream.complete))) {
+
+        /* Enable interrupt */
         mr_port_irq_enable(mask);
         return -MR_EBUSY;
     }
 #if defined(ADC_PGA) && defined(ADC_BUFEN)
     /* Check gain configuration */
     if (!adc_stream_gain_supported(priv, seq)) {
+
+        /* Enable interrupt */
         mr_port_irq_enable(mask);
         return -MR_ENOSYS;
     }
@@ -698,6 +720,8 @@ static mr_err_t adc_stream_start(const mr_driver_t *drv, mr_adc_seq_t *seq,
     if (ret == 0) {
         priv->busy = MR_TRUE;
     }
+
+    /* Enable interrupt */
     mr_port_irq_enable(mask);
     if (ret != 0) {
         return ret;
@@ -709,8 +733,9 @@ static mr_err_t adc_stream_start(const mr_driver_t *drv, mr_adc_seq_t *seq,
         adc_internal_enable(priv->adc, seq->channels);
     }
 
-    /* Lock */
+    /* Disable interrupt */
     mask = mr_port_irq_disable();
+
     if (ret == 0) {
         /* Start stream */
         adc_stream_sequence(priv->adc, seq->channels, seq->oversample, count);
@@ -735,7 +760,7 @@ static mr_err_t adc_stream_start(const mr_driver_t *drv, mr_adc_seq_t *seq,
     /* Mark ADC idle */
     priv->busy = MR_FALSE;
 
-    /* Unlock */
+    /* Enable interrupt */
     mr_port_irq_enable(mask);
     return ret;
 }
@@ -745,22 +770,24 @@ static mr_err_t adc_stream_stop(const mr_driver_t *drv) {
     mr_err_t ret;
     int mask;
 
-    /* Lock */
+    /* Disable interrupt */
     mask = mr_port_irq_disable();
 
     /* Check ADC state */
     if (priv->busy) {
+
+        /* Enable interrupt */
         mr_port_irq_enable(mask);
         return -MR_EBUSY;
     }
 
     /* Stop stream */
-    if ((priv->stream.drv != MR_NULL) && !priv->stream.complete) {
+    if ((priv->stream.drv != MR_NULL) && (!priv->stream.complete)) {
         adc_stream_quiesce(priv);
     }
     ret = adc_dma_stop(&priv->stream);
 
-    /* Unlock */
+    /* Enable interrupt */
     mr_port_irq_enable(mask);
     return ret;
 }
@@ -769,9 +796,13 @@ static mr_err_t adc_stream_is_busy(const mr_driver_t *drv, mr_bool_t *busy) {
     adc_priv_t *priv = MR_DRIVER_PRIV(drv);
     int mask;
 
-    /* Get stream state */
+    /* Disable interrupt */
     mask = mr_port_irq_disable();
-    *busy = (priv->stream.drv != MR_NULL) && !priv->stream.complete;
+
+    /* Get stream state */
+    *busy = (priv->stream.drv != MR_NULL) && (!priv->stream.complete);
+
+    /* Enable interrupt */
     mr_port_irq_enable(mask);
     return 0;
 }
@@ -804,7 +835,7 @@ static mr_err_t adc_event_control(const mr_driver_t *drv, mr_uint32_t events,
         return -MR_ENOSYS;
     }
 
-    /* Lock */
+    /* Disable interrupt */
     mask = mr_port_irq_disable();
 
     /* Update event mask */
@@ -814,7 +845,7 @@ static mr_err_t adc_event_control(const mr_driver_t *drv, mr_uint32_t events,
         priv->stream.events &= ~events;
     }
 
-    /* Unlock */
+    /* Enable interrupt */
     mr_port_irq_enable(mask);
     return 0;
 }
@@ -888,18 +919,26 @@ static mr_err_t adc_injected_start(const mr_driver_t *drv, mr_adc_seq_t *seq,
     }
 
     /* Hold ADC ownership during initialization and through the last frame */
+    /* Disable interrupt */
     mask = mr_port_irq_disable();
+
     if (priv->busy) {
+
+        /* Enable interrupt */
         mr_port_irq_enable(mask);
         return -MR_EBUSY;
     }
 #if defined(ADC_PGA) && defined(ADC_BUFEN)
     if (!adc_stream_gain_supported(priv, seq)) {
+
+        /* Enable interrupt */
         mr_port_irq_enable(mask);
         return -MR_ENOSYS;
     }
 #endif /* defined(ADC_PGA) && defined(ADC_BUFEN) */
     priv->busy = MR_TRUE;
+
+    /* Enable interrupt */
     mr_port_irq_enable(mask);
 
     ret = adc_initialize(priv);
@@ -909,7 +948,9 @@ static mr_err_t adc_injected_start(const mr_driver_t *drv, mr_adc_seq_t *seq,
     }
 
     /* Publish the buffer and enable the IRQ before arming external triggers */
+    /* Disable interrupt */
     mask = mr_port_irq_disable();
+
     if (ret == 0) {
         stream->drv = (mr_driver_t *)drv;
         stream->buf = seq->buf;
@@ -926,6 +967,8 @@ static mr_err_t adc_injected_start(const mr_driver_t *drv, mr_adc_seq_t *seq,
     } else {
         priv->busy = MR_FALSE;
     }
+
+    /* Enable interrupt */
     mr_port_irq_enable(mask);
     return ret;
 }
@@ -934,13 +977,20 @@ static mr_err_t adc_injected_stop(const mr_driver_t *drv) {
     adc_priv_t *priv = MR_DRIVER_PRIV(drv);
     int mask;
 
+    /* Disable interrupt */
     mask = mr_port_irq_disable();
+
+    /* Stop the injected stream */
     if (priv->injected.buf != MR_NULL) {
         adc_injected_quiesce(priv);
     } else if (priv->busy) {
+
+        /* Enable interrupt */
         mr_port_irq_enable(mask);
         return -MR_EBUSY;
     }
+
+    /* Enable interrupt */
     mr_port_irq_enable(mask);
     return 0;
 }
@@ -949,8 +999,13 @@ static mr_err_t adc_injected_is_busy(const mr_driver_t *drv, mr_bool_t *busy) {
     const adc_priv_t *priv = MR_DRIVER_PRIV(drv);
     int mask;
 
+    /* Disable interrupt */
     mask = mr_port_irq_disable();
+
+    /* Get stream state */
     *busy = priv->injected.buf != MR_NULL;
+
+    /* Enable interrupt */
     mr_port_irq_enable(mask);
     return 0;
 }
@@ -959,8 +1014,13 @@ static mr_err_t adc_injected_offset(const mr_driver_t *drv, mr_size_t *offset) {
     const adc_priv_t *priv = MR_DRIVER_PRIV(drv);
     int mask;
 
+    /* Disable interrupt */
     mask = mr_port_irq_disable();
+
+    /* Get stream offset */
     *offset = priv->injected.offset;
+
+    /* Enable interrupt */
     mr_port_irq_enable(mask);
     return 0;
 }
@@ -971,17 +1031,23 @@ static mr_err_t adc_injected_event_control(const mr_driver_t *drv,
     adc_priv_t *priv = MR_DRIVER_PRIV(drv);
     int mask;
 
+    /* Check parameter */
     if ((events == 0U) || ((events & ~ADC_INJECTED_EVENTS) != 0U)) {
         return -MR_EINVAL;
     }
 
     /* JEOC must remain enabled to move samples even with no subscriptions */
+    /* Disable interrupt */
     mask = mr_port_irq_disable();
+
+    /* Update event mask */
     if (enable) {
         priv->injected.events |= events;
     } else {
         priv->injected.events &= ~events;
     }
+
+    /* Enable interrupt */
     mr_port_irq_enable(mask);
     return 0;
 }
@@ -998,14 +1064,24 @@ MR_UNUSED static void adc_injected_irq(adc_priv_t *priv) {
 
     stream = &priv->injected;
     adc = priv->adc;
+
+    /* Disable interrupt */
     mask = mr_port_irq_disable();
+
+    /* Check stream state */
     if ((stream->buf == MR_NULL) || ((adc->STATR & ADC_JEOC) == 0U)) {
+
+        /* Enable interrupt */
         mr_port_irq_enable(mask);
         return;
     }
+
+    /* Stop the stream for an unusable driver */
     drv = stream->drv;
     if (!mr_driver_is_ready(drv)) {
         adc_injected_quiesce(priv);
+
+        /* Enable interrupt */
         mr_port_irq_enable(mask);
         return;
     }
@@ -1038,6 +1114,8 @@ MR_UNUSED static void adc_injected_irq(adc_priv_t *priv) {
     if ((events != 0U) && MR_OBJECT_IS_INITED(&data->event)) {
         mr_adc_event_raise(drv, events);
     }
+
+    /* Enable interrupt */
     mr_port_irq_enable(mask);
 }
 
@@ -1054,19 +1132,7 @@ MR_UNUSED static const mr_adc_ops_t __adc_injected_ops = {
 };
 #endif /* defined(ADC_USE_INJECTED_STREAM) */
 
-/* Instance install */
-#define CH32_HT_ADC_INSTALL(_id, _ops)                                         \
-    extern void MR_HT_DRIVER_PROP(_id, wch_clken)(void);                       \
-    static adc_priv_t MR_CAT(__adc_priv_, _id) = {                             \
-        .adc = MR_HT_DRIVER_PROP(_id, wch_adcx),                               \
-        .clk_enable = MR_HT_DRIVER_PROP(_id, wch_clken),                       \
-        .ref = MR_HT_DRIVER_PROP_OR(_id, wch_ref, MR_ADC_REF_VDD_1),           \
-        __CH32_HT_ADC_STREAM(_id)                                              \
-        __CH32_HT_ADC_INJECTED_STREAM(_id)                                     \
-    };                                                                         \
-    __CH32_HT_ADC_INJECTED_IRQ(_id)                                            \
-    MR_HT_ADC_INSTALL(_id, &MR_CAT(__adc_priv_, _id),                          \
-                      __CH32_HT_ADC_OPS(_id, _ops))
+/* Instance install helpers */
 #if defined(ADC_USE_STREAM)
 #define __CH32_HT_ADC_STREAM(_id)                                              \
     .stream = {                                                                \
@@ -1095,8 +1161,22 @@ MR_UNUSED static const mr_adc_ops_t __adc_injected_ops = {
 #else
 #define __CH32_HT_ADC_INJECTED_STREAM(_id)
 #define __CH32_HT_ADC_INJECTED_IRQ(_id)
-#define __CH32_HT_ADC_OPS(_id, _ops)     (_ops)
+#define __CH32_HT_ADC_OPS(_id, _ops)    (_ops)
 #endif /* defined(ADC_USE_INJECTED_STREAM) */
+
+/* Instance install */
+#define CH32_HT_ADC_INSTALL(_id, _ops)                                         \
+    extern void MR_HT_DRIVER_PROP(_id, wch_clken)(void);                       \
+    static adc_priv_t MR_CAT(__adc_priv_, _id) = {                             \
+        .adc = MR_HT_DRIVER_PROP(_id, wch_adcx),                               \
+        .clk_enable = MR_HT_DRIVER_PROP(_id, wch_clken),                       \
+        .ref = MR_HT_DRIVER_PROP_OR(_id, wch_ref, MR_ADC_REF_VDD_1),           \
+        __CH32_HT_ADC_STREAM(_id)                                              \
+        __CH32_HT_ADC_INJECTED_STREAM(_id)                                     \
+    };                                                                         \
+    __CH32_HT_ADC_INJECTED_IRQ(_id)                                            \
+    MR_HT_ADC_INSTALL(_id, &MR_CAT(__adc_priv_, _id),                          \
+                      __CH32_HT_ADC_OPS(_id, _ops))
 MR_HT_DRIVER_FOREACH(CH32_HT_ADC_INSTALL, &__adc_ops);
 #endif /* MR_HT_HAS_DRIVER() */
 #endif /* defined(MR_USE_DRIVER_ADC) */

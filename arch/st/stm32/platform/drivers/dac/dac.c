@@ -263,6 +263,7 @@ static mr_err_t dac_gpio_configure(dac_priv_t *priv, mr_uint32_t channel) {
     return mr_gpio_configure(channel_data->gpio.drv, channel_data->gpio.pin,
                              &gpio_config);
 }
+
 static mr_err_t dac_configure_hw_channel(dac_priv_t *priv, mr_uint32_t channel,
                                          uint32_t trigger) {
     DAC_ChannelConfTypeDef dac_config;
@@ -364,9 +365,12 @@ static mr_err_t dac_sample_format(mr_uint8_t resolution,
 
 static mr_uint16_t dac_sample_get(const void *buf, mr_size_t index,
                                   mr_uint8_t sample_size) {
+    /* Get an 8-bit sample */
     if (sample_size == sizeof(mr_uint8_t)) {
         return ((const mr_uint8_t *)buf)[index];
     }
+
+    /* Get a 16-bit sample */
     return ((const mr_uint16_t *)buf)[index];
 }
 
@@ -584,6 +588,7 @@ static volatile uint32_t *dac_dhr(DAC_TypeDef *instance, uint32_t channel,
 #endif /* defined(DAC_USE_DMA) */
 
 static void dac_stream_notify(dac_stream_t *stream, mr_wait_event_t events) {
+    /* Check stream event */
     if (events == 0U) {
         return;
     }
@@ -768,7 +773,7 @@ static mr_err_t dac_stream_start(const mr_driver_t *drv, mr_dac_seq_t *seq,
     if (!stream->trigger_valid) {
         return -MR_ENODEV;
     }
-    if (!config->circular && !stream->irq_valid) {
+    if ((!config->circular) && (!stream->irq_valid)) {
         return -MR_ENODEV;
     }
 
@@ -1061,7 +1066,7 @@ static mr_err_t dac_event_control(const mr_driver_t *drv, mr_uint32_t events,
     if (!enable && (stream->driver != MR_NULL)) {
         if (((events & MR_DAC_WAIT_STREAM_ERROR) != 0U)
             || (((events & MR_DAC_WAIT_STREAM_DONE) != 0U)
-                && !stream->circular)) {
+                && (!stream->circular))) {
             return -MR_EBUSY;
         }
     }
@@ -1115,32 +1120,7 @@ MR_UNUSED static void dac_irq(dac_priv_t *priv) {
 }
 #endif /* defined(DAC_USE_STREAM) */
 
-/* Instance install */
-#define ST_HT_DAC_INSTALL(_id, _ops)                                           \
-    static void MR_CAT(__dac_clk_enable_, _id)(void) {                         \
-        MR_HT_DRIVER_PROP(_id, st_clken)();                                    \
-    }                                                                          \
-    static const dac_channel_t MR_CAT(__dac_channel_, _id)[]                   \
-        = {MR_HT_DRIVER_PROP_ELEM_FOREACH(_id, st_channels,                    \
-                                          __ST_HT_DAC_CHANNEL_IMPL)};          \
-    static mr_dac_data_t MR_CAT(__dac_data_, _id) = MR_DAC_DATA_INIT(          \
-        MR_HT_DRIVER_PROP_OR(_id, ref_internal, 3300),                         \
-        (1UL << MR_HT_DRIVER_PROP_ELEM_NUM(_id, st_channels)) - 1U);           \
-    __ST_HT_DAC_DMA_INSTALL(_id)                                               \
-    static dac_priv_t MR_CAT(__dac_priv_, _id) = {                             \
-        .handle = {                                                            \
-            .Instance = MR_HT_DRIVER_PROP(_id, st_dacx),                       \
-        },                                                                     \
-        .clk_enable = MR_CAT(__dac_clk_enable_, _id),                          \
-        .channels = MR_CAT(__dac_channel_, _id),                               \
-        .channels_num = MR_HT_DRIVER_PROP_ELEM_NUM(_id, st_channels),          \
-        .ref = MR_HT_DRIVER_PROP_OR(_id, st_ref, MR_DAC_REF_INTERNAL),         \
-        __ST_HT_DAC_STREAM(_id)                                                \
-    };                                                                         \
-    __ST_HT_DAC_IRQ(_id)                                                       \
-    MR_HT_DRIVER_INSTALL(_id, MR_DRIVER_CLAZZES_STATIK(dac),                   \
-                         MR_DRIVER_TYPE_DAC, &MR_CAT(__dac_data_, _id),        \
-                         &MR_CAT(__dac_priv_, _id), _ops)
+/* Instance install helpers */
 #define __ST_HT_DAC_CHANNEL_IMPL(_elem, _node, _prop)                          \
     {                                                                          \
         .channel = MR_HT_NODE_PROP_ELEM(_node, _prop, _elem, 0),               \
@@ -1153,7 +1133,7 @@ MR_UNUSED static void dac_irq(dac_priv_t *priv) {
     }
 #if defined(DAC_USE_STREAM)
 #if defined(DAC_USE_DMA)
-#define __ST_HT_DAC_HAS_DMA(_id) MR_HT_DRIVER_HAS_PROP(_id, st_dma)
+#define __ST_HT_DAC_HAS_DMA(_id)        MR_HT_DRIVER_HAS_PROP(_id, st_dma)
 #define __ST_HT_DAC_DMA_INSTALL(_id)                                           \
     MR_MACRO_IF(__ST_HT_DAC_HAS_DMA(_id),                                      \
                 (static dac_dma_t MR_CAT(__dac_dma_, _id) = {                  \
@@ -1190,6 +1170,33 @@ MR_UNUSED static void dac_irq(dac_priv_t *priv) {
 #define __ST_HT_DAC_IRQ(_id)
 #define __ST_HT_DAC_STREAM(_id)
 #endif /* defined(DAC_USE_STREAM) */
+
+/* Instance install */
+#define ST_HT_DAC_INSTALL(_id, _ops)                                           \
+    static void MR_CAT(__dac_clk_enable_, _id)(void) {                         \
+        MR_HT_DRIVER_PROP(_id, st_clken)();                                    \
+    }                                                                          \
+    static const dac_channel_t MR_CAT(__dac_channel_, _id)[]                   \
+        = {MR_HT_DRIVER_PROP_ELEM_FOREACH(_id, st_channels,                    \
+                                          __ST_HT_DAC_CHANNEL_IMPL)};          \
+    static mr_dac_data_t MR_CAT(__dac_data_, _id) = MR_DAC_DATA_INIT(          \
+        MR_HT_DRIVER_PROP_OR(_id, ref_internal, 3300),                         \
+        (1UL << MR_HT_DRIVER_PROP_ELEM_NUM(_id, st_channels)) - 1U);           \
+    __ST_HT_DAC_DMA_INSTALL(_id)                                               \
+    static dac_priv_t MR_CAT(__dac_priv_, _id) = {                             \
+        .handle = {                                                            \
+            .Instance = MR_HT_DRIVER_PROP(_id, st_dacx),                       \
+        },                                                                     \
+        .clk_enable = MR_CAT(__dac_clk_enable_, _id),                          \
+        .channels = MR_CAT(__dac_channel_, _id),                               \
+        .channels_num = MR_HT_DRIVER_PROP_ELEM_NUM(_id, st_channels),          \
+        .ref = MR_HT_DRIVER_PROP_OR(_id, st_ref, MR_DAC_REF_INTERNAL),         \
+        __ST_HT_DAC_STREAM(_id)                                                \
+    };                                                                         \
+    __ST_HT_DAC_IRQ(_id)                                                       \
+    MR_HT_DRIVER_INSTALL(_id, MR_DRIVER_CLAZZES_STATIK(dac),                   \
+                         MR_DRIVER_TYPE_DAC, &MR_CAT(__dac_data_, _id),        \
+                         &MR_CAT(__dac_priv_, _id), _ops)
 MR_HT_DRIVER_FOREACH(ST_HT_DAC_INSTALL, &__dac_ops);
 #endif /* MR_HT_HAS_DRIVER() */
 #endif /* defined(MR_USE_DRIVER_DAC) */

@@ -151,8 +151,8 @@ static mr_err_t i2c_configure(const mr_driver_t *drv,
     }
     if ((config->clock_rate > 400000U)
         || ((config->clock_rate != 0U) && (config->role == MR_I2C_ROLE_SLAVE)
-            && ((priv->slave == MR_NULL) || !mr_ch32_irq_valid(priv->ev_irq)
-                || !mr_ch32_irq_valid(priv->er_irq)))) {
+            && ((priv->slave == MR_NULL) || (!mr_ch32_irq_valid(priv->ev_irq))
+                || (!mr_ch32_irq_valid(priv->er_irq))))) {
         return -MR_ENOSYS;
     }
 
@@ -163,8 +163,10 @@ static mr_err_t i2c_configure(const mr_driver_t *drv,
 
     ret = 0;
     if (config->clock_rate == 0U) {
-        /* Disable the current bus role */
+        /* Disable interrupt */
         mask = mr_port_irq_disable();
+
+        /* Disable current bus role */
         if (priv->config.clock_rate != 0U) {
             if (priv->config.role == MR_I2C_ROLE_SLAVE) {
                 i2c_slave_disable(priv);
@@ -173,6 +175,8 @@ static mr_err_t i2c_configure(const mr_driver_t *drv,
             }
         }
         priv->config = *config;
+
+        /* Enable interrupt */
         mr_port_irq_enable(mask);
         goto _exit;
     }
@@ -208,11 +212,16 @@ static mr_err_t i2c_configure(const mr_driver_t *drv,
     if (priv->config.clock_rate == 0U) {
         priv->prepare();
     }
+
+    /* Disable interrupt */
     mask = mr_port_irq_disable();
+
     /* Read STAR2 before STAR1 to avoid acknowledging a pending slave ADDR */
     if ((priv->config.clock_rate != 0U)
         && ((priv->instance->STAR2 & I2C_STAR2_BUSY) != 0U)) {
         ret = -MR_EBUSY;
+
+        /* Enable interrupt */
         mr_port_irq_enable(mask);
         goto _exit;
     }
@@ -240,6 +249,8 @@ static mr_err_t i2c_configure(const mr_driver_t *drv,
                      priv->slave->tx_size, 1U);
         i2c_slave_enable(priv);
     }
+
+    /* Enable interrupt */
     mr_port_irq_enable(mask);
 
 _exit:
@@ -253,13 +264,13 @@ static mr_err_t i2c_configuration(const mr_driver_t *drv,
     i2c_priv_t *priv = MR_DRIVER_PRIV(drv);
     int mask;
 
-    /* Lock */
+    /* Disable interrupt */
     mask = mr_port_irq_disable();
 
     /* Get I2C configuration */
     *config = priv->config;
 
-    /* Unlock */
+    /* Enable interrupt */
     mr_port_irq_enable(mask);
     return 0;
 }
@@ -344,7 +355,7 @@ static mr_err_t i2c_address(const i2c_priv_t *priv, const mr_i2c_msg_t *msg,
     }
     bus->DATAR = msg->addr & 0xffU;
     ret = i2c_wait(priv, I2C_STAR1_ADDR);
-    if ((ret != 0) || !read) {
+    if ((ret != 0) || (!read)) {
         return ret;
     }
 
@@ -394,7 +405,10 @@ static mr_err_t i2c_read(const i2c_priv_t *priv, const mr_i2c_msg_t *msg,
 
     /* Configure the short-read sequence while ADDR holds SCL low */
     bus = priv->instance;
+
+    /* Disable interrupt */
     mask = mr_port_irq_disable();
+
     if (msg->len == 1U) {
         bus->CTLR1 &= ~I2C_CTLR1_ACK;
         i2c_clear_addr(bus);
@@ -406,6 +420,8 @@ static mr_err_t i2c_read(const i2c_priv_t *priv, const mr_i2c_msg_t *msg,
     } else {
         i2c_clear_addr(bus);
     }
+
+    /* Enable interrupt */
     mr_port_irq_enable(mask);
 
     /* Read message bytes */
@@ -431,10 +447,14 @@ static mr_err_t i2c_read(const i2c_priv_t *priv, const mr_i2c_msg_t *msg,
             return ret;
         }
         /* Fetch the last two bytes with STOP armed */
+        /* Disable interrupt */
         mask = mr_port_irq_disable();
+
         bus->CTLR1 |= end;
         msg->buf[i++] = (mr_uint8_t)bus->DATAR;
         msg->buf[i] = (mr_uint8_t)bus->DATAR;
+
+        /* Enable interrupt */
         mr_port_irq_enable(mask);
         return 0;
     }
@@ -459,7 +479,7 @@ static mr_err_t i2c_validate(const mr_i2c_msg_t *msgs, mr_size_t num) {
         if (((msg->flags & (MR_I2C_MSG_STOP | MR_I2C_MSG_NOSTOP))
                 == (MR_I2C_MSG_STOP | MR_I2C_MSG_NOSTOP))
             || (msg->addr > ((msg->flags & MR_I2C_MSG_ADDR10) ? 1023U : 127U))
-            || ((msg->len != 0U) && !msg->buf)) {
+            || ((msg->len != 0U) && (!msg->buf))) {
             return -MR_EINVAL;
         }
         if (((msg->flags & MR_I2C_MSG_READ) && (msg->len == 0U))
@@ -505,7 +525,7 @@ static mr_ssize_t i2c_transfer(const mr_driver_t *drv, const mr_i2c_msg_t *msgs,
     /* Transfer messages */
     started = MR_FALSE;
     for (i = 0U; i < num; i++) {
-        if (!started && (bus->STAR2 & I2C_STAR2_BUSY)) {
+        if ((!started) && (bus->STAR2 & I2C_STAR2_BUSY)) {
             ret = -MR_EBUSY;
             goto _exit;
         }
@@ -561,11 +581,15 @@ static mr_ssize_t i2c_slave_read(const mr_driver_t *drv, void *buf,
         return -MR_EINVAL;
     }
 
-    /* Read slave FIFO */
+    /* Disable interrupt */
     mask = mr_port_irq_disable();
+
+    /* Read slave FIFO */
     count = i2c_slave_active(priv)
             ? (mr_ssize_t)mr_fifo_read(&priv->slave->rx, buf, size)
             : -MR_ENODEV;
+
+    /* Enable interrupt */
     mr_port_irq_enable(mask);
     return count;
 }
@@ -581,11 +605,15 @@ static mr_ssize_t i2c_slave_write(const mr_driver_t *drv, const void *buf,
         return -MR_EINVAL;
     }
 
-    /* Write slave FIFO */
+    /* Disable interrupt */
     mask = mr_port_irq_disable();
+
+    /* Write slave FIFO */
     count = i2c_slave_active(priv)
             ? (mr_ssize_t)mr_fifo_write(&priv->slave->tx, buf, size)
             : -MR_ENODEV;
+
+    /* Enable interrupt */
     mr_port_irq_enable(mask);
     return count;
 }
@@ -605,7 +633,7 @@ static mr_err_t i2c_event_control(const mr_driver_t *drv, mr_uint32_t events,
         return -MR_ENOSYS;
     }
 
-    /* Lock */
+    /* Disable interrupt */
     mask = mr_port_irq_disable();
 
     /* Update event mask */
@@ -615,7 +643,7 @@ static mr_err_t i2c_event_control(const mr_driver_t *drv, mr_uint32_t events,
         priv->slave->events &= ~events;
     }
 
-    /* Unlock */
+    /* Enable interrupt */
     mr_port_irq_enable(mask);
     return 0;
 }
@@ -630,17 +658,22 @@ MR_UNUSED static void i2c_slave_irq(mr_driver_t *drv) {
     mr_uint8_t byte;
     int mask;
 
-    /* Lock */
+    /* Disable interrupt */
     mask = mr_port_irq_disable();
 
     /* Check slave state */
     if (!i2c_slave_active(priv)) {
+
+        /* Enable interrupt */
         mr_port_irq_enable(mask);
         return;
     }
     data = MR_DRIVER_DATA(drv);
-    if (!mr_driver_is_ready(drv) || !MR_OBJECT_IS_INITED(&data->event)) {
+    if ((!mr_driver_is_ready(drv))
+        || (!MR_OBJECT_IS_INITED(&data->event))) {
         i2c_slave_disable(priv);
+
+        /* Enable interrupt */
         mr_port_irq_enable(mask);
         return;
     }
@@ -702,11 +735,11 @@ MR_UNUSED static void i2c_slave_irq(mr_driver_t *drv) {
         bus->DATAR = byte;
     }
 
-    /* Unlock */
+    /* Enable interrupt */
     mr_port_irq_enable(mask);
 }
 
-/* Instance install */
+/* Instance install helpers */
 #define __CH32_HT_I2C_SLAVE_RX_FIFO(_id)                                       \
     MR_HT_DRIVER_PROP_OR(_id, wch_slave_rx_fifo, I2C_SLAVE_FIFO_SIZE)
 #define __CH32_HT_I2C_SLAVE_TX_FIFO(_id)                                       \
@@ -734,6 +767,17 @@ MR_UNUSED static void i2c_slave_irq(mr_driver_t *drv) {
         (MR_MACRO_IF(MR_HT_DRIVER_HAS_PROP(_id, wch_er_irq_handler),           \
                      (&MR_CAT(__i2c_slave_, _id)), (MR_NULL))),                \
         (MR_NULL))
+#define __CH32_HT_I2C_IRQ(_id, _prop)                                          \
+    MR_MACRO_IF(MR_HT_DRIVER_HAS_PROP(_id, _prop),                             \
+                (MR_CH32_INTERRUPT void                                        \
+                     MR_HT_DRIVER_PROP(_id, _prop)(void) {                     \
+                     i2c_slave_irq(MR_HT_DRIVER_FIND(MR_HT_DRIVER(_id)));      \
+                 }),                                                           \
+                ())
+#define __CH32_HT_I2C_IRQ_NUMBER(_id, _prop)                                   \
+    MR_HT_DRIVER_PROP_OR(_id, _prop, I2C_NO_IRQ)
+
+/* Instance install */
 #define CH32_HT_I2C_INSTALL(_id, _ops)                                         \
     extern void MR_HT_DRIVER_PROP(_id, wch_prepare)(void);                     \
     __CH32_HT_I2C_SLAVE_DEFINE(_id)                                            \
@@ -750,15 +794,6 @@ MR_UNUSED static void i2c_slave_irq(mr_driver_t *drv) {
     __CH32_HT_I2C_IRQ(_id, wch_ev_irq_handler)                                 \
     __CH32_HT_I2C_IRQ(_id, wch_er_irq_handler)                                 \
     MR_HT_I2C_INSTALL(_id, &MR_CAT(__i2c_priv_, _id), _ops)
-#define __CH32_HT_I2C_IRQ(_id, _prop)                                          \
-    MR_MACRO_IF(MR_HT_DRIVER_HAS_PROP(_id, _prop),                             \
-                (MR_CH32_INTERRUPT void                                        \
-                     MR_HT_DRIVER_PROP(_id, _prop)(void) {                     \
-                     i2c_slave_irq(MR_HT_DRIVER_FIND(MR_HT_DRIVER(_id)));      \
-                 }),                                                           \
-                ())
-#define __CH32_HT_I2C_IRQ_NUMBER(_id, _prop)                                   \
-    MR_HT_DRIVER_PROP_OR(_id, _prop, I2C_NO_IRQ)
 MR_HT_DRIVER_FOREACH(CH32_HT_I2C_INSTALL, &__i2c_ops);
 
 #endif /* MR_HT_HAS_DRIVER() */

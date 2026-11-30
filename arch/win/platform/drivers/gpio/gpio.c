@@ -50,7 +50,7 @@ static void gpio_events_ensure_locked(mr_sim_gpio_t *sim) {
         return;
     }
     for (i = 0U; i < 32U; i++) {
-        (void)mr_waitable_init(&sim->events[i]);
+        mr_waitable_init(&sim->events[i]);
     }
     sim->events_inited = MR_TRUE;
 }
@@ -200,7 +200,7 @@ static mr_err_t gpio_event_control(const mr_driver_t *drv, mr_uint32_t pin,
     }
 
     state = mr_spinlock_lock_irqsave(&sim->lock);
-    if (enable && !gpio_mode_is_irq(sim->configs[pin].mode)) {
+    if (enable && (!gpio_mode_is_irq(sim->configs[pin].mode))) {
         mr_spinlock_unlock_irqrestore(&sim->lock, state);
         return -MR_EINVAL;
     }
@@ -220,9 +220,9 @@ static mr_bool_t gpio_should_trigger(mr_uint8_t mode, mr_uint8_t old_val,
                                      mr_uint8_t new_val) {
     switch (mode) {
     case MR_GPIO_MODE_IRQ_RISING:
-        return (!old_val && new_val) ? MR_TRUE : MR_FALSE;
+        return ((!old_val) && new_val) ? MR_TRUE : MR_FALSE;
     case MR_GPIO_MODE_IRQ_FALLING:
-        return (old_val && !new_val) ? MR_TRUE : MR_FALSE;
+        return (old_val && (!new_val)) ? MR_TRUE : MR_FALSE;
     case MR_GPIO_MODE_IRQ_EDGE:
         return (old_val != new_val) ? MR_TRUE : MR_FALSE;
     case MR_GPIO_MODE_IRQ_HIGH:
@@ -274,7 +274,7 @@ mr_err_t mr_sim_gpio_set(mr_driver_t *drv, mr_uint32_t pin, mr_uint8_t value) {
 
     gp_data = (mr_gpio_data_t *)MR_DRIVER_DATA(drv);
     sim = (mr_sim_gpio_t *)MR_DRIVER_PRIV(drv);
-    if ((!gp_data) || (!sim) || !(gp_data->exist_mask & (1U << pin))) {
+    if ((!gp_data) || (!sim) || (!(gp_data->exist_mask & (1U << pin)))) {
         return -MR_EINVAL;
     }
 
@@ -306,7 +306,7 @@ mr_err_t mr_sim_gpio_get(mr_driver_t *drv, mr_uint32_t pin, mr_uint8_t *value) {
         return -MR_EINVAL;
     }
     gp_data = (mr_gpio_data_t *)MR_DRIVER_DATA(drv);
-    if ((!gp_data) || !(gp_data->exist_mask & (1U << pin))) {
+    if ((!gp_data) || (!(gp_data->exist_mask & (1U << pin)))) {
         return -MR_EINVAL;
     }
     return gpio_pin_read(drv, pin, value);
@@ -326,7 +326,7 @@ mr_err_t mr_sim_gpio_port_set(mr_driver_t *drv, mr_uint32_t mask) {
 
     for (i = 0U; i < 32U; i++) {
         if (gp_data->exist_mask & (1U << i)) {
-            (void)mr_sim_gpio_set(drv, i, (mr_uint8_t)((mask >> i) & 1U));
+            mr_sim_gpio_set(drv, i, (mr_uint8_t)((mask >> i) & 1U));
         }
     }
     return 0;
@@ -358,7 +358,6 @@ mr_err_t mr_sim_gpio_port_get(mr_driver_t *drv, mr_uint32_t *mask) {
         .lock = MR_SPINLOCK_INIT(),                                            \
     };                                                                         \
     MR_HT_GPIO_INSTALL(_id, &MR_CAT(__win_gpio_priv_, _id), _ops)
-
 MR_HT_DRIVER_FOREACH(WIN_HT_GPIO_INSTALL, &__win_gpio_ops);
 #endif /* MR_HT_HAS_DRIVER() */
 #endif /* defined(MR_USE_DRIVER_GPIO) */

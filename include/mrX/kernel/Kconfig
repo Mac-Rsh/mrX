@@ -227,12 +227,13 @@ config MR_USE_IRQ
 config MR_CFG_IRQ_TABLE_SIZE
     depends on MR_USE_IRQ
     int "Irq table size"
+    default 96 if MR_USE_ZYNQ7000
     default 16
     range 2 1024
     help
-        Maximum number of interrupt handlers that can be registered simultaneously.
-        Each hardware IRQ vector consumes one entry in the table.
-        Increase if your system uses many interrupt sources.
+        Number of IRQ descriptors, indexed by hardware interrupt ID.
+        Set this above the highest interrupt ID managed by the controller.
+        On Zynq-7000 it must cover XSCUGIC_MAX_NUM_INTR_INPUTS from the BSP.
 
 config MR_USE_IRQ_DEFER
     depends on MR_USE_IRQ

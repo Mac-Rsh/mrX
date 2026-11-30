@@ -542,16 +542,14 @@ static mr_err_t drv_pin_read(const mr_driver_t *drv, mr_uint32_t pin,
 
 #if defined(MR_USE_DRIVER_I2C)
 #define MCP23X17_I2C_INIT(_id)                                                 \
-    MR_MACRO_IF(MR_HT_DRIVER_HAS_PROP(_id, i2c),                               \
-                (.i2c = MR_HT_DRIVER_FIND(MR_HT_DRIVER_PROP(_id, i2c)), ), ())
+    .i2c = MR_HT_DRIVER_FIND_OR(MR_HT_DRIVER_PROP(_id, i2c), MR_NULL),
 #else
 #define MCP23X17_I2C_INIT(_id)
 #endif /* defined(MR_USE_DRIVER_I2C) */
 
 #if defined(MR_USE_DRIVER_SPI)
 #define MCP23X17_SPI_INIT(_id)                                                 \
-    MR_MACRO_IF(MR_HT_DRIVER_HAS_PROP(_id, spi),                               \
-                (.spi = MR_HT_SPI_SPEC(_id, spi), ), ())
+    .spi = MR_HT_SPI_SPEC_OR(_id, spi, {0}),
 #else
 #define MCP23X17_SPI_INIT(_id)
 #endif /* defined(MR_USE_DRIVER_SPI) */

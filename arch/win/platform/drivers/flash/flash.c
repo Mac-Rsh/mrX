@@ -308,7 +308,7 @@ static mr_ssize_t flash_program(const mr_driver_t *drv, mr_uint64_t offset,
                                     ? sim->power_loss_partial
                                     : size;
             if (partial > 0U) {
-                (void)win_flash_program_bytes_locked(sim, offset, buf, partial);
+                win_flash_program_bytes_locked(sim, offset, buf, partial);
             }
             sim->power_loss_armed = MR_FALSE;
             sim->power_loss_triggered = MR_TRUE;
@@ -364,8 +364,8 @@ static mr_err_t flash_erase(const mr_driver_t *drv, mr_uint64_t offset,
                                       ? (mr_uint64_t)sim->power_loss_partial
                                       : size;
             if (partial > 0U) {
-                (void)win_flash_fill_locked(sim->fp, offset, partial,
-                                            sim->cfg.erased_byte);
+                win_flash_fill_locked(sim->fp, offset, partial,
+                                      sim->cfg.erased_byte);
             }
             sim->power_loss_armed = MR_FALSE;
             sim->power_loss_triggered = MR_TRUE;
@@ -565,7 +565,6 @@ mr_bool_t mr_sim_flash_power_loss_triggered(mr_driver_t *drv) {
         .lock = MR_SPINLOCK_INIT(),                                            \
     };                                                                         \
     MR_HT_FLASH_INSTALL(_id, &MR_CAT(__win_flash_priv_, _id), _ops)
-
 MR_HT_DRIVER_FOREACH(WIN_HT_FLASH_INSTALL, &__win_flash_ops);
 #endif /* MR_HT_HAS_DRIVER() */
 #endif /* defined(MR_USE_DRIVER_FLASH) */

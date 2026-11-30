@@ -60,7 +60,7 @@ int mr_port_output(const char *buf, mr_size_t size) {
     int mask, ret;
 
     /* Check parameter */
-    if ((!buf && (size != 0U)) || (size > (mr_size_t)MR_INT32_MAX)) {
+    if (((!buf) && (size != 0U)) || (size > (mr_size_t)MR_INT32_MAX)) {
         return -MR_EINVAL;
     }
     if (size == 0U) {
@@ -68,20 +68,31 @@ int mr_port_output(const char *buf, mr_size_t size) {
     }
 
     /* Prevent interleaving without masking interrupts during polled writes */
+    /* Disable interrupt */
     mask = mr_port_irq_disable();
+
+    /* Check output state */
     if (__output_busy) {
+
+        /* Enable interrupt */
         mr_port_irq_enable(mask);
         return -MR_EBUSY;
     }
     __output_busy = MR_TRUE;
+
+    /* Enable interrupt */
     mr_port_irq_enable(mask);
 
     /* Output data */
     ret = mr_ch32_platform_output(buf, size);
 
-    /* Clear output busy flag */
+    /* Disable interrupt */
     mask = mr_port_irq_disable();
+
+    /* Clear output busy flag */
     __output_busy = MR_FALSE;
+
+    /* Enable interrupt */
     mr_port_irq_enable(mask);
     return ret;
 }

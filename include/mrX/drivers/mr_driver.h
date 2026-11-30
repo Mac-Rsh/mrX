@@ -728,6 +728,18 @@ MR_INLINE mr_bool_t mr_driver_put(mr_driver_t *drv) {
  */
 #define MR_HT_DRIVER_FIND(_node)        MR_DRIVER_FIND(MR_HT_NODE_NAME(_node))
 
+/**
+ * @brief This macro function finds a driver through hardtree or returns a
+ * default value if the node does not exist or is not an enabled driver.
+ *
+ * @param _node The node.
+ * @param _default The default value.
+ * @return The driver or the default value.
+ */
+#define MR_HT_DRIVER_FIND_OR(_node, _default)                                  \
+    MR_MACRO_IF(MR_HT_NODE_HAS_PROP(_node, compatible),                        \
+                (MR_HT_DRIVER_FIND(_node)), (_default))
+
 /* All driver instances defined through hardtree are exported here, and
  * accessing these drivers no longer requires import or export */
 #define __MR_HT_DRIVER_EXPORT(_id)                                             \

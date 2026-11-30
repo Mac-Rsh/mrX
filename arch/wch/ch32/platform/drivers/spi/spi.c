@@ -204,7 +204,7 @@ static mr_err_t spi_configure(const mr_driver_t *drv, mr_uint32_t cs,
         return -MR_EBUSY;
     }
     ret = 0;
-    if (!priv->ready && (rate != 0U)) {
+    if ((!priv->ready) && (rate != 0U)) {
         /* Init SPI controller */
         gpio = (mr_gpio_config_t){
             .mode = MR_GPIO_MODE_OUTPUT,
@@ -253,13 +253,13 @@ static mr_err_t spi_configuration(const mr_driver_t *drv, mr_uint32_t cs,
         return -MR_EINVAL;
     }
 
-    /* Lock */
+    /* Disable interrupt */
     mask = mr_port_irq_disable();
 
     /* Get SPI configuration */
     *config = priv->configs[cs];
 
-    /* Unlock */
+    /* Enable interrupt */
     mr_port_irq_enable(mask);
     return 0;
 }
@@ -374,8 +374,8 @@ static mr_ssize_t spi_transfer(const mr_driver_t *drv, mr_uint32_t cs,
     width = config->data_bits / 8U;
     for (i = 0U; i < num; i++) {
         if (((msgs[i].tx_len | msgs[i].rx_len) & (width - 1U))
-            || ((msgs[i].tx_len != 0U) && !msgs[i].tx_buf)
-            || ((msgs[i].rx_len != 0U) && !msgs[i].rx_buf)) {
+            || ((msgs[i].tx_len != 0U) && (!msgs[i].tx_buf))
+            || ((msgs[i].rx_len != 0U) && (!msgs[i].rx_buf))) {
             ret = -MR_EINVAL;
             goto _exit;
         }
@@ -487,19 +487,21 @@ static void spi_slave_nss(mr_waiter_t *waiter, void *param,
     priv = MR_DRIVER_PRIV(drv);
     slave = priv->slave;
 
-    /* Lock */
+    /* Disable interrupt */
     mask = mr_port_irq_disable();
 
     /* Check slave state */
-    if (!slave->enabled || !spi_event_ready(drv)
+    if ((!slave->enabled) || (!spi_event_ready(drv))
         || (mr_ht_gpio_read(&priv->selects[0], &level)
             != (mr_ssize_t)sizeof(level))) {
+
+        /* Enable interrupt */
         mr_port_irq_enable(mask);
         return;
     }
 
     /* Handle NSS level */
-    if ((level == MR_GPIO_LEVEL_LOW) && !slave->selected) {
+    if ((level == MR_GPIO_LEVEL_LOW) && (!slave->selected)) {
         /* Assert internal software NSS before notifying waiters */
         priv->instance->CTLR1 &= ~SPI_CTLR1_SSI;
         slave->selected = MR_TRUE;
@@ -519,7 +521,7 @@ static void spi_slave_nss(mr_waiter_t *waiter, void *param,
                               | spi_slave_drain(priv, priv->instance->STATR));
     }
 
-    /* Unlock */
+    /* Enable interrupt */
     mr_port_irq_enable(mask);
 }
 
@@ -546,7 +548,7 @@ static mr_err_t spi_slave_configure(const mr_driver_t *drv,
     if ((config->clock_rate != 0U)
         && ((config->role != MR_SPI_ROLE_SLAVE)
             || ((config->data_bits != 8U) && (config->data_bits != 16U))
-            || !mr_ch32_irq_valid(priv->irq))) {
+            || (!mr_ch32_irq_valid(priv->irq)))) {
         return -MR_ENOSYS;
     }
 
@@ -555,7 +557,10 @@ static mr_err_t spi_slave_configure(const mr_driver_t *drv,
         return -MR_EBUSY;
     }
     slave = priv->slave;
+
+    /* Disable interrupt */
     mask = mr_port_irq_disable();
+
     ret = 0;
 
     /* Check slave state */
@@ -647,7 +652,7 @@ _release_nss:
     /* Release NSS */
     spi_slave_nss_release(priv);
 _exit:
-    /* Unlock */
+    /* Enable interrupt */
     mr_port_irq_enable(mask);
     mr_atomic_store(&priv->busy, 0);
     return ret;
@@ -672,11 +677,13 @@ static mr_ssize_t spi_slave_io(const mr_driver_t *drv, mr_uint32_t cs,
         return -MR_EINVAL;
     }
 
-    /* Lock */
+    /* Disable interrupt */
     mask = mr_port_irq_disable();
 
     /* Check slave state */
-    if (!slave->enabled || ((priv->instance->CTLR1 & SPI_CTLR1_SPE) == 0U)) {
+    if ((!slave->enabled) || ((priv->instance->CTLR1 & SPI_CTLR1_SPE) == 0U)) {
+
+        /* Enable interrupt */
         mr_port_irq_enable(mask);
         return -MR_ENODEV;
     }
@@ -684,6 +691,8 @@ static mr_ssize_t spi_slave_io(const mr_driver_t *drv, mr_uint32_t cs,
     /* Check buffer alignment */
     width = priv->configs[0].data_bits / 8U;
     if ((size & (width - 1U)) != 0U) {
+
+        /* Enable interrupt */
         mr_port_irq_enable(mask);
         return -MR_EINVAL;
     }
@@ -709,7 +718,7 @@ static mr_ssize_t spi_slave_io(const mr_driver_t *drv, mr_uint32_t cs,
         spi_slave_send(priv);
     }
 
-    /* Unlock */
+    /* Enable interrupt */
     mr_port_irq_enable(mask);
     return (mr_ssize_t)offset;
 }
@@ -802,7 +811,7 @@ static mr_err_t spi_stream_start(const mr_driver_t *drv, mr_uint32_t cs,
     }
 
     /* Check stream support */
-    if (!mr_ch32_irq_valid(priv->irq) || (priv->slave != MR_NULL)) {
+    if ((!mr_ch32_irq_valid(priv->irq)) || (priv->slave != MR_NULL)) {
         return -MR_ENOSYS;
     }
 
@@ -822,8 +831,8 @@ static mr_err_t spi_stream_start(const mr_driver_t *drv, mr_uint32_t cs,
     span = (msg->tx_len > msg->rx_len) ? msg->tx_len : msg->rx_len;
     events = priv->events[cs];
     if ((span == 0U) || (((msg->tx_len | msg->rx_len) & (width - 1U)) != 0U)
-        || ((msg->tx_len != 0U) && !msg->tx_buf)
-        || ((msg->rx_len != 0U) && !msg->rx_buf)
+        || ((msg->tx_len != 0U) && (!msg->tx_buf))
+        || ((msg->rx_len != 0U) && (!msg->rx_buf))
         || (((events & MR_SPI_WAIT_TX_STREAM_HALF) != 0U)
             && ((msg->tx_len / width % 2U) != 0U))
         || (((events & MR_SPI_WAIT_RX_STREAM_HALF) != 0U)
@@ -842,7 +851,7 @@ static mr_err_t spi_stream_start(const mr_driver_t *drv, mr_uint32_t cs,
         goto _exit;
     }
 
-    /* Lock */
+    /* Disable interrupt */
     mask = mr_port_irq_disable();
 
     /* Init stream state */
@@ -861,7 +870,7 @@ static mr_err_t spi_stream_start(const mr_driver_t *drv, mr_uint32_t cs,
     priv->instance->CTLR2 = SPI_CTLR2_RXNEIE | SPI_CTLR2_ERRIE;
     spi_stream_send(priv, stream);
 
-    /* Unlock */
+    /* Enable interrupt */
     mr_port_irq_enable(mask);
     return 0;
 
@@ -876,11 +885,13 @@ static mr_err_t spi_stream_stop(const mr_driver_t *drv) {
     mr_err_t ret, rel;
     int mask;
 
-    /* Lock */
+    /* Disable interrupt */
     mask = mr_port_irq_disable();
 
     /* Check stream state */
     if (!priv->stream.active) {
+
+        /* Enable interrupt */
         mr_port_irq_enable(mask);
         return 0;
     }
@@ -889,14 +900,20 @@ static mr_err_t spi_stream_stop(const mr_driver_t *drv) {
     priv->instance->CTLR2 = 0U;
     NVIC_DisableIRQ((IRQn_Type)priv->irq);
     NVIC_ClearPendingIRQ((IRQn_Type)priv->irq);
+
+    /* Enable interrupt */
     mr_port_irq_enable(mask);
 
     /* One frame can remain in flight because TX advances from RXNE */
     ret = spi_wait(priv, SPI_STATR_TXE | SPI_STATR_BSY, SPI_STATR_TXE);
 
     /* Always release CS and busy state even if the bus timed out */
+    /* Disable interrupt */
     mask = mr_port_irq_disable();
+
     rel = spi_stream_release(priv);
+
+    /* Enable interrupt */
     mr_port_irq_enable(mask);
     return (ret == -MR_ETIMEDOUT) ? ret : rel;
 }
@@ -905,9 +922,13 @@ static mr_err_t spi_stream_is_busy(const mr_driver_t *drv, mr_bool_t *busy) {
     spi_priv_t *priv = MR_DRIVER_PRIV(drv);
     int mask;
 
-    /* Get stream state */
+    /* Disable interrupt */
     mask = mr_port_irq_disable();
+
+    /* Get stream state */
     *busy = priv->stream.active;
+
+    /* Enable interrupt */
     mr_port_irq_enable(mask);
     return 0;
 }
@@ -917,9 +938,13 @@ static mr_err_t spi_rx_stream_offset(const mr_driver_t *drv,
     spi_priv_t *priv = MR_DRIVER_PRIV(drv);
     int mask;
 
-    /* Get stream offset */
+    /* Disable interrupt */
     mask = mr_port_irq_disable();
+
+    /* Get stream offset */
     *offset = priv->stream.rx_offset;
+
+    /* Enable interrupt */
     mr_port_irq_enable(mask);
     return 0;
 }
@@ -929,9 +954,13 @@ static mr_err_t spi_tx_stream_offset(const mr_driver_t *drv,
     spi_priv_t *priv = MR_DRIVER_PRIV(drv);
     int mask;
 
-    /* Get stream offset */
+    /* Disable interrupt */
     mask = mr_port_irq_disable();
+
+    /* Get stream offset */
     *offset = priv->stream.tx_offset;
+
+    /* Enable interrupt */
     mr_port_irq_enable(mask);
     return 0;
 }
@@ -952,11 +981,13 @@ static mr_err_t spi_stream_events(const mr_driver_t *drv, mr_uint32_t cs,
         return -MR_ENOSYS;
     }
 
-    /* Lock */
+    /* Disable interrupt */
     mask = mr_port_irq_disable();
 
     /* Check stream state */
     if (enable && priv->stream.active && (priv->stream.cs == cs)) {
+
+        /* Enable interrupt */
         mr_port_irq_enable(mask);
         return -MR_EBUSY;
     }
@@ -968,7 +999,7 @@ static mr_err_t spi_stream_events(const mr_driver_t *drv, mr_uint32_t cs,
         priv->events[cs] &= ~events;
     }
 
-    /* Unlock */
+    /* Enable interrupt */
     mr_port_irq_enable(mask);
     return 0;
 }
@@ -1017,12 +1048,15 @@ static void spi_stream_irq(mr_driver_t *drv) {
     mr_err_t ret;
     int mask;
 
-    /* Lock */
+    /* Disable interrupt */
     mask = mr_port_irq_disable();
+
     stream = &priv->stream;
 
     /* Check stream state */
     if (!stream->active) {
+
+        /* Enable interrupt */
         mr_port_irq_enable(mask);
         return;
     }
@@ -1030,6 +1064,8 @@ static void spi_stream_irq(mr_driver_t *drv) {
     /* Release stream for an unusable driver */
     if (!spi_event_ready(drv)) {
         spi_stream_release(priv);
+
+        /* Enable interrupt */
         mr_port_irq_enable(mask);
         return;
     }
@@ -1079,7 +1115,7 @@ static void spi_stream_irq(mr_driver_t *drv) {
         }
     }
 
-    /* Unlock */
+    /* Enable interrupt */
     mr_port_irq_enable(mask);
 }
 #endif /* defined(SPI_USE_STREAM) */
@@ -1108,7 +1144,7 @@ static mr_err_t spi_event_control(const mr_driver_t *drv, mr_uint32_t cs,
         return -MR_ENOSYS;
     }
 
-    /* Lock */
+    /* Disable interrupt */
     mask = mr_port_irq_disable();
 
     /* Update event mask */
@@ -1118,7 +1154,7 @@ static mr_err_t spi_event_control(const mr_driver_t *drv, mr_uint32_t cs,
         slave->events &= ~events;
     }
 
-    /* Unlock */
+    /* Enable interrupt */
     mr_port_irq_enable(mask);
     return 0;
 }
@@ -1129,8 +1165,12 @@ MR_UNUSED static void spi_irq(mr_driver_t *drv) {
 
     /* Dispatch SPI IRQ */
     if (priv->slave != MR_NULL) {
+        /* Disable interrupt */
         mask = mr_port_irq_disable();
+
         spi_slave_irq(drv, priv);
+
+        /* Enable interrupt */
         mr_port_irq_enable(mask);
         return;
     }
@@ -1139,7 +1179,7 @@ MR_UNUSED static void spi_irq(mr_driver_t *drv) {
 #endif /* defined(SPI_USE_STREAM) */
 }
 
-/* Instance install */
+/* Instance install helpers */
 #define __CH32_HT_SPI_SLAVE_RX_FIFO(_id)                                       \
     MR_HT_DRIVER_PROP_OR(_id, wch_slave_rx_fifo, SPI_SLAVE_FIFO_FRAMES)
 #define __CH32_HT_SPI_SLAVE_TX_FIFO(_id)                                       \
@@ -1158,6 +1198,25 @@ MR_UNUSED static void spi_irq(mr_driver_t *drv) {
              .tx_size = sizeof(MR_CAT(__spi_slave_tx_, _id)),                  \
          };),                                                                  \
         ())
+#if defined(SPI_USE_STREAM)
+#define __CH32_HT_SPI_STREAM_DEFINE(_id)                                       \
+    static mr_uint16_t MR_CAT(__spi_events_, _id)                              \
+        [MR_HT_DRIVER_PROP_ELEM_NUM(_id, cs)];
+#define __CH32_HT_SPI_STREAM_INIT(_id)                                         \
+    .events = MR_CAT(__spi_events_, _id),
+#else
+#define __CH32_HT_SPI_STREAM_DEFINE(_id)
+#define __CH32_HT_SPI_STREAM_INIT(_id)
+#endif /* defined(SPI_USE_STREAM) */
+#define __CH32_HT_SPI_IRQ(_id)                                                 \
+    MR_MACRO_IF(MR_HT_DRIVER_HAS_PROP(_id, wch_irq_handler),                   \
+                (MR_CH32_INTERRUPT void                                        \
+                     MR_HT_DRIVER_PROP(_id, wch_irq_handler)(void) {           \
+                     spi_irq(MR_HT_DRIVER_FIND(MR_HT_DRIVER(_id)));            \
+                 }),                                                           \
+                ())
+
+/* Instance install */
 #define CH32_HT_SPI_INSTALL(_id, _ops)                                         \
     extern void MR_HT_DRIVER_PROP(_id, wch_prepare)(void);                     \
     static mr_ht_gpio_spec_t MR_CAT(__spi_cs_, _id)[] = {                      \
@@ -1186,23 +1245,6 @@ MR_UNUSED static void spi_irq(mr_driver_t *drv) {
     };                                                                         \
     __CH32_HT_SPI_IRQ(_id)                                                     \
     MR_HT_SPI_INSTALL(_id, &MR_CAT(__spi_priv_, _id), _ops)
-#if defined(SPI_USE_STREAM)
-#define __CH32_HT_SPI_STREAM_DEFINE(_id)                                       \
-    static mr_uint16_t MR_CAT(__spi_events_, _id)                              \
-        [MR_HT_DRIVER_PROP_ELEM_NUM(_id, cs)];
-#define __CH32_HT_SPI_STREAM_INIT(_id)                                         \
-    .events = MR_CAT(__spi_events_, _id),
-#else
-#define __CH32_HT_SPI_STREAM_DEFINE(_id)
-#define __CH32_HT_SPI_STREAM_INIT(_id)
-#endif /* defined(SPI_USE_STREAM) */
-#define __CH32_HT_SPI_IRQ(_id)                                                 \
-    MR_MACRO_IF(MR_HT_DRIVER_HAS_PROP(_id, wch_irq_handler),                   \
-                (MR_CH32_INTERRUPT void                                        \
-                     MR_HT_DRIVER_PROP(_id, wch_irq_handler)(void) {           \
-                     spi_irq(MR_HT_DRIVER_FIND(MR_HT_DRIVER(_id)));            \
-                 }),                                                           \
-                ())
 MR_HT_DRIVER_FOREACH(CH32_HT_SPI_INSTALL, &__spi_ops);
 
 #endif /* MR_HT_HAS_DRIVER() */

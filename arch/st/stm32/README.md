@@ -6,9 +6,9 @@
 
 当前平台提供 SysTick 低分辨率时钟、DWT 高分辨率时钟、中断临界区、ITM 诊断输出、RTT 跟踪输出、断言和可选
 D/I-cache 端口。片上驱动按 mrX 已有驱动类别接入，实际实例由芯片型号、封装和板级 HardTree 决定。
-其中 GPIO/UART/SPI/I2C/TMR/PWM/DMA/WDT 面向主流 Cortex-M STM32 系列；Flash（128 位 quadword 扇区）、
-ADC stream（需 `ADSTART` IP）与 ETH（描述符式 HAL）主要覆盖 STM32H5/U5/G4/L4/H7 等较新系列，
-传统 F1 的 CRL/CRH GPIO 不支持复用接管与配置查询。
+各后端按具体型号、HAL 版本与外设能力选择，系列名称不代表该系列的所有型号或功能均可用。
+Flash 要求 128 位 quadword 编程和扇区擦除（如 STM32H5）；ETH 要求具备 `DMACSR` 的新 MAC
+及匹配的描述符式 HAL（如 STM32H563、STM32H743）。GPIO、ADC stream 等限制见下文。
 
 | Kconfig | 说明 |
 | --- | --- |
@@ -64,6 +64,7 @@ tick 频率不同。`uwTickFreq` 为 0 或 SysTick 未运行时，忙等接口�
 启用缓存端口时，缓存变体从所选芯片的能力自动选择：存在 HAL DCACHE/ICACHE 外设时使用外设
 （HAL DCACHE 实例由缓存端口惰性初始化），否则使用 CMSIS SCB 核心缓存。板级不要用并行的
 HAL 句柄管理同一个缓存。DMA 与 FLASH 后端在启用缓存端口时自动进行缓存维护。
+HAL ICACHE 外设没有按地址失效接口，任意非空区间的失效请求都会使整个 I-cache 失效。
 
 ## GPIO
 
@@ -73,6 +74,12 @@ HAL 句柄管理同一个缓存。DMA 与 FLASH 后端在启用缓存端口时�
 0。引脚 N 的中断使用成对的 `st,irqn-N` 和 `st,irq-handler-N`，缺省 IRQ 编号为
 `EXTIx_IRQn`；处理函数名必须与启动文件向量表一致。
 
+一个自动生成的 IRQ handler 只负责一条 EXTI 线。同一共享向量要服务多条线时，由板级实现
+唯一的向量函数并管理该 IRQ 的 NVIC；各 GPIO 节点用 `st,exti-mask` 声明相应线，不设置
+这些线的 `st,irq-handler-N`。在板级向量函数中对每条线分别调用
+`HAL_GPIO_EXTI_IRQHandler(GPIO_PIN_n)`（使用相应引脚的实际宏名），不要合并为多位掩码。
+共享向量只服务一条线时仍可生成 handler，但需显式提供实际的共享 `st,irqn-N`。
+
 EXTI 线 0–15 在不同端口之间互斥，每号一线全局唯一占用。IRQ 模式引脚必须落在
 `st,exti-mask` 内，否则返回 `-MR_EPERM`；已被其他节点占用的线返回 `-MR_EBUSY`。EXTI
 不支持电平触发，返回 `-MR_ENOSYS`。输出配置先预装电平再切换模式，避免模式切换毛刺；输出
@@ -81,7 +88,8 @@ EXTI 线 0–15 在不同端口之间互斥，每号一线全局唯一占用。I
 
 需要归还 EXTI 线时，把引脚配置回普通输入/输出模式即可释放所有权并取消其等待项。带 AFR
 的 GPIO 通过 `mr_stm32_gpio_pin_alternate()` 与 `mr_stm32_gpio_pin_release()` 支持其他
-驱动的复用接管；传统 CRL/CRH 布局不支持复用接管与配置查询，返回 `-MR_ENOSYS`。
+驱动的复用接管；传统 F1 的 CRL/CRH 布局不支持复用接管与配置查询，返回 `-MR_ENOSYS`。
+因此依赖该接口配置复用引脚的 STM32 UART、SPI、I2C 和 PWM 后端也不能在 F1 上正常配置。
 
 以下节点使用 PA0 的 EXTI，板级 `board_gpioa_clock_enable()` 使能 GPIOA 时钟。
 
@@ -105,7 +113,8 @@ USART 时钟的板级回调。成对的 `st,irqn` 和 `st,irq-handler` 必须提
 缺省 0。
 
 支持轮询收发，帧格式为 7/8 位数据、无/奇/偶校验、1/1.5/2 个停止位；7 位无校验和 1.5
-个停止位需要所选 HAL 支持。硬件流控不支持，返回 `-MR_ENOSYS`。读返回短计数。可订阅
+个停止位需要所选 HAL 支持（如 F1/F2/F4/L1 的 HAL 未提供这些选项）。硬件流控不支持，
+返回 `-MR_ENOSYS`。读返回短计数。可订阅
 `RX_READY`、`RX_IDLE`、`TX_DONE` 与线路 `RX_ERROR`；`TX_DONE` 由 TC 中断确认最后一个
 字节已移出。
 
@@ -147,6 +156,8 @@ TX 空时发送 `0xFF`，RX 满时丢弃并上报 `ERROR`），上报 `RX_START`
 TMR 与 PWM 分别独占所选的 TIM 实例。周期与脉宽折算使用 HAL 时钟查询按 TIMPRE 规则计算
 APB1/APB2 定时器时钟，运行期间不要绕过 HAL 修改时钟树。预分频在 65536 内最多搜索 64
 步，取最接近目标周期的量化值；32 位计数器定时器支持更长周期。中心对齐按 2 倍计数折算。
+PWM 保留可表示的 `ARR + 1` 比较值以支持 100% 占空比；边沿对齐时 16 位/32 位计数器每周期
+最多分别计 65535/4294967295 个计数时钟，比同位宽 TMR 少一个计数档。
 
 PWM 支持边沿向上/向下与中心对齐、周期边界更新和有效/无效空闲电平；停止通道时按 idle
 配置保持电平或关闭输出。运行中仅支持单通道脉宽更新，一次更新一个通道。互补输出、死区、
@@ -165,30 +176,36 @@ ADC 的 `st,ref` 填写本实例使用的参考源编号；DAC 未提供 `st,ref
 由后端配置为模拟输入/输出。
 
 ADC 的 `oversample` 字段用作采样时间编码（0–7），映射到所选芯片的采样时间档位表，由 HAL
-宏在编译期选择；通道配置查询时使用最长采样时间。每次轮询转换独立启动 ADC 并等待，超时
-100 ms。
+宏选择；H7 的异构 ADC3 和 U5 的 ADC4 按实例使用独立档位。`mr_adc_channel_configure()` 使用
+最长采样时间。硬件只有共享采样时间时，同一序列内的通道共用所选档位。每次轮询转换独立
+启动 ADC 并等待，超时 100 ms。L1 使用 ADC 专用 HSI 四分频；U5 使用异步 ADC 时钟四分频，
+内核时钟源须由板级配置。
 
 启用 ADC stream 后，软件触发连续转换或使用 `st,trigger` 指定的外部触发（边沿由
-`st,trigger-edge` 指定，缺省上升沿）。regular 序列最多 8 个通道，按通道号升序排列；缓冲
-长度必须是完整扫描帧的整数倍。有 `st,dma` 时走 DMA 数据路径，否则必须提供成对 IRQ 属性
-走中断路径。`half` 事件仅当总样本数为偶数且半帧是通道数的整数倍时可用；溢出上报 stream
-error 并停流。
+`st,trigger-edge` 指定，缺省上升沿）。没有所需 `ADSTART`/中断能力的 IP 仅提供轮询，stream
+操作返回 `-MR_ENOSYS`。regular 序列最多 8 个通道，按节点列举的逻辑索引升序排列；F0/L0
+的固定 sequencer 还要求所选通道的硬件编号严格递增。缓冲长度必须是完整扫描帧的整数倍。
+有 `st,dma` 时走 DMA 数据路径，否则必须提供成对 IRQ 属性走中断路径。`half` 事件仅当总样本数
+为偶数且半缓冲区包含整数个扫描帧时可用；溢出上报 stream error 并停流。
 
 DAC 轮询输出无触发；stream 仅支持外部触发、单通道。无 DMA 时仅支持单样本单次输出。单次
 DMA stream 在 DMA 供数完成后经 underrun 中断确认最后一个样本已输出，underrun 在此之前
 发生则上报错误；循环 stream 样本数为偶数时可用 `half` 事件。
+DAC 是否存在应查具体器件的 CMSIS 设备头：例如 F072、F207、F303xC、F746、G071、
+H503/H563、L053 和 L552 都有 DAC，而 WB55 没有 DAC。外设存在不代表该后端的所有模式均可用。
 
 ## DMA
 
 `st,stm32-dma` 自动识别三类 IP：GPDMA（`GPDMA1`/`GPDMA2`）、Stream 型（`DMA1_Stream0`
 等）和 Channel 型（`DMA1_Channel1` 等）。`st,gpdmax` 或 `st,dmax` 选择控制器实例，
 `st,clken` 使能控制器时钟，`exist-mask` 缺省按 `st,requests` 数量全部启用。通道索引从
-0 开始。
+0 开始。STM32C011 的 DMA1 是三通道 DMAMUX 型；STM32L475 使用 CSELR 路由。
 
 `st,requests` 是与通道一一对应的元素数组：classic DMA 每项 `[请求编号]`；GPDMA 每项
 `[请求编号, 触发模式, 触发极性, 触发选择]`，后三项可省略，缺省为块传输、屏蔽极性和 0。
-GPDMA 的 M2M 传输自动使用软件请求；classic DMA 在芯片提供 MEM2MEM 请求时同样自动选择，
-否则沿用板级请求映射。每通道可提供 `st,irqn-N` 与 `st,irq-handler-N`；GPDMA 缺省
+GPDMA 的 M2M 传输自动使用软件请求；classic DMA 由 HAL 依据传输方向设置 M2M 模式，有
+MEM2MEM 请求选项时同时自动选择该请求。外设请求固定映射的通道仍需在 `st,requests` 中有对应项，
+但请求编号不写入硬件，可填 `0`。每通道可提供 `st,irqn-N` 与 `st,irq-handler-N`；GPDMA 缺省
 使用固定通道 IRQ。共享 IRQ 用 `st,irq-mask-N` 指明处理函数覆盖的通道掩码，缺省只覆盖通道
 N。`st,irq-priority` 为控制器级优先级。
 
@@ -208,6 +225,8 @@ Stream 型要求源宿宽度一致（无 FIFO 打包），burst 仅支持单次�
 `st,stm32-flash` 节点无属性。后端仅支持 128 位 quadword 编程加扇区擦除的 Flash IP；编程
 粒度 16 字节，擦除粒度取 SDK 的 `FLASH_SECTOR_SIZE`（未定义时按 8 KiB）。读为内存映射
 读取。擦除逐扇区执行以支持跨 bank（存在 `FLASH_BANK_2` 时按双 bank 定位）。
+STM32U5 的 quadword 加页擦除、STM32G4/L4 的 doubleword 加页擦除，以及 STM32H7 的
+flashword 编程均不符合此后端的编译门禁。
 
 写入按 16 字节 quadword 对齐分头、中、尾执行；不完整的 quadword 会读出合并，其中已编程
 字节非 0xFF 时返回 `-MR_EIO`，即同一位置不支持二次写入。启用缓存端口时，写与擦除成功后
@@ -215,7 +234,8 @@ Stream 型要求源宿宽度一致（无 FIFO 打包），burst 仅支持单次�
 
 ## Ethernet
 
-`st,stm32-eth` 仅支持一个 MAC 实例，依赖 GPIO 后端与描述符式 HAL_ETH，工程需开启
+`st,stm32-eth` 仅支持一个具备 `DMACSR` 的 MAC 实例，依赖 GPIO 后端与匹配的描述符式 HAL_ETH。
+带旧 MAC 的 F207/F407/F746 不支持，H503 未配备 MAC。工程需开启
 `HAL_ETH_MODULE_ENABLED` 并设置 `USE_HAL_ETH_REGISTER_CALLBACKS=1`。`st,ethx` 指定 MAC
 实例，`st,clken` 使能 MAC 总线时钟。`st,phy-address` 填写 PHY 地址（0–31），缺省读取兼容属性
 `st,phy-addr`。`st,pins` 每项 `[&gpio节点, 引脚, AF]` 声明 RMII/MII 引脚。可选 `st,media` 缺省 RMII

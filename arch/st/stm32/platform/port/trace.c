@@ -23,7 +23,7 @@
 
 /* STM32 RTT buffer size configuration */
 #if !defined(MR_CFG_STM32_XTRACE_RTT_UP_SIZE)
-#define MR_CFG_STM32_XTRACE_RTT_UP_SIZE   (1024U)
+#define MR_CFG_STM32_XTRACE_RTT_UP_SIZE (1024U)
 #endif /* !defined(MR_CFG_STM32_XTRACE_RTT_UP_SIZE) */
 #if !defined(MR_CFG_STM32_XTRACE_RTT_DOWN_SIZE)
 #define MR_CFG_STM32_XTRACE_RTT_DOWN_SIZE (32U)
@@ -481,21 +481,21 @@ void mr_port_trace(mr_uint64_t timestamp, mr_uint32_t type, const char *tag,
 
     /* Build trace event */
     event.timestamp = timestamp;
-    event.type = type;
-    event.tag = tag;
     event.name = name;
     event.args = args;
     event.argc = argc;
+    event.type = type;
+    event.tag = tag;
 
     /* Emit trace event to xtrace */
     mr_xtrace_emit(&event);
 #else
     MR_IGNORE(timestamp);
-    MR_IGNORE(type);
-    MR_IGNORE(tag);
     MR_IGNORE(name);
     MR_IGNORE(args);
     MR_IGNORE(argc);
+    MR_IGNORE(type);
+    MR_IGNORE(tag);
 #endif /* defined(MR_USE_MODULE_XTRACE) */
 }
 #endif /* defined(MR_USE_TRACE) */

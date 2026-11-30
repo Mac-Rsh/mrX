@@ -122,85 +122,92 @@ MR_TEST(xbus, namespace_relative_and_acl) {
     MR_TEST_ASSERT_EQ_INT(mr_xbus_domain_init(&card1, "card1"), 0);
 
     /* Invalid topic paths rejected */
-    MR_TEST_ASSERT_EQ_INT(mr_xbus_topic_init(&t_c0, &card0, "", MR_NULL),
+    mr_xbus_domain_switch(&card0);
+    MR_TEST_ASSERT_EQ_INT(mr_xbus_topic_init(&t_c0, "", MR_NULL), -MR_EINVAL);
+    MR_TEST_ASSERT_EQ_INT(mr_xbus_topic_init(&t_c0, "/", MR_NULL), -MR_EINVAL);
+    MR_TEST_ASSERT_EQ_INT(mr_xbus_topic_init(&t_c0, "a/", MR_NULL), -MR_EINVAL);
+    MR_TEST_ASSERT_EQ_INT(mr_xbus_topic_init(&t_c0, "/a//b", MR_NULL),
                           -MR_EINVAL);
-    MR_TEST_ASSERT_EQ_INT(mr_xbus_topic_init(&t_c0, &card0, "/", MR_NULL),
+    MR_TEST_ASSERT_EQ_INT(mr_xbus_topic_init(&t_c0, "a/./b", MR_NULL),
                           -MR_EINVAL);
-    MR_TEST_ASSERT_EQ_INT(mr_xbus_topic_init(&t_c0, &card0, "a/", MR_NULL),
+    MR_TEST_ASSERT_EQ_INT(mr_xbus_topic_init(&t_c0, "a/../b", MR_NULL),
                           -MR_EINVAL);
-    MR_TEST_ASSERT_EQ_INT(mr_xbus_topic_init(&t_c0, &card0, "/a//b", MR_NULL),
+    MR_TEST_ASSERT_EQ_INT(mr_xbus_topic_init(&t_c0, "a/*", MR_NULL),
                           -MR_EINVAL);
-    MR_TEST_ASSERT_EQ_INT(mr_xbus_topic_init(&t_c0, &card0, "a/./b", MR_NULL),
-                          -MR_EINVAL);
-    MR_TEST_ASSERT_EQ_INT(mr_xbus_topic_init(&t_c0, &card0, "a/../b", MR_NULL),
-                          -MR_EINVAL);
-    MR_TEST_ASSERT_EQ_INT(mr_xbus_topic_init(&t_c0, &card0, "a/*", MR_NULL),
-                          -MR_EINVAL);
-    MR_TEST_ASSERT_EQ_INT(mr_xbus_topic_init(&t_c0, &card0, "a/#", MR_NULL),
+    MR_TEST_ASSERT_EQ_INT(mr_xbus_topic_init(&t_c0, "a/#", MR_NULL),
                           -MR_EINVAL);
 
-    /* Relative topic auto-resolves under its owning domain and defaults private
-     */
-    MR_TEST_ASSERT_EQ_INT(
-        mr_xbus_topic_init(&t_c0, &card0, "com/status", MR_NULL), 0);
+    /* Relative topic auto-resolves under current domain and defaults private */
+    MR_TEST_ASSERT_EQ_INT(mr_xbus_topic_init(&t_c0, "com/status", MR_NULL), 0);
     TEST_ASSERT_EQ_STR(MR_XBUS_TOPIC_NAME(&t_c0), "/card0/com/status");
 
-    MR_TEST_ASSERT_EQ_INT(
-        mr_xbus_topic_init(&t_c1, &card1, "com/status", MR_NULL), 0);
+    mr_xbus_domain_switch(&card1);
+    MR_TEST_ASSERT_EQ_INT(mr_xbus_topic_init(&t_c1, "com/status", MR_NULL), 0);
     TEST_ASSERT_EQ_STR(MR_XBUS_TOPIC_NAME(&t_c1), "/card1/com/status");
 
-    /* Private isolation: card1 cannot publish, read, or exact-subscribe card0
-     */
+    /* Private isolation: card1 cannot publish, read, or exact-subscribe card0 */
     val = 0x11U;
-    MR_TEST_ASSERT_EQ_INT(mr_xbus_publish(&card0, &t_c0, &val, sizeof(val)), 0);
-    MR_TEST_ASSERT_EQ_INT(mr_xbus_publish(&card1, &t_c0, &val, sizeof(val)),
+    mr_xbus_domain_switch(&card0);
+    MR_TEST_ASSERT_EQ_INT(mr_xbus_publish(&t_c0, &val, sizeof(val)), 0);
+    MR_TEST_ASSERT_EQ_INT(
+        mr_xbus_topic_read_path("com/status", &out, sizeof(out), &meta),
+        (mr_ssize_t)sizeof(out));
+    MR_TEST_ASSERT_EQ_UINT(out, 0x11U);
+
+    mr_xbus_domain_switch(&card1);
+    MR_TEST_ASSERT_EQ_INT(mr_xbus_publish(&t_c0, &val, sizeof(val)), -MR_EPERM);
+    MR_TEST_ASSERT_EQ_INT(mr_xbus_topic_read(&t_c0, &out, sizeof(out), &meta),
                           -MR_EPERM);
     MR_TEST_ASSERT_EQ_INT(
-        mr_xbus_topic_read(&card1, &t_c0, &out, sizeof(out), &meta), -MR_EPERM);
-    MR_TEST_ASSERT_EQ_INT(
-        mr_xbus_sub_init(&sub_denied, &card1, "/card0/com/status", MR_NULL),
+        mr_xbus_topic_read_path("/card0/com/status", &out, sizeof(out), &meta),
         -MR_EPERM);
+    MR_TEST_ASSERT_EQ_INT(
+        mr_xbus_sub_init(&sub_denied, "/card0/com/status", MR_NULL), -MR_EPERM);
 
     /* Grant read to card1 dynamically */
     MR_TEST_ASSERT_EQ_INT(
         mr_xbus_topic_acl_grant(&t_c0, &card1, MR_TRUE, MR_FALSE), 0);
+    out = 0U;
     MR_TEST_ASSERT_EQ_INT(
-        mr_xbus_topic_read(&card1, &t_c0, &out, sizeof(out), &meta),
+        mr_xbus_topic_read_path("/card0/com/status", &out, sizeof(out), &meta),
         (mr_ssize_t)sizeof(out));
     MR_TEST_ASSERT_EQ_UINT(out, 0x11U);
-    MR_TEST_ASSERT_EQ_INT(mr_xbus_publish(&card1, &t_c0, &val, sizeof(val)),
-                          -MR_EPERM);
+    MR_TEST_ASSERT_EQ_INT(mr_xbus_publish(&t_c0, &val, sizeof(val)), -MR_EPERM);
 
     /* Host-exported topic: host writes, all read */
+    mr_xbus_domain_switch(host);
     MR_TEST_ASSERT_EQ_INT(
-        mr_xbus_topic_init(&t_host, host, "/host/cpu_temp", MR_NULL), 0);
+        mr_xbus_topic_init(&t_host, "/host/cpu_temp", MR_NULL), 0);
     val = 42U;
-    MR_TEST_ASSERT_EQ_INT(mr_xbus_publish(host, &t_host, &val, sizeof(val)), 0);
-    MR_TEST_ASSERT_EQ_INT(mr_xbus_publish(&card0, &t_host, &val, sizeof(val)),
+    MR_TEST_ASSERT_EQ_INT(mr_xbus_publish(&t_host, &val, sizeof(val)), 0);
+
+    mr_xbus_domain_switch(&card0);
+    MR_TEST_ASSERT_EQ_INT(mr_xbus_publish(&t_host, &val, sizeof(val)),
                           -MR_EPERM);
-    MR_TEST_ASSERT_EQ_INT(
-        mr_xbus_topic_read(&card0, &t_host, &out, sizeof(out), &meta),
-        (mr_ssize_t)sizeof(out));
+    MR_TEST_ASSERT_EQ_INT(mr_xbus_topic_read(&t_host, &out, sizeof(out), &meta),
+                          (mr_ssize_t)sizeof(out));
     MR_TEST_ASSERT_EQ_UINT(out, 42U);
 
     /* Shared topic with explicit ACL: card0 writes, card1 reads */
+    mr_xbus_domain_switch(host);
     cfg.max_size = sizeof(mr_uint32_t);
     cfg.flags = MR_XBUS_TOPIC_FIXED;
     cfg.type_id = 0x1234U;
     cfg.write_mask = MR_XBUS_ACL_DOMAIN(&card0);
     cfg.read_mask = MR_XBUS_ACL_DOMAIN(&card1);
     MR_TEST_ASSERT_EQ_INT(
-        mr_xbus_topic_init(&t_shared, host, "/shared/attitude", &cfg), 0);
+        mr_xbus_topic_init(&t_shared, "/shared/attitude", &cfg), 0);
 
+    mr_xbus_domain_switch(&card1);
     MR_TEST_ASSERT_EQ_INT(
-        mr_xbus_sub_init(&sub_ok, &card1, "/shared/attitude", MR_NULL), 0);
+        mr_xbus_sub_init(&sub_ok, "/shared/attitude", MR_NULL), 0);
+
+    mr_xbus_domain_switch(&card0);
     MR_TEST_ASSERT_EQ_INT(
-        mr_xbus_sub_init(&sub_denied, &card0, "/shared/attitude", MR_NULL),
-        -MR_EPERM);
+        mr_xbus_sub_init(&sub_denied, "/shared/attitude", MR_NULL), -MR_EPERM);
 
     val = 99U;
-    MR_TEST_ASSERT_EQ_INT(mr_xbus_publish(&card0, &t_shared, &val, sizeof(val)),
-                          0);
+    MR_TEST_ASSERT_EQ_INT(mr_xbus_publish(&t_shared, &val, sizeof(val)), 0);
     MR_TEST_ASSERT_EQ_INT(mr_xbus_sub_read(&sub_ok, &out, sizeof(out), &meta),
                           (mr_ssize_t)sizeof(out));
     MR_TEST_ASSERT_EQ_UINT(out, 99U);
@@ -208,6 +215,7 @@ MR_TEST(xbus, namespace_relative_and_acl) {
     MR_TEST_ASSERT_EQ_UINT(meta.owner, MR_XBUS_DOMAIN_ID(&card0));
 
     /* Cleanup */
+    mr_xbus_domain_switch(host);
     MR_TEST_ASSERT_EQ_INT(mr_xbus_sub_del(&sub_ok), 0);
     MR_TEST_ASSERT_EQ_INT(mr_xbus_topic_del(&t_shared), 0);
     MR_TEST_ASSERT_EQ_INT(mr_xbus_topic_del(&t_host), 0);
@@ -218,7 +226,6 @@ MR_TEST(xbus, namespace_relative_and_acl) {
 }
 
 MR_TEST(xbus, state_pull_retain_late_topic_and_coalesce) {
-    mr_xbus_domain_t *host = mr_xbus_domain_default();
     mr_xbus_topic_t topic, sig_topic;
     mr_xbus_sub_t sub_early, sub_late, sub_sig;
     mr_xbus_sub_cfg_t scfg = {0};
@@ -232,20 +239,20 @@ MR_TEST(xbus, state_pull_retain_late_topic_and_coalesce) {
     scfg.notify = test_notify_cb;
     scfg.param = &n_early;
     MR_TEST_ASSERT_EQ_INT(
-        mr_xbus_sub_init(&sub_early, host, "/shared/state_demo", &scfg), 0);
+        mr_xbus_sub_init(&sub_early, "/shared/state_demo", &scfg), 0);
     MR_TEST_ASSERT_EQ_UINT(mr_xbus_sub_pending(&sub_early), 0U);
     MR_TEST_ASSERT_EQ_INT(
         mr_xbus_sub_read(&sub_early, &out, sizeof(out), &meta), -MR_EAGAIN);
 
     /* Now create topic and publish 3 times before reader pulls */
     MR_TEST_ASSERT_EQ_INT(
-        mr_xbus_topic_init(&topic, host, "/shared/state_demo", MR_NULL), 0);
+        mr_xbus_topic_init(&topic, "/shared/state_demo", MR_NULL), 0);
     v = 10U;
-    MR_TEST_ASSERT_EQ_INT(mr_xbus_publish(host, &topic, &v, sizeof(v)), 0);
+    MR_TEST_ASSERT_EQ_INT(mr_xbus_publish(&topic, &v, sizeof(v)), 0);
     v = 20U;
-    MR_TEST_ASSERT_EQ_INT(mr_xbus_publish(host, &topic, &v, sizeof(v)), 0);
+    MR_TEST_ASSERT_EQ_INT(mr_xbus_publish(&topic, &v, sizeof(v)), 0);
     v = 30U;
-    MR_TEST_ASSERT_EQ_INT(mr_xbus_publish(host, &topic, &v, sizeof(v)), 0);
+    MR_TEST_ASSERT_EQ_INT(mr_xbus_publish(&topic, &v, sizeof(v)), 0);
 
     MR_TEST_ASSERT_EQ_UINT(n_early.count, 3U);
     MR_TEST_ASSERT_EQ_UINT(mr_xbus_sub_pending(&sub_early), 1U);
@@ -275,7 +282,7 @@ MR_TEST(xbus, state_pull_retain_late_topic_and_coalesce) {
     scfg.notify = test_notify_cb;
     scfg.param = &n_late;
     MR_TEST_ASSERT_EQ_INT(
-        mr_xbus_sub_init(&sub_late, host, "/shared/state_demo", &scfg), 0);
+        mr_xbus_sub_init(&sub_late, "/shared/state_demo", &scfg), 0);
     MR_TEST_ASSERT_EQ_UINT(n_late.count, 1U);
     MR_TEST_ASSERT_EQ_UINT(mr_xbus_sub_pending(&sub_late), 1U);
     MR_TEST_ASSERT_EQ_INT(mr_xbus_sub_read(&sub_late, &out, sizeof(out), &meta),
@@ -285,10 +292,10 @@ MR_TEST(xbus, state_pull_retain_late_topic_and_coalesce) {
 
     /* Zero-length pure signal event */
     MR_TEST_ASSERT_EQ_INT(
-        mr_xbus_topic_init(&sig_topic, host, "/shared/signal", MR_NULL), 0);
-    MR_TEST_ASSERT_EQ_INT(
-        mr_xbus_sub_init(&sub_sig, host, "/shared/signal", MR_NULL), 0);
-    MR_TEST_ASSERT_EQ_INT(mr_xbus_publish(host, &sig_topic, MR_NULL, 0U), 0);
+        mr_xbus_topic_init(&sig_topic, "/shared/signal", MR_NULL), 0);
+    MR_TEST_ASSERT_EQ_INT(mr_xbus_sub_init(&sub_sig, "/shared/signal", MR_NULL),
+                          0);
+    MR_TEST_ASSERT_EQ_INT(mr_xbus_publish(&sig_topic, MR_NULL, 0U), 0);
     MR_TEST_ASSERT_EQ_INT(mr_xbus_sub_read(&sub_sig, MR_NULL, 0U, &meta), 0);
     MR_TEST_ASSERT_EQ_UINT(meta.len, 0U);
     MR_TEST_ASSERT_EQ_UINT(meta.seq, 1U);
@@ -297,7 +304,7 @@ MR_TEST(xbus, state_pull_retain_late_topic_and_coalesce) {
 
     /* Clear discards pending state */
     v = 40U;
-    MR_TEST_ASSERT_EQ_INT(mr_xbus_publish(host, &topic, &v, sizeof(v)), 0);
+    MR_TEST_ASSERT_EQ_INT(mr_xbus_publish(&topic, &v, sizeof(v)), 0);
     MR_TEST_ASSERT_EQ_UINT(mr_xbus_sub_pending(&sub_early), 1U);
     MR_TEST_ASSERT_EQ_INT(mr_xbus_sub_clear(&sub_early), 0);
     MR_TEST_ASSERT_EQ_UINT(mr_xbus_sub_pending(&sub_early), 0U);
@@ -311,31 +318,30 @@ MR_TEST(xbus, state_pull_retain_late_topic_and_coalesce) {
 }
 
 MR_TEST(xbus, queue_mode_drop_and_overwrite) {
-    mr_xbus_domain_t *host = mr_xbus_domain_default();
     mr_xbus_topic_t topic;
     mr_xbus_sub_t sub_drop, sub_ovw;
     mr_xbus_sub_cfg_t cfg = {0};
     mr_xbus_meta_t meta = {0};
     mr_uint32_t i, out;
 
-    MR_TEST_ASSERT_EQ_INT(
-        mr_xbus_topic_init(&topic, host, "/shared/events", MR_NULL), 0);
+    MR_TEST_ASSERT_EQ_INT(mr_xbus_topic_init(&topic, "/shared/events", MR_NULL),
+                          0);
 
     /* Drop-newest queue (depth = 3) */
     cfg.mode = MR_XBUS_SUB_QUEUE;
     cfg.queue_depth = 3U;
     cfg.flags = 0U;
-    MR_TEST_ASSERT_EQ_INT(
-        mr_xbus_sub_init(&sub_drop, host, "/shared/events", &cfg), 0);
+    MR_TEST_ASSERT_EQ_INT(mr_xbus_sub_init(&sub_drop, "/shared/events", &cfg),
+                          0);
 
     /* Overwrite-oldest queue (depth = 3) */
     cfg.flags = MR_XBUS_SUB_OVERWRITE;
-    MR_TEST_ASSERT_EQ_INT(
-        mr_xbus_sub_init(&sub_ovw, host, "/shared/events", &cfg), 0);
+    MR_TEST_ASSERT_EQ_INT(mr_xbus_sub_init(&sub_ovw, "/shared/events", &cfg),
+                          0);
 
     /* Publish 5 messages: 1, 2, 3, 4, 5 */
     for (i = 1U; i <= 5U; i++) {
-        MR_TEST_ASSERT_EQ_INT(mr_xbus_publish(host, &topic, &i, sizeof(i)), 0);
+        MR_TEST_ASSERT_EQ_INT(mr_xbus_publish(&topic, &i, sizeof(i)), 0);
     }
 
     /* Drop-newest holds 1, 2, 3 with 2 dropped */
@@ -376,7 +382,6 @@ MR_TEST(xbus, queue_mode_drop_and_overwrite) {
 }
 
 MR_TEST(xbus, dentry_style_inline_and_dynamic_payloads) {
-    mr_xbus_domain_t *host = mr_xbus_domain_default();
     mr_xbus_topic_t t_var, t_fixed;
     mr_xbus_topic_cfg_t fcfg = {0};
     mr_xbus_sub_t sub_state, sub_q;
@@ -397,25 +402,24 @@ MR_TEST(xbus, dentry_style_inline_and_dynamic_payloads) {
 
     /* Variable-length topic starts with inline buffer */
     MR_TEST_ASSERT_EQ_INT(
-        mr_xbus_topic_init(&t_var, host, "/shared/var_blob", MR_NULL), 0);
+        mr_xbus_topic_init(&t_var, "/shared/var_blob", MR_NULL), 0);
     MR_TEST_ASSERT_EQ_PTR(t_var.buf.data, t_var.buf.idata);
 
     MR_TEST_ASSERT_EQ_INT(
-        mr_xbus_sub_init(&sub_state, host, "/shared/var_blob", MR_NULL), 0);
+        mr_xbus_sub_init(&sub_state, "/shared/var_blob", MR_NULL), 0);
     qcfg.mode = MR_XBUS_SUB_QUEUE;
     qcfg.queue_depth = 4U;
     qcfg.msg_size = 0U; /* Auto dentry-style inline/dynamic */
-    MR_TEST_ASSERT_EQ_INT(
-        mr_xbus_sub_init(&sub_q, host, "/shared/var_blob", &qcfg), 0);
+    MR_TEST_ASSERT_EQ_INT(mr_xbus_sub_init(&sub_q, "/shared/var_blob", &qcfg),
+                          0);
 
     /* Small payload stays inline on topic and queue slot */
     MR_TEST_ASSERT_EQ_INT(
-        mr_xbus_publish(host, &t_var, small_buf, sizeof(small_buf)), 0);
+        mr_xbus_publish(&t_var, small_buf, sizeof(small_buf)), 0);
     MR_TEST_ASSERT_EQ_PTR(t_var.buf.data, t_var.buf.idata);
 
     /* Large payload spills dynamically to heap on both topic and queue slot */
-    MR_TEST_ASSERT_EQ_INT(
-        mr_xbus_publish(host, &t_var, big_buf, sizeof(big_buf)), 0);
+    MR_TEST_ASSERT_EQ_INT(mr_xbus_publish(&t_var, big_buf, sizeof(big_buf)), 0);
     MR_TEST_ASSERT_NE_PTR(t_var.buf.data, t_var.buf.idata);
 
     /* Truncated read sets MR_XBUS_FLAG_TRUNCATED and reports full meta.len */
@@ -450,12 +454,11 @@ MR_TEST(xbus, dentry_style_inline_and_dynamic_payloads) {
     fcfg.max_size = 8U;
     fcfg.flags = MR_XBUS_TOPIC_FIXED;
     MR_TEST_ASSERT_EQ_INT(
-        mr_xbus_topic_init(&t_fixed, host, "/shared/fixed8", &fcfg), 0);
-    MR_TEST_ASSERT_EQ_INT(mr_xbus_publish(host, &t_fixed, small_buf, 4U),
+        mr_xbus_topic_init(&t_fixed, "/shared/fixed8", &fcfg), 0);
+    MR_TEST_ASSERT_EQ_INT(mr_xbus_publish(&t_fixed, small_buf, 4U), -MR_EINVAL);
+    MR_TEST_ASSERT_EQ_INT(mr_xbus_publish(&t_fixed, small_buf, 12U),
                           -MR_EINVAL);
-    MR_TEST_ASSERT_EQ_INT(mr_xbus_publish(host, &t_fixed, small_buf, 12U),
-                          -MR_EINVAL);
-    MR_TEST_ASSERT_EQ_INT(mr_xbus_publish(host, &t_fixed, small_buf, 8U), 0);
+    MR_TEST_ASSERT_EQ_INT(mr_xbus_publish(&t_fixed, small_buf, 8U), 0);
 
     MR_TEST_ASSERT_EQ_INT(mr_xbus_sub_del(&sub_q), 0);
     MR_TEST_ASSERT_EQ_INT(mr_xbus_sub_del(&sub_state), 0);
@@ -477,57 +480,58 @@ MR_TEST(xbus, wildcard_subscriptions_and_acl_filtering) {
     MR_TEST_ASSERT_EQ_INT(mr_xbus_domain_init(&card1, "card1"), 0);
 
     /* Invalid wildcard patterns rejected */
-    MR_TEST_ASSERT_EQ_INT(mr_xbus_sub_init(&sub_bad, host, "/a/#/b", MR_NULL),
+    MR_TEST_ASSERT_EQ_INT(mr_xbus_sub_init(&sub_bad, "/a/#/b", MR_NULL),
                           -MR_EINVAL);
-    MR_TEST_ASSERT_EQ_INT(mr_xbus_sub_init(&sub_bad, host, "/a#", MR_NULL),
+    MR_TEST_ASSERT_EQ_INT(mr_xbus_sub_init(&sub_bad, "/a#", MR_NULL),
                           -MR_EINVAL);
 
-    /* Create topics: card0/com/status (readable by host), card0/secret
-     * (private) */
-    MR_TEST_ASSERT_EQ_INT(
-        mr_xbus_topic_init(&t_c0_com, &card0, "com/status", MR_NULL), 0);
+    /* Create topics: card0/com/status (readable by host), card0/secret (private) */
+    mr_xbus_domain_switch(&card0);
+    MR_TEST_ASSERT_EQ_INT(mr_xbus_topic_init(&t_c0_com, "com/status", MR_NULL),
+                          0);
     MR_TEST_ASSERT_EQ_INT(
         mr_xbus_topic_acl_grant(&t_c0_com, host, MR_TRUE, MR_FALSE), 0);
-    MR_TEST_ASSERT_EQ_INT(
-        mr_xbus_topic_init(&t_c0_priv, &card0, "secret", MR_NULL), 0);
-    MR_TEST_ASSERT_EQ_INT(
-        mr_xbus_topic_init(&t_c0_deep, &card0, "mon/a/b", MR_NULL), 0);
+    MR_TEST_ASSERT_EQ_INT(mr_xbus_topic_init(&t_c0_priv, "secret", MR_NULL), 0);
+    MR_TEST_ASSERT_EQ_INT(mr_xbus_topic_init(&t_c0_deep, "mon/a/b", MR_NULL),
+                          0);
     MR_TEST_ASSERT_EQ_INT(
         mr_xbus_topic_acl_grant(&t_c0_deep, host, MR_TRUE, MR_FALSE), 0);
 
     /* Host subscribes with '*' across all cards' com/status */
+    mr_xbus_domain_switch(host);
     cfg.mode = MR_XBUS_SUB_STATE;
     cfg.flags = MR_XBUS_SUB_RETAIN;
-    MR_TEST_ASSERT_EQ_INT(
-        mr_xbus_sub_init(&sub_star, host, "/*/com/status", &cfg), 0);
-
-    /* Host subscribes with '#' under /card0/#; must NOT match private
-     * /card0/secret */
-    cfg.mode = MR_XBUS_SUB_QUEUE;
-    cfg.queue_depth = 8U;
-    MR_TEST_ASSERT_EQ_INT(mr_xbus_sub_init(&sub_hash, host, "/card0/#", &cfg),
+    MR_TEST_ASSERT_EQ_INT(mr_xbus_sub_init(&sub_star, "/*/com/status", &cfg),
                           0);
 
+    /* Host subscribes with '#' under /card0/#; must NOT match private /card0/secret */
+    cfg.mode = MR_XBUS_SUB_QUEUE;
+    cfg.queue_depth = 8U;
+    MR_TEST_ASSERT_EQ_INT(mr_xbus_sub_init(&sub_hash, "/card0/#", &cfg), 0);
+
     /* Add card1/com/status AFTER wildcard subscription exists */
-    MR_TEST_ASSERT_EQ_INT(
-        mr_xbus_topic_init(&t_c1_com, &card1, "com/status", MR_NULL), 0);
+    mr_xbus_domain_switch(&card1);
+    MR_TEST_ASSERT_EQ_INT(mr_xbus_topic_init(&t_c1_com, "com/status", MR_NULL),
+                          0);
     MR_TEST_ASSERT_EQ_INT(
         mr_xbus_topic_acl_grant(&t_c1_com, host, MR_TRUE, MR_FALSE), 0);
 
     /* Publish to all four topics */
+    mr_xbus_domain_switch(&card0);
     v = 101U;
-    MR_TEST_ASSERT_EQ_INT(mr_xbus_publish(&card0, &t_c0_com, &v, sizeof(v)), 0);
-    v = 202U;
-    MR_TEST_ASSERT_EQ_INT(mr_xbus_publish(&card1, &t_c1_com, &v, sizeof(v)), 0);
+    MR_TEST_ASSERT_EQ_INT(mr_xbus_publish(&t_c0_com, &v, sizeof(v)), 0);
     v = 999U;
-    MR_TEST_ASSERT_EQ_INT(mr_xbus_publish(&card0, &t_c0_priv, &v, sizeof(v)),
-                          0);
+    MR_TEST_ASSERT_EQ_INT(mr_xbus_publish(&t_c0_priv, &v, sizeof(v)), 0);
     v = 303U;
-    MR_TEST_ASSERT_EQ_INT(mr_xbus_publish(&card0, &t_c0_deep, &v, sizeof(v)),
-                          0);
+    MR_TEST_ASSERT_EQ_INT(mr_xbus_publish(&t_c0_deep, &v, sizeof(v)), 0);
 
-    /* sub_star (STATE) has 2 dirty topics: card0/com/status and
-     * card1/com/status */
+    mr_xbus_domain_switch(&card1);
+    v = 202U;
+    MR_TEST_ASSERT_EQ_INT(mr_xbus_publish(&t_c1_com, &v, sizeof(v)), 0);
+
+    mr_xbus_domain_switch(host);
+
+    /* sub_star (STATE) has 2 dirty topics: card0/com/status and card1/com/status */
     MR_TEST_ASSERT_EQ_UINT(mr_xbus_sub_pending(&sub_star), 2U);
     while (mr_xbus_sub_read(&sub_star, &out, sizeof(out), &meta) >= 0) {
         if (meta.topic == &t_c0_com) {
@@ -540,8 +544,7 @@ MR_TEST(xbus, wildcard_subscriptions_and_acl_filtering) {
     }
     MR_TEST_ASSERT_EQ_UINT(seen_mask, 3U);
 
-    /* sub_hash (QUEUE /card0/#) received t_c0_com and t_c0_deep, NEVER
-     * t_c0_priv */
+    /* sub_hash (QUEUE /card0/#) received t_c0_com and t_c0_deep, NEVER t_c0_priv */
     MR_TEST_ASSERT_EQ_UINT(mr_xbus_sub_pending(&sub_hash), 2U);
     MR_TEST_ASSERT_EQ_INT(mr_xbus_sub_read(&sub_hash, &out, sizeof(out), &meta),
                           (mr_ssize_t)sizeof(out));
@@ -557,8 +560,10 @@ MR_TEST(xbus, wildcard_subscriptions_and_acl_filtering) {
     /* Revoking ACL stops future wildcard deliveries */
     MR_TEST_ASSERT_EQ_INT(
         mr_xbus_topic_acl_revoke(&t_c0_com, host, MR_TRUE, MR_FALSE), 0);
+    mr_xbus_domain_switch(&card0);
     v = 111U;
-    MR_TEST_ASSERT_EQ_INT(mr_xbus_publish(&card0, &t_c0_com, &v, sizeof(v)), 0);
+    MR_TEST_ASSERT_EQ_INT(mr_xbus_publish(&t_c0_com, &v, sizeof(v)), 0);
+    mr_xbus_domain_switch(host);
     MR_TEST_ASSERT_EQ_UINT(mr_xbus_sub_pending(&sub_star), 0U);
 
     /* Cleanup */
@@ -585,20 +590,23 @@ MR_TEST(xbus, domain_reset_stale_and_introspection) {
 
     MR_TEST_ASSERT_EQ_INT(mr_xbus_domain_init(&cpu0, "cpu0"), 0);
     MR_TEST_ASSERT_EQ_INT(mr_xbus_domain_init(&cpu1, "cpu1"), 0);
-    MR_TEST_ASSERT_EQ_INT(
-        mr_xbus_topic_init(&t_att, host, "/shared/att", MR_NULL), 0);
+    MR_TEST_ASSERT_EQ_INT(mr_xbus_topic_init(&t_att, "/shared/att", MR_NULL),
+                          0);
 
     scfg.mode = MR_XBUS_SUB_STATE;
     scfg.flags = MR_XBUS_SUB_RETAIN;
     scfg.notify = test_notify_cb;
     scfg.param = &n_cpu1;
-    MR_TEST_ASSERT_EQ_INT(
-        mr_xbus_sub_init(&sub_cpu1, &cpu1, "/shared/att", &scfg), 0);
-    MR_TEST_ASSERT_EQ_INT(
-        mr_xbus_sub_init(&sub_cpu0, &cpu0, "/shared/att", MR_NULL), 0);
+    mr_xbus_domain_switch(&cpu1);
+    MR_TEST_ASSERT_EQ_INT(mr_xbus_sub_init(&sub_cpu1, "/shared/att", &scfg), 0);
+
+    mr_xbus_domain_switch(&cpu0);
+    MR_TEST_ASSERT_EQ_INT(mr_xbus_sub_init(&sub_cpu0, "/shared/att", MR_NULL),
+                          0);
 
     /* cpu0 publishes, cpu1 reads */
-    MR_TEST_ASSERT_EQ_INT(mr_xbus_publish(&cpu0, &t_att, &v, sizeof(v)), 0);
+    MR_TEST_ASSERT_EQ_INT(mr_xbus_publish(&t_att, &v, sizeof(v)), 0);
+    mr_xbus_domain_switch(host);
     MR_TEST_ASSERT_EQ_INT(mr_xbus_sub_read(&sub_cpu1, &out, sizeof(out), &meta),
                           (mr_ssize_t)sizeof(out));
     MR_TEST_ASSERT_EQ_UINT(out, 77U);
@@ -617,7 +625,9 @@ MR_TEST(xbus, domain_reset_stale_and_introspection) {
 
     /* Fresh publish clears STALE */
     v = 88U;
-    MR_TEST_ASSERT_EQ_INT(mr_xbus_publish(&cpu0, &t_att, &v, sizeof(v)), 0);
+    mr_xbus_domain_switch(&cpu0);
+    MR_TEST_ASSERT_EQ_INT(mr_xbus_publish(&t_att, &v, sizeof(v)), 0);
+    mr_xbus_domain_switch(host);
     MR_TEST_ASSERT_EQ_INT(mr_xbus_sub_read(&sub_cpu1, &out, sizeof(out), &meta),
                           (mr_ssize_t)sizeof(out));
     MR_TEST_ASSERT_EQ_UINT(out, 88U);
@@ -653,8 +663,7 @@ static void reentrant_notify_cb(mr_xbus_sub_t *sub, void *param) {
         ctx->value = val;
         if (ctx->out_topic) {
             mr_uint32_t doubled = val * 2U;
-            mr_xbus_publish(mr_xbus_domain_default(), ctx->out_topic, &doubled,
-                            sizeof(doubled));
+            mr_xbus_publish(ctx->out_topic, &doubled, sizeof(doubled));
         }
     }
     if (ctx->self_del) {
@@ -663,17 +672,16 @@ static void reentrant_notify_cb(mr_xbus_sub_t *sub, void *param) {
 }
 
 MR_TEST(xbus, reentrant_notify_and_self_delete) {
-    mr_xbus_domain_t *host = mr_xbus_domain_default();
     mr_xbus_topic_t t_in, t_out;
     mr_xbus_sub_t sub_in, sub_out;
     mr_xbus_sub_cfg_t cfg = {0};
     reentrant_ctx_t ctx = {0};
     mr_uint32_t v = 21U, out = 0U;
 
-    MR_TEST_ASSERT_EQ_INT(
-        mr_xbus_topic_init(&t_in, host, "/shared/re_in", MR_NULL), 0);
-    MR_TEST_ASSERT_EQ_INT(
-        mr_xbus_topic_init(&t_out, host, "/shared/re_out", MR_NULL), 0);
+    MR_TEST_ASSERT_EQ_INT(mr_xbus_topic_init(&t_in, "/shared/re_in", MR_NULL),
+                          0);
+    MR_TEST_ASSERT_EQ_INT(mr_xbus_topic_init(&t_out, "/shared/re_out", MR_NULL),
+                          0);
 
     ctx.out_topic = &t_out;
     ctx.self_del = MR_TRUE;
@@ -682,12 +690,11 @@ MR_TEST(xbus, reentrant_notify_and_self_delete) {
     cfg.flags = MR_XBUS_SUB_RETAIN;
     cfg.notify = reentrant_notify_cb;
     cfg.param = &ctx;
-    MR_TEST_ASSERT_EQ_INT(
-        mr_xbus_sub_init(&sub_in, host, "/shared/re_in", &cfg), 0);
-    MR_TEST_ASSERT_EQ_INT(
-        mr_xbus_sub_init(&sub_out, host, "/shared/re_out", MR_NULL), 0);
+    MR_TEST_ASSERT_EQ_INT(mr_xbus_sub_init(&sub_in, "/shared/re_in", &cfg), 0);
+    MR_TEST_ASSERT_EQ_INT(mr_xbus_sub_init(&sub_out, "/shared/re_out", MR_NULL),
+                          0);
 
-    MR_TEST_ASSERT_EQ_INT(mr_xbus_publish(host, &t_in, &v, sizeof(v)), 0);
+    MR_TEST_ASSERT_EQ_INT(mr_xbus_publish(&t_in, &v, sizeof(v)), 0);
     MR_TEST_ASSERT_EQ_UINT(ctx.value, 21U);
 
     MR_TEST_ASSERT_EQ_INT(
@@ -697,7 +704,7 @@ MR_TEST(xbus, reentrant_notify_and_self_delete) {
 
     /* sub_in already deleted itself safely; subsequent publish is harmless */
     v = 100U;
-    MR_TEST_ASSERT_EQ_INT(mr_xbus_publish(host, &t_in, &v, sizeof(v)), 0);
+    MR_TEST_ASSERT_EQ_INT(mr_xbus_publish(&t_in, &v, sizeof(v)), 0);
     MR_TEST_ASSERT_EQ_UINT(ctx.value, 21U);
 
     MR_TEST_ASSERT_EQ_INT(mr_xbus_sub_del(&sub_out), 0);
@@ -724,11 +731,13 @@ MR_TEST(xbus, acl_scrub_on_id_reuse_and_deleted_topic_queue) {
     tcfg.read_mask = MR_XBUS_ACL_DOMAIN(&dom_old);
     tcfg.write_mask = MR_XBUS_ACL_DOMAIN(&dom_old) | MR_XBUS_ACL_DOMAIN(host);
     MR_TEST_ASSERT_EQ_INT(
-        mr_xbus_topic_init(&t_acl, host, "/shared/restricted", &tcfg), 0);
-    MR_TEST_ASSERT_EQ_INT(mr_xbus_publish(host, &t_acl, &v, sizeof(v)), 0);
-    MR_TEST_ASSERT_EQ_INT(
-        mr_xbus_topic_read(&dom_old, &t_acl, &out, sizeof(out), &meta),
-        (mr_ssize_t)sizeof(out));
+        mr_xbus_topic_init(&t_acl, "/shared/restricted", &tcfg), 0);
+    MR_TEST_ASSERT_EQ_INT(mr_xbus_publish(&t_acl, &v, sizeof(v)), 0);
+
+    mr_xbus_domain_switch(&dom_old);
+    MR_TEST_ASSERT_EQ_INT(mr_xbus_topic_read(&t_acl, &out, sizeof(out), &meta),
+                          (mr_ssize_t)sizeof(out));
+    mr_xbus_domain_switch(host);
 
     /* Delete dom_old and create dom_new reusing the exact same ID */
     MR_TEST_ASSERT_EQ_INT(mr_xbus_domain_del(&dom_old), 0);
@@ -736,21 +745,21 @@ MR_TEST(xbus, acl_scrub_on_id_reuse_and_deleted_topic_queue) {
     MR_TEST_ASSERT_EQ_UINT(MR_XBUS_DOMAIN_ID(&dom_new), old_id);
 
     /* dom_new must NOT inherit dom_old's read or write permissions */
-    MR_TEST_ASSERT_EQ_INT(
-        mr_xbus_topic_read(&dom_new, &t_acl, &out, sizeof(out), &meta),
-        -MR_EPERM);
-    MR_TEST_ASSERT_EQ_INT(mr_xbus_publish(&dom_new, &t_acl, &v, sizeof(v)),
+    mr_xbus_domain_switch(&dom_new);
+    MR_TEST_ASSERT_EQ_INT(mr_xbus_topic_read(&t_acl, &out, sizeof(out), &meta),
                           -MR_EPERM);
+    MR_TEST_ASSERT_EQ_INT(mr_xbus_publish(&t_acl, &v, sizeof(v)), -MR_EPERM);
+    mr_xbus_domain_switch(host);
 
     /* 2. Queued message from a deleted dynamic topic sets meta.topic = NULL */
-    t_dyn = mr_xbus_topic_create(host, "/shared/ephemeral", MR_NULL);
+    t_dyn = mr_xbus_topic_create("/shared/ephemeral", MR_NULL);
     MR_TEST_ASSERT_NE_PTR(t_dyn, MR_NULL);
 
     qcfg.mode = MR_XBUS_SUB_QUEUE;
     qcfg.queue_depth = 2U;
-    MR_TEST_ASSERT_EQ_INT(
-        mr_xbus_sub_init(&sub_q, host, "/shared/ephemeral", &qcfg), 0);
-    MR_TEST_ASSERT_EQ_INT(mr_xbus_publish(host, t_dyn, &v, sizeof(v)), 0);
+    MR_TEST_ASSERT_EQ_INT(mr_xbus_sub_init(&sub_q, "/shared/ephemeral", &qcfg),
+                          0);
+    MR_TEST_ASSERT_EQ_INT(mr_xbus_publish(t_dyn, &v, sizeof(v)), 0);
 
     /* Delete dynamic topic before consumer pulls */
     MR_TEST_ASSERT_EQ_INT(mr_xbus_topic_del(t_dyn), 0);
@@ -810,9 +819,8 @@ static void sim_com_work_entry(mr_work_t *work, void *param) {
         == (mr_ssize_t)sizeof(id_ready)) {
         if (id_ready != 0U) {
             card->com_up = MR_TRUE;
-            /* Relative publish resolves under this card's domain */
-            mr_xbus_publish_path(&card->domain, "com/status", &status,
-                                 sizeof(status));
+            /* Relative publish resolves automatically under current card domain */
+            mr_xbus_publish_path("com/status", &status, sizeof(status));
         }
     }
 }
@@ -849,7 +857,11 @@ static void sim_led_work_entry(mr_work_t *work, void *param) {
 }
 
 static void sim_card_execute(sim_card_t *card) {
+    mr_xbus_domain_t *prev;
+
+    prev = mr_xbus_domain_switch(&card->domain);
     mr_workqueue_execute(&card->wq);
+    mr_xbus_domain_switch(prev);
 }
 
 MR_TEST(xbus, esarch_card_workqueue_scenario) {
@@ -866,9 +878,9 @@ MR_TEST(xbus, esarch_card_workqueue_scenario) {
 
     /* Host-level topics */
     MR_TEST_ASSERT_EQ_INT(
-        mr_xbus_topic_init(&t_temp, host, "/host/cpu_temp", MR_NULL), 0);
+        mr_xbus_topic_init(&t_temp, "/host/cpu_temp", MR_NULL), 0);
     MR_TEST_ASSERT_EQ_INT(
-        mr_xbus_topic_init(&t_identify, host, "/shared/identify", MR_NULL), 0);
+        mr_xbus_topic_init(&t_identify, "/shared/identify", MR_NULL), 0);
 
     /* Board-level front_led subscribes to all cards' com/status via wildcard */
     MR_TEST_ASSERT_EQ_INT(mr_workqueue_init(&led.wq), 0);
@@ -880,9 +892,9 @@ MR_TEST(xbus, esarch_card_workqueue_scenario) {
     cfg.notify = sim_schedule_work_notify;
     cfg.param = &led.work;
     MR_TEST_ASSERT_EQ_INT(
-        mr_xbus_sub_init(&led.sub_cards, host, "/*/com/status", &cfg), 0);
+        mr_xbus_sub_init(&led.sub_cards, "/*/com/status", &cfg), 0);
     MR_TEST_ASSERT_EQ_INT(
-        mr_xbus_sub_init(&led.sub_temp, host, "/host/cpu_temp", &cfg), 0);
+        mr_xbus_sub_init(&led.sub_temp, "/host/cpu_temp", &cfg), 0);
 
     /* Setup two virtual cards using identical relative paths */
     for (i = 0; i < 2; i++) {
@@ -900,33 +912,29 @@ MR_TEST(xbus, esarch_card_workqueue_scenario) {
         MR_TEST_ASSERT_EQ_INT(mr_work_bind(&cards[i].mdns_work, &cards[i].wq),
                               0);
 
-        MR_TEST_ASSERT_EQ_INT(mr_xbus_topic_init(&cards[i].com_topic,
-                                                 &cards[i].domain, "com/status",
-                                                 MR_NULL),
-                              0);
+        mr_xbus_domain_switch(&cards[i].domain);
+        MR_TEST_ASSERT_EQ_INT(
+            mr_xbus_topic_init(&cards[i].com_topic, "com/status", MR_NULL), 0);
         MR_TEST_ASSERT_EQ_INT(mr_xbus_topic_acl_grant(&cards[i].com_topic, host,
                                                       MR_TRUE, MR_FALSE),
                               0);
 
         cfg.notify = sim_schedule_work_notify;
         cfg.param = &cards[i].com_work;
-        MR_TEST_ASSERT_EQ_INT(mr_xbus_sub_init(&cards[i].com_id_sub,
-                                               &cards[i].domain,
-                                               "/shared/identify", &cfg),
-                              0);
+        MR_TEST_ASSERT_EQ_INT(
+            mr_xbus_sub_init(&cards[i].com_id_sub, "/shared/identify", &cfg),
+            0);
 
         cfg.param = &cards[i].mdns_work;
-        MR_TEST_ASSERT_EQ_INT(mr_xbus_sub_init(&cards[i].mdns_com_sub,
-                                               &cards[i].domain, "com/status",
-                                               &cfg),
-                              0);
+        MR_TEST_ASSERT_EQ_INT(
+            mr_xbus_sub_init(&cards[i].mdns_com_sub, "com/status", &cfg), 0);
     }
+    mr_xbus_domain_switch(host);
 
     /* Host publishes cpu_temp and identify completion */
-    MR_TEST_ASSERT_EQ_INT(mr_xbus_publish(host, &t_temp, &temp, sizeof(temp)),
-                          0);
+    MR_TEST_ASSERT_EQ_INT(mr_xbus_publish(&t_temp, &temp, sizeof(temp)), 0);
     MR_TEST_ASSERT_EQ_INT(
-        mr_xbus_publish(host, &t_identify, &id_ready, sizeof(id_ready)), 0);
+        mr_xbus_publish(&t_identify, &id_ready, sizeof(id_ready)), 0);
 
     /* Run card workqueues (round 1: com runs & publishes; round 2: mdns runs)
      */
@@ -995,42 +1003,43 @@ MR_TEST(xbus, stale_domain_ref_denied_after_id_reuse) {
     MR_TEST_ASSERT_EQ_UINT(MR_XBUS_DOMAIN_ID(dom_b), reused_id);
 
     /* Create one topic owned by dom_b and one world-accessible topic */
-    MR_TEST_ASSERT_EQ_INT(mr_xbus_topic_init(&t_priv, dom_b, "secret", MR_NULL),
-                          0);
+    mr_xbus_domain_switch(dom_b);
+    MR_TEST_ASSERT_EQ_INT(mr_xbus_topic_init(&t_priv, "secret", MR_NULL), 0);
+    MR_TEST_ASSERT_EQ_INT(mr_xbus_publish(&t_priv, &val, sizeof(val)), 0);
+
+    mr_xbus_domain_switch(host);
     tcfg.read_mask = MR_XBUS_ACL_ALL;
     tcfg.write_mask = MR_XBUS_ACL_ALL;
     MR_TEST_ASSERT_EQ_INT(
-        mr_xbus_topic_init(&t_all, host, "/shared/open_acl", &tcfg), 0);
-
-    /* dom_b works normally */
-    MR_TEST_ASSERT_EQ_INT(mr_xbus_publish(dom_b, &t_priv, &val, sizeof(val)),
-                          0);
-    MR_TEST_ASSERT_EQ_INT(mr_xbus_publish(host, &t_all, &val, sizeof(val)), 0);
+        mr_xbus_topic_init(&t_all, "/shared/open_acl", &tcfg), 0);
+    MR_TEST_ASSERT_EQ_INT(mr_xbus_publish(&t_all, &val, sizeof(val)), 0);
 
     /* Stale dom_a reference must be rejected on both topics, reset, and ACL */
+    mr_xbus_domain_switch(dom_a);
     MR_TEST_ASSERT_EQ_INT(mr_xbus_domain_reset(dom_a), -MR_ENOENT);
-    MR_TEST_ASSERT_EQ_INT(mr_xbus_publish(dom_a, &t_priv, &val, sizeof(val)),
+    MR_TEST_ASSERT_EQ_INT(mr_xbus_publish(&t_priv, &val, sizeof(val)),
                           -MR_ENOENT);
-    MR_TEST_ASSERT_EQ_INT(mr_xbus_publish(dom_a, &t_all, &val, sizeof(val)),
+    MR_TEST_ASSERT_EQ_INT(mr_xbus_publish(&t_all, &val, sizeof(val)),
                           -MR_ENOENT);
     MR_TEST_ASSERT_EQ_INT(
-        (int)mr_xbus_topic_read(dom_a, &t_priv, &out, sizeof(out), MR_NULL),
+        (int)mr_xbus_topic_read(&t_priv, &out, sizeof(out), MR_NULL),
         -MR_ENOENT);
     MR_TEST_ASSERT_EQ_INT(
-        (int)mr_xbus_topic_read(dom_a, &t_all, &out, sizeof(out), MR_NULL),
-        -MR_ENOENT);
+        (int)mr_xbus_topic_read(&t_all, &out, sizeof(out), MR_NULL), -MR_ENOENT);
     MR_TEST_ASSERT_EQ_INT(
         mr_xbus_topic_acl_grant(&t_priv, dom_a, MR_TRUE, MR_TRUE), -MR_ENOENT);
     MR_TEST_ASSERT_EQ_INT(
         mr_xbus_topic_acl_revoke(&t_priv, dom_a, MR_TRUE, MR_TRUE), -MR_ENOENT);
 
     /* dom_b can still read its topic */
+    mr_xbus_domain_switch(dom_b);
     MR_TEST_ASSERT_EQ_INT(
-        (int)mr_xbus_topic_read(dom_b, &t_priv, &out, sizeof(out), MR_NULL),
+        (int)mr_xbus_topic_read(&t_priv, &out, sizeof(out), MR_NULL),
         (int)sizeof(out));
     MR_TEST_ASSERT_EQ_UINT(out, val);
 
     /* Cleanup */
+    mr_xbus_domain_switch(host);
     MR_TEST_ASSERT_EQ_INT(mr_xbus_topic_del(&t_all), 0);
     MR_TEST_ASSERT_EQ_INT(mr_xbus_topic_del(&t_priv), 0);
     MR_TEST_ASSERT_EQ_INT(mr_xbus_domain_del(dom_b), 0);
@@ -1038,7 +1047,6 @@ MR_TEST(xbus, stale_domain_ref_denied_after_id_reuse) {
 }
 
 MR_TEST(xbus, retain_notify_self_delete_during_create) {
-    mr_xbus_domain_t *host = mr_xbus_domain_default();
     mr_xbus_topic_t topic;
     mr_xbus_sub_t static_sub;
     mr_xbus_sub_t *dyn_sub;
@@ -1046,9 +1054,8 @@ MR_TEST(xbus, retain_notify_self_delete_during_create) {
     mr_uint32_t val = 7U, hits = 0U;
 
     MR_TEST_ASSERT_EQ_INT(
-        mr_xbus_topic_init(&topic, host, "/shared/retain_self_del", MR_NULL),
-        0);
-    MR_TEST_ASSERT_EQ_INT(mr_xbus_publish(host, &topic, &val, sizeof(val)), 0);
+        mr_xbus_topic_init(&topic, "/shared/retain_self_del", MR_NULL), 0);
+    MR_TEST_ASSERT_EQ_INT(mr_xbus_publish(&topic, &val, sizeof(val)), 0);
 
     cfg.mode = MR_XBUS_SUB_STATE;
     cfg.flags = MR_XBUS_SUB_RETAIN | MR_XBUS_SUB_NOTIFY_RETAIN;
@@ -1056,13 +1063,13 @@ MR_TEST(xbus, retain_notify_self_delete_during_create) {
     cfg.param = &hits;
 
     /* Dynamic create must return MR_NULL instead of a dangling pointer */
-    dyn_sub = mr_xbus_sub_create(host, "/shared/retain_self_del", &cfg);
+    dyn_sub = mr_xbus_sub_create("/shared/retain_self_del", &cfg);
     TEST_ASSERT_TRUE(dyn_sub == MR_NULL);
     MR_TEST_ASSERT_EQ_UINT(hits, 7U);
 
     /* Static init must return -MR_ENOENT when detached during retain notify */
     MR_TEST_ASSERT_EQ_INT(
-        mr_xbus_sub_init(&static_sub, host, "/shared/retain_self_del", &cfg),
+        mr_xbus_sub_init(&static_sub, "/shared/retain_self_del", &cfg),
         -MR_ENOENT);
     MR_TEST_ASSERT_EQ_UINT(hits, 14U);
 
@@ -1070,7 +1077,6 @@ MR_TEST(xbus, retain_notify_self_delete_during_create) {
 }
 
 MR_TEST(xbus, publish_grow_preserves_var_queue_overwrite) {
-    mr_xbus_domain_t *host = mr_xbus_domain_default();
     mr_xbus_topic_t topic;
     mr_xbus_sub_t sub;
     mr_xbus_sub_cfg_t cfg = {0};
@@ -1084,21 +1090,21 @@ MR_TEST(xbus, publish_grow_preserves_var_queue_overwrite) {
     }
 
     MR_TEST_ASSERT_EQ_INT(
-        mr_xbus_topic_init(&topic, host, "/shared/grow_overwrite", MR_NULL), 0);
+        mr_xbus_topic_init(&topic, "/shared/grow_overwrite", MR_NULL), 0);
     cfg.mode = MR_XBUS_SUB_QUEUE;
     cfg.queue_depth = 2U;
     cfg.msg_size = 0U;
     cfg.flags = MR_XBUS_SUB_OVERWRITE;
     MR_TEST_ASSERT_EQ_INT(
-        mr_xbus_sub_init(&sub, host, "/shared/grow_overwrite", &cfg), 0);
+        mr_xbus_sub_init(&sub, "/shared/grow_overwrite", &cfg), 0);
 
     /* Fill queue with small messages, then overwrite with larger messages */
     MR_TEST_ASSERT_EQ_INT(
-        mr_xbus_publish(host, &topic, small_msg, sizeof(small_msg)), 0);
+        mr_xbus_publish(&topic, small_msg, sizeof(small_msg)), 0);
     MR_TEST_ASSERT_EQ_INT(
-        mr_xbus_publish(host, &topic, small_msg, sizeof(small_msg)), 0);
+        mr_xbus_publish(&topic, small_msg, sizeof(small_msg)), 0);
     MR_TEST_ASSERT_EQ_INT(
-        mr_xbus_publish(host, &topic, large_msg, sizeof(large_msg)), 0);
+        mr_xbus_publish(&topic, large_msg, sizeof(large_msg)), 0);
 
     /* First read gets second small message, second read gets large message */
     MR_TEST_ASSERT_EQ_INT(
@@ -1129,7 +1135,7 @@ typedef struct del_window_ctx {
 
 static void del_window_stale_notify(mr_xbus_sub_t *sub, void *param) {
     del_window_ctx_t *ctx = (del_window_ctx_t *)param;
-    mr_xbus_domain_t *probe;
+    mr_xbus_domain_t *probe, *prev;
     mr_xbus_sub_t *escaped;
     mr_xbus_topic_t tmp_topic;
     mr_uint32_t dummy = 1U;
@@ -1138,19 +1144,15 @@ static void del_window_stale_notify(mr_xbus_sub_t *sub, void *param) {
     ctx->invoked++;
 
     /* Creating sub/topic or publishing on closing domain must be rejected */
-    escaped
-        = mr_xbus_sub_create(ctx->closing_dom, "/shared/del_window_open",
-                             MR_NULL);
+    prev = mr_xbus_domain_switch(ctx->closing_dom);
+    escaped = mr_xbus_sub_create("/shared/del_window_open", MR_NULL);
     ctx->sub_blocked = (escaped == MR_NULL) ? MR_TRUE : MR_FALSE;
     ctx->topic_blocked
-        = (mr_xbus_topic_init(&tmp_topic, ctx->closing_dom, "late_topic",
-                              MR_NULL)
-           == -MR_ENOENT)
+        = (mr_xbus_topic_init(&tmp_topic, "late_topic", MR_NULL) == -MR_ENOENT)
             ? MR_TRUE
             : MR_FALSE;
     ctx->pub_blocked
-        = (mr_xbus_publish(ctx->closing_dom, ctx->open_topic, &dummy,
-                           sizeof(dummy))
+        = (mr_xbus_publish(ctx->open_topic, &dummy, sizeof(dummy))
            == -MR_ENOENT)
             ? MR_TRUE
             : MR_FALSE;
@@ -1160,6 +1162,7 @@ static void del_window_stale_notify(mr_xbus_sub_t *sub, void *param) {
     ctx->redel_blocked
         = (mr_xbus_domain_del(ctx->closing_dom) == -MR_ENOENT) ? MR_TRUE
                                                                : MR_FALSE;
+    mr_xbus_domain_switch(prev);
 
     /* Closing domain ID must stay reserved until cleanup finishes */
     probe = mr_xbus_domain_create("probe_during_del");
@@ -1189,10 +1192,12 @@ MR_TEST(xbus, domain_del_blocks_reentrant_subscribe_and_id_reuse) {
     tcfg.read_mask = MR_XBUS_ACL_ALL;
     tcfg.write_mask = MR_XBUS_ACL_ALL;
     MR_TEST_ASSERT_EQ_INT(
-        mr_xbus_topic_init(&t_open, host, "/shared/del_window_open", &tcfg), 0);
+        mr_xbus_topic_init(&t_open, "/shared/del_window_open", &tcfg), 0);
 
     /* Publish from dom so domain_del triggers stale notify on host_sub */
-    MR_TEST_ASSERT_EQ_INT(mr_xbus_publish(dom, &t_open, &val, sizeof(val)), 0);
+    mr_xbus_domain_switch(dom);
+    MR_TEST_ASSERT_EQ_INT(mr_xbus_publish(&t_open, &val, sizeof(val)), 0);
+    mr_xbus_domain_switch(host);
 
     ctx.closing_dom = dom;
     ctx.open_topic = &t_open;
@@ -1203,7 +1208,7 @@ MR_TEST(xbus, domain_del_blocks_reentrant_subscribe_and_id_reuse) {
     scfg.notify = del_window_stale_notify;
     scfg.param = &ctx;
     MR_TEST_ASSERT_EQ_INT(
-        mr_xbus_sub_init(&host_sub, host, "/shared/del_window_open", &scfg), 0);
+        mr_xbus_sub_init(&host_sub, "/shared/del_window_open", &scfg), 0);
 
     /* Delete dom and verify all reentrant operations in stale callback failed */
     MR_TEST_ASSERT_EQ_INT(mr_xbus_domain_del(dom), 0);
@@ -1236,9 +1241,8 @@ MR_TEST(xbus, retain_notify_domain_reset_unregisters_sub) {
     mr_uint32_t val = 99U;
 
     MR_TEST_ASSERT_EQ_INT(
-        mr_xbus_topic_init(&topic, host, "/shared/retain_dom_reset", MR_NULL),
-        0);
-    MR_TEST_ASSERT_EQ_INT(mr_xbus_publish(host, &topic, &val, sizeof(val)), 0);
+        mr_xbus_topic_init(&topic, "/shared/retain_dom_reset", MR_NULL), 0);
+    MR_TEST_ASSERT_EQ_INT(mr_xbus_publish(&topic, &val, sizeof(val)), 0);
 
     /* Dynamic create: retain callback calls domain_reset (not sub_del) */
     dom_dyn = mr_xbus_domain_create("reset_dyn");
@@ -1249,7 +1253,9 @@ MR_TEST(xbus, retain_notify_domain_reset_unregisters_sub) {
     scfg.flags = MR_XBUS_SUB_RETAIN | MR_XBUS_SUB_NOTIFY_RETAIN;
     scfg.notify = retain_reset_domain_notify;
     scfg.param = dom_dyn;
-    dyn_sub = mr_xbus_sub_create(dom_dyn, "/shared/retain_dom_reset", &scfg);
+    mr_xbus_domain_switch(dom_dyn);
+    dyn_sub = mr_xbus_sub_create("/shared/retain_dom_reset", &scfg);
+    mr_xbus_domain_switch(host);
     TEST_ASSERT_TRUE(dyn_sub == MR_NULL);
 
     /* Domain must release cleanly (proves dyn_sub released its domain ref) */
@@ -1262,19 +1268,219 @@ MR_TEST(xbus, retain_notify_domain_reset_unregisters_sub) {
     TEST_ASSERT_TRUE(mr_xbus_domain_get(dom_statik) == dom_statik);
 
     scfg.param = dom_statik;
+    mr_xbus_domain_switch(dom_statik);
     MR_TEST_ASSERT_EQ_INT(
-        mr_xbus_sub_init(&static_sub, dom_statik, "/shared/retain_dom_reset",
-                         &scfg),
+        mr_xbus_sub_init(&static_sub, "/shared/retain_dom_reset", &scfg),
         -MR_ENOENT);
+    mr_xbus_domain_switch(host);
 
     /* Zero static_sub storage and publish again to ensure no dangling list node */
     mr_memset(&static_sub, 0, sizeof(static_sub));
-    MR_TEST_ASSERT_EQ_INT(mr_xbus_publish(host, &topic, &val, sizeof(val)), 0);
+    MR_TEST_ASSERT_EQ_INT(mr_xbus_publish(&topic, &val, sizeof(val)), 0);
 
     /* Domain must release cleanly (proves static_sub released its domain ref) */
     MR_TEST_ASSERT_EQ_INT(mr_xbus_domain_del(dom_statik), 0);
     TEST_ASSERT_TRUE(mr_xbus_domain_put(dom_statik));
 
+    MR_TEST_ASSERT_EQ_INT(mr_xbus_topic_del(&topic), 0);
+}
+
+MR_TEST(xbus, wildcard_question_and_acl_set_sync) {
+    mr_xbus_domain_t *host = mr_xbus_domain_default();
+    mr_xbus_domain_t card;
+    mr_xbus_topic_t t_hit, t_miss_short, t_miss_long;
+    mr_xbus_topic_cfg_t tcfg = {0};
+    mr_xbus_sub_t sub;
+    mr_xbus_sub_cfg_t scfg = {0};
+    mr_xbus_meta_t meta = {0};
+    mr_uint32_t v = 0U, out = 0U;
+
+    MR_TEST_ASSERT_EQ_INT(mr_xbus_domain_init(&card, "qcard"), 0);
+
+    /* '?' matches exactly one character in a segment */
+    scfg.mode = MR_XBUS_SUB_QUEUE;
+    scfg.queue_depth = 8U;
+    MR_TEST_ASSERT_EQ_INT(mr_xbus_sub_init(&sub, "/*/sensor?", &scfg), 0);
+
+    mr_xbus_domain_switch(&card);
+    tcfg.read_mask = MR_XBUS_ACL_NONE;
+    tcfg.write_mask = MR_XBUS_ACL_DOMAIN(&card);
+    MR_TEST_ASSERT_EQ_INT(mr_xbus_topic_init(&t_hit, "sensor1", &tcfg), 0);
+    MR_TEST_ASSERT_EQ_INT(mr_xbus_topic_init(&t_miss_short, "sensor", &tcfg),
+                          0);
+    MR_TEST_ASSERT_EQ_INT(mr_xbus_topic_init(&t_miss_long, "sensor10", &tcfg),
+                          0);
+
+    /* Enable host read on all three via acl_set; only sensor1 matches '?' */
+    MR_TEST_ASSERT_EQ_INT(
+        mr_xbus_topic_acl_set(&t_miss_short, MR_XBUS_ACL_DOMAIN(host),
+                              MR_XBUS_ACL_DOMAIN(&card)),
+        0);
+    MR_TEST_ASSERT_EQ_INT(
+        mr_xbus_topic_acl_set(&t_miss_long, MR_XBUS_ACL_DOMAIN(host),
+                              MR_XBUS_ACL_DOMAIN(&card)),
+        0);
+
+    /* Before granting host read on t_hit, publish is not delivered */
+    v = 10U;
+    MR_TEST_ASSERT_EQ_INT(mr_xbus_publish(&t_hit, &v, sizeof(v)), 0);
+    MR_TEST_ASSERT_EQ_UINT(mr_xbus_sub_pending(&sub), 0U);
+
+    /* Grant host read via acl_set, then publish */
+    MR_TEST_ASSERT_EQ_INT(
+        mr_xbus_topic_acl_set(&t_hit, MR_XBUS_ACL_DOMAIN(host),
+                              MR_XBUS_ACL_DOMAIN(&card)),
+        0);
+    v = 20U;
+    MR_TEST_ASSERT_EQ_INT(mr_xbus_publish(&t_hit, &v, sizeof(v)), 0);
+    v = 30U;
+    MR_TEST_ASSERT_EQ_INT(mr_xbus_publish(&t_miss_short, &v, sizeof(v)), 0);
+    v = 40U;
+    MR_TEST_ASSERT_EQ_INT(mr_xbus_publish(&t_miss_long, &v, sizeof(v)), 0);
+
+    MR_TEST_ASSERT_EQ_UINT(mr_xbus_sub_pending(&sub), 1U);
+    MR_TEST_ASSERT_EQ_INT(mr_xbus_sub_read(&sub, &out, sizeof(out), &meta),
+                          (mr_ssize_t)sizeof(out));
+    MR_TEST_ASSERT_EQ_UINT(out, 20U);
+    MR_TEST_ASSERT_EQ_PTR(meta.topic, &t_hit);
+
+    /* Revoke via acl_set detaches binding */
+    MR_TEST_ASSERT_EQ_INT(
+        mr_xbus_topic_acl_set(&t_hit, MR_XBUS_ACL_NONE,
+                              MR_XBUS_ACL_DOMAIN(&card)),
+        0);
+    v = 50U;
+    MR_TEST_ASSERT_EQ_INT(mr_xbus_publish(&t_hit, &v, sizeof(v)), 0);
+    MR_TEST_ASSERT_EQ_UINT(mr_xbus_sub_pending(&sub), 0U);
+
+    mr_xbus_domain_switch(host);
+    MR_TEST_ASSERT_EQ_INT(mr_xbus_sub_del(&sub), 0);
+    MR_TEST_ASSERT_EQ_INT(mr_xbus_topic_del(&t_miss_long), 0);
+    MR_TEST_ASSERT_EQ_INT(mr_xbus_topic_del(&t_miss_short), 0);
+    MR_TEST_ASSERT_EQ_INT(mr_xbus_topic_del(&t_hit), 0);
+    MR_TEST_ASSERT_EQ_INT(mr_xbus_domain_del(&card), 0);
+}
+
+MR_TEST(xbus, topic_find_refcount_and_sub_pattern) {
+    mr_xbus_topic_t *topic, *found;
+    mr_xbus_sub_t *sub;
+
+    topic = mr_xbus_topic_create("ref_topic", MR_NULL);
+    MR_TEST_ASSERT_NE_PTR(topic, MR_NULL);
+
+    /* Relative and absolute find return the topic with an extra ref */
+    found = mr_xbus_topic_find("ref_topic");
+    MR_TEST_ASSERT_EQ_PTR(found, topic);
+    MR_TEST_ASSERT_EQ_INT(mr_xbus_topic_put(found), MR_FALSE);
+
+    found = mr_xbus_topic_find("/host/ref_topic");
+    MR_TEST_ASSERT_EQ_PTR(found, topic);
+    MR_TEST_ASSERT_EQ_INT(mr_xbus_topic_put(found), MR_FALSE);
+
+    MR_TEST_ASSERT_EQ_PTR(mr_xbus_topic_find("/host/nonexistent"), MR_NULL);
+
+    /* Hold extra topic ref across del, then release */
+    MR_TEST_ASSERT_EQ_PTR(mr_xbus_topic_get(topic), topic);
+    MR_TEST_ASSERT_EQ_INT(mr_xbus_topic_del(topic), 0);
+    MR_TEST_ASSERT_EQ_INT(mr_xbus_topic_put(topic), MR_TRUE);
+
+    /* Subscription pattern macro and get/put lifecycle */
+    sub = mr_xbus_sub_create("ref_topic", MR_NULL);
+    MR_TEST_ASSERT_NE_PTR(sub, MR_NULL);
+    TEST_ASSERT_EQ_STR(MR_XBUS_SUB_PATTERN(sub), "/host/ref_topic");
+    MR_TEST_ASSERT_EQ_PTR(mr_xbus_sub_get(sub), sub);
+    MR_TEST_ASSERT_EQ_INT(mr_xbus_sub_del(sub), 0);
+    MR_TEST_ASSERT_EQ_INT(mr_xbus_sub_put(sub), MR_TRUE);
+}
+
+MR_TEST(xbus, queue_fixed_truncate_clear_and_domain_reset_null) {
+    mr_xbus_domain_t *host = mr_xbus_domain_default();
+    mr_xbus_domain_t dom;
+    mr_xbus_topic_t topic;
+    mr_xbus_sub_t sub_q, sub_dom;
+    mr_xbus_sub_cfg_t qcfg = {0};
+    mr_xbus_meta_t meta = {0};
+    mr_uint8_t tx[8] = {1U, 2U, 3U, 4U, 5U, 6U, 7U, 8U};
+    mr_uint8_t rx[8] = {0};
+    mr_uint32_t out = 0U;
+
+    MR_TEST_ASSERT_EQ_INT(mr_xbus_domain_init(&dom, "rdom"), 0);
+    MR_TEST_ASSERT_EQ_INT(mr_xbus_topic_init(&topic, "/shared/qtrunc", MR_NULL),
+                          0);
+
+    /* Fixed-size queue slot (msg_size = 4) truncates 8-byte publish on enqueue */
+    qcfg.mode = MR_XBUS_SUB_QUEUE;
+    qcfg.queue_depth = 4U;
+    qcfg.msg_size = 4U;
+    MR_TEST_ASSERT_EQ_INT(mr_xbus_sub_init(&sub_q, "/shared/qtrunc", &qcfg), 0);
+
+    MR_TEST_ASSERT_EQ_INT(mr_xbus_publish(&topic, tx, sizeof(tx)), 0);
+    MR_TEST_ASSERT_EQ_INT(mr_xbus_sub_read(&sub_q, rx, sizeof(rx), &meta), 4);
+    MR_TEST_ASSERT_EQ_UINT(meta.len, 4U);
+    TEST_ASSERT_TRUE((meta.flags & MR_XBUS_FLAG_TRUNCATED) != 0U);
+    MR_TEST_ASSERT_EQ_INT(mr_memcmp(rx, tx, 4U), 0);
+
+    /* Queue clear discards all pending items */
+    MR_TEST_ASSERT_EQ_INT(mr_xbus_publish(&topic, tx, 4U), 0);
+    MR_TEST_ASSERT_EQ_INT(mr_xbus_publish(&topic, tx, 4U), 0);
+    MR_TEST_ASSERT_EQ_UINT(mr_xbus_sub_pending(&sub_q), 2U);
+    MR_TEST_ASSERT_EQ_INT(mr_xbus_sub_clear(&sub_q), 0);
+    MR_TEST_ASSERT_EQ_UINT(mr_xbus_sub_pending(&sub_q), 0U);
+    MR_TEST_ASSERT_EQ_INT(mr_xbus_sub_read(&sub_q, rx, sizeof(rx), &meta),
+                          -MR_EAGAIN);
+
+    /* mr_xbus_domain_reset(MR_NULL) resets current domain */
+    mr_xbus_domain_switch(&dom);
+    MR_TEST_ASSERT_EQ_INT(
+        mr_xbus_sub_init(&sub_dom, "/shared/qtrunc", MR_NULL), 0);
+    MR_TEST_ASSERT_EQ_INT(mr_xbus_publish(&topic, tx, 4U), 0);
+    MR_TEST_ASSERT_EQ_INT(mr_xbus_domain_reset(MR_NULL), 0);
+    MR_TEST_ASSERT_EQ_INT(mr_xbus_sub_read(&sub_dom, &out, sizeof(out), &meta),
+                          -MR_ECANCELED);
+
+    mr_xbus_domain_switch(host);
+    MR_TEST_ASSERT_EQ_INT(
+        mr_xbus_topic_read(&topic, &out, sizeof(out), &meta), 4);
+    TEST_ASSERT_TRUE((meta.flags & MR_XBUS_FLAG_STALE) != 0U);
+
+    MR_TEST_ASSERT_EQ_INT(mr_xbus_sub_del(&sub_dom), 0);
+    MR_TEST_ASSERT_EQ_INT(mr_xbus_sub_del(&sub_q), 0);
+    MR_TEST_ASSERT_EQ_INT(mr_xbus_topic_del(&topic), 0);
+    MR_TEST_ASSERT_EQ_INT(mr_xbus_domain_del(&dom), 0);
+}
+
+MR_TEST(xbus, notify_collector_heap_spill) {
+    enum { SUB_CNT = MR_CFG_XBUS_NOTIFY_STACK_CAP + 2U };
+    mr_xbus_topic_t topic;
+    mr_xbus_sub_t subs[SUB_CNT];
+    mr_xbus_sub_cfg_t cfg = {0};
+    test_notify_ctx_t ctxs[SUB_CNT];
+    mr_uint32_t val = 0x1234U;
+    mr_size_t i;
+
+    MR_TEST_ASSERT_EQ_INT(
+        mr_xbus_topic_init(&topic, "/shared/many_subs", MR_NULL), 0);
+
+    cfg.mode = MR_XBUS_SUB_STATE;
+    cfg.flags = MR_XBUS_SUB_RETAIN;
+    cfg.notify = test_notify_cb;
+    for (i = 0U; i < SUB_CNT; i++) {
+        mr_memset(&ctxs[i], 0, sizeof(ctxs[i]));
+        cfg.param = &ctxs[i];
+        MR_TEST_ASSERT_EQ_INT(
+            mr_xbus_sub_init(&subs[i], "/shared/many_subs", &cfg), 0);
+    }
+
+    /* Exceeding MR_CFG_XBUS_NOTIFY_STACK_CAP spills collector to heap */
+    MR_TEST_ASSERT_EQ_INT(mr_xbus_publish(&topic, &val, sizeof(val)), 0);
+    for (i = 0U; i < SUB_CNT; i++) {
+        MR_TEST_ASSERT_EQ_UINT(ctxs[i].count, 1U);
+        MR_TEST_ASSERT_EQ_PTR(ctxs[i].last_sub, &subs[i]);
+    }
+
+    for (i = 0U; i < SUB_CNT; i++) {
+        MR_TEST_ASSERT_EQ_INT(mr_xbus_sub_del(&subs[i]), 0);
+    }
     MR_TEST_ASSERT_EQ_INT(mr_xbus_topic_del(&topic), 0);
 }
 
@@ -1287,7 +1493,6 @@ typedef struct mt_payload {
 } mt_payload_t;
 
 typedef struct mt_ctx {
-    mr_xbus_domain_t *domain;
     mr_xbus_topic_t *topic;
     mr_xbus_sub_t *sub_state;
     mr_xbus_sub_t *sub_queue;
@@ -1305,7 +1510,7 @@ static void *mt_pub_thread(void *arg) {
         msg.seq = i;
         msg.magic = 0x5a5aa5a5U;
         msg.inv_seq = ~i;
-        if (mr_xbus_publish(ctx->domain, ctx->topic, &msg, sizeof(msg)) != 0) {
+        if (mr_xbus_publish(ctx->topic, &msg, sizeof(msg)) != 0) {
             mr_atomic_fetch_add(&ctx->errors, 1);
         }
     }
@@ -1343,7 +1548,6 @@ static void *mt_sub_thread(void *arg) {
 }
 
 MR_TEST(xbus, concurrent_publish_and_read) {
-    mr_xbus_domain_t *host = mr_xbus_domain_default();
     mr_xbus_topic_t topic;
     mr_xbus_sub_t sub_state, sub_queue;
     mr_xbus_sub_cfg_t qcfg = {0};
@@ -1351,16 +1555,15 @@ MR_TEST(xbus, concurrent_publish_and_read) {
     pthread_t t_pub, t_sub;
 
     MR_TEST_ASSERT_EQ_INT(
-        mr_xbus_topic_init(&topic, host, "/shared/mt_stress", MR_NULL), 0);
+        mr_xbus_topic_init(&topic, "/shared/mt_stress", MR_NULL), 0);
     MR_TEST_ASSERT_EQ_INT(
-        mr_xbus_sub_init(&sub_state, host, "/shared/mt_stress", MR_NULL), 0);
+        mr_xbus_sub_init(&sub_state, "/shared/mt_stress", MR_NULL), 0);
     qcfg.mode = MR_XBUS_SUB_QUEUE;
     qcfg.queue_depth = 32U;
     qcfg.flags = MR_XBUS_SUB_OVERWRITE;
     MR_TEST_ASSERT_EQ_INT(
-        mr_xbus_sub_init(&sub_queue, host, "/shared/mt_stress", &qcfg), 0);
+        mr_xbus_sub_init(&sub_queue, "/shared/mt_stress", &qcfg), 0);
 
-    ctx.domain = host;
     ctx.topic = &topic;
     ctx.sub_state = &sub_state;
     ctx.sub_queue = &sub_queue;

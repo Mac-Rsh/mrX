@@ -106,10 +106,13 @@ typedef struct i2c_priv {
 } i2c_priv_t;
 
 static mr_bool_t i2c_fifo_push(i2c_slave_fifo_t *fifo, mr_uint8_t byte) {
+    /* Check FIFO capacity */
     if ((fifo->data == MR_NULL) || (fifo->cap == 0U)
         || (fifo->count >= fifo->cap)) {
         return MR_FALSE;
     }
+
+    /* Push byte into FIFO */
     fifo->data[fifo->head] = byte;
     fifo->head = (fifo->head + 1U) % fifo->cap;
     fifo->count++;
@@ -117,9 +120,12 @@ static mr_bool_t i2c_fifo_push(i2c_slave_fifo_t *fifo, mr_uint8_t byte) {
 }
 
 static mr_bool_t i2c_fifo_pop(i2c_slave_fifo_t *fifo, mr_uint8_t *byte) {
+    /* Check FIFO availability */
     if ((fifo->data == MR_NULL) || (fifo->cap == 0U) || (fifo->count == 0U)) {
         return MR_FALSE;
     }
+
+    /* Pop byte from FIFO */
     *byte = fifo->data[fifo->tail];
     fifo->tail = (fifo->tail + 1U) % fifo->cap;
     fifo->count--;
@@ -127,12 +133,14 @@ static mr_bool_t i2c_fifo_pop(i2c_slave_fifo_t *fifo, mr_uint8_t *byte) {
 }
 
 static void i2c_fifo_reset(i2c_slave_fifo_t *fifo) {
+    /* Reset FIFO state */
     fifo->head = 0U;
     fifo->tail = 0U;
     fifo->count = 0U;
 }
 
 static void i2c_slave_notify(const i2c_priv_t *priv, mr_uint32_t events) {
+    /* Filter I2C events */
     events &= priv->slave.event_mask;
     if ((events != 0U) && (priv->driver != MR_NULL)) {
         mr_i2c_event_raise(priv->driver, events);
@@ -140,6 +148,7 @@ static void i2c_slave_notify(const i2c_priv_t *priv, mr_uint32_t events) {
 }
 
 static void i2c_slave_irq_control(i2c_priv_t *priv, mr_bool_t enable) {
+    /* Control slave interrupts */
 #if defined(STM32_I2C_V2)
     uint32_t cr1_it = I2C_CR1_ADDRIE | I2C_CR1_RXIE | I2C_CR1_TXIE
                     | I2C_CR1_STOPIE | I2C_CR1_NACKIE | I2C_CR1_ERRIE;
@@ -163,11 +172,15 @@ static void i2c_slave_irq_control(i2c_priv_t *priv, mr_bool_t enable) {
 static void i2c_slave_disable(i2c_priv_t *priv) {
     int mask;
 
+    /* Check slave state */
     if (!priv->slave.active) {
         return;
     }
 
+    /* Disable interrupt */
     mask = mr_port_irq_disable();
+
+    /* Deactivate slave and slave interrupts */
     priv->slave.active = 0U;
     priv->slave.sending = 0U;
     if (priv->initialized) {
@@ -179,8 +192,12 @@ static void i2c_slave_disable(i2c_priv_t *priv) {
     if (priv->er_irq_valid && (priv->er_irqn != priv->ev_irqn)) {
         HAL_NVIC_DisableIRQ(priv->er_irqn);
     }
+
+    /* Reset slave FIFOs */
     i2c_fifo_reset(&priv->slave.rx_fifo);
     i2c_fifo_reset(&priv->slave.tx_fifo);
+
+    /* Enable interrupt */
     mr_port_irq_enable(mask);
 }
 
@@ -233,6 +250,7 @@ static mr_err_t i2c_error_status(const i2c_priv_t *priv,
                                  HAL_StatusTypeDef status) {
     uint32_t err;
 
+    /* Translate HAL status */
     if (status == HAL_OK) {
         return 0;
     }
@@ -243,6 +261,7 @@ static mr_err_t i2c_error_status(const i2c_priv_t *priv,
         return -MR_EBUSY;
     }
 
+    /* Translate HAL error flags */
     err = HAL_I2C_GetError(&priv->handle);
     if ((err & HAL_I2C_ERROR_ARLO) != 0U) {
         return -MR_EAGAIN;
@@ -261,6 +280,7 @@ static mr_err_t i2c_hw_init(i2c_priv_t *priv, mr_uint32_t clock_rate,
 #endif /* defined(STM32_I2C_V2) */
     mr_err_t ret;
 
+    /* Select bus timing from override or computation */
 #if defined(STM32_I2C_V2)
     if (priv->has_timing_override) {
         timing = priv->timing_override;
@@ -279,6 +299,7 @@ static mr_err_t i2c_hw_init(i2c_priv_t *priv, mr_uint32_t clock_rate,
     init.DutyCycle = I2C_DUTYCYCLE_2;
 #endif /* defined(STM32_I2C_V2) */
 
+    /* Set slave address and addressing mode */
     init.OwnAddress1
         = addr10 ? (uint32_t)(own_addr & 0x03FFU)
                  : (uint32_t)((own_addr & 0x7FU) << 1U);
@@ -312,9 +333,12 @@ static mr_err_t i2c_hw_init(i2c_priv_t *priv, mr_uint32_t clock_rate,
 static mr_err_t i2c_pins_init(i2c_priv_t *priv) {
     mr_err_t ret;
 
+    /* Skip initialized pins */
     if (priv->pins_inited) {
         return 0;
     }
+
+    /* Check pin resources */
     if ((priv->scl.spec.drv == MR_NULL) || (priv->sda.spec.drv == MR_NULL)) {
         return -MR_ENODEV;
     }
@@ -367,7 +391,7 @@ static mr_err_t i2c_configure(const mr_driver_t *drv,
         if (!priv->ev_irq_valid) {
             return -MR_ENODEV;
         }
-        if ((!addr10 && (config->own_addr > 0x7FU))
+        if (((!addr10) && (config->own_addr > 0x7FU))
             || (addr10 && (config->own_addr > 0x3FFU))) {
             return -MR_EINVAL;
         }
@@ -418,17 +442,23 @@ static mr_err_t i2c_configuration(const mr_driver_t *drv,
                                   mr_i2c_config_t *config) {
     i2c_priv_t *priv = MR_DRIVER_PRIV(drv);
 
+    /* Check I2C state */
     if (!priv->initialized) {
         return -MR_ENODEV;
     }
+
+    /* Get I2C configuration */
     *config = priv->config;
     return 0;
 }
 
 static mr_err_t i2c_ensure_addr_mode(i2c_priv_t *priv, mr_bool_t addr10) {
+    /* Skip matching address mode */
     if ((priv->addr10_active != 0U) == (addr10 != MR_FALSE)) {
         return 0;
     }
+
+    /* Reinit I2C for the requested address mode */
     return i2c_hw_init(priv, priv->config.clock_rate, 0U, addr10);
 }
 
@@ -440,16 +470,21 @@ static uint16_t i2c_hal_addr(mr_uint16_t addr, mr_bool_t addr10) {
 static mr_err_t i2c_check_msg(const mr_i2c_msg_t *msg) {
     mr_bool_t addr10 = (msg->flags & MR_I2C_MSG_ADDR10) != 0U;
 
+    /* Check message flags */
     if ((msg->flags & MR_I2C_MSG_STOP) && (msg->flags & MR_I2C_MSG_NOSTOP)) {
         return -MR_EINVAL;
     }
+
+    /* Check message buffer */
     if ((msg->len != 0U) && (msg->buf == MR_NULL)) {
         return -MR_EINVAL;
     }
+
+    /* Check message length and address range */
     if (msg->len > 0xFFFFU) {
         return -MR_ERANGE;
     }
-    if (!addr10 && (msg->addr > 0x7FU)) {
+    if ((!addr10) && (msg->addr > 0x7FU)) {
         return -MR_EINVAL;
     }
     if (addr10 && (msg->addr > 0x3FFU)) {
@@ -465,6 +500,7 @@ static mr_ssize_t i2c_transfer(const mr_driver_t *drv,
     mr_size_t i;
     mr_err_t ret;
 
+    /* Check controller state */
     if (!priv->initialized) {
         return -MR_ENODEV;
     }
@@ -492,7 +528,7 @@ static mr_ssize_t i2c_transfer(const mr_driver_t *drv,
         }
 
         /* Combine Write(1..2B reg, NOSTOP) + Read(same addr) via Mem_Read */
-        if (!is_read && ((msg->flags & MR_I2C_MSG_NOSTOP) != 0U)
+        if ((!is_read) && ((msg->flags & MR_I2C_MSG_NOSTOP) != 0U)
             && ((i + 1U) < num) && ((msg->len == 1U) || (msg->len == 2U))) {
             const mr_i2c_msg_t *next = &msgs[i + 1U];
             mr_bool_t next_read = (next->flags & MR_I2C_MSG_READ) != 0U;
@@ -559,14 +595,20 @@ static mr_ssize_t i2c_slave_read(const mr_driver_t *drv, void *buf,
     mr_size_t count = 0U;
     int mask;
 
+    /* Check slave state */
     if (!priv->slave.active) {
         return -MR_ENODEV;
     }
 
+    /* Disable interrupt */
     mask = mr_port_irq_disable();
+
+    /* Copy received bytes from the RX FIFO */
     while ((count < size) && i2c_fifo_pop(&priv->slave.rx_fifo, &dst[count])) {
         count++;
     }
+
+    /* Enable interrupt */
     mr_port_irq_enable(mask);
     return (mr_ssize_t)count;
 }
@@ -578,14 +620,20 @@ static mr_ssize_t i2c_slave_write(const mr_driver_t *drv, const void *buf,
     mr_size_t count = 0U;
     int mask;
 
+    /* Check slave state */
     if (!priv->slave.active) {
         return -MR_ENODEV;
     }
 
+    /* Disable interrupt */
     mask = mr_port_irq_disable();
+
+    /* Push transmit bytes into the TX FIFO */
     while ((count < size) && i2c_fifo_push(&priv->slave.tx_fifo, src[count])) {
         count++;
     }
+
+    /* Enable interrupt */
     mr_port_irq_enable(mask);
     return (mr_ssize_t)count;
 }
@@ -595,19 +643,27 @@ static mr_err_t i2c_event_control(const mr_driver_t *drv, mr_uint32_t events,
     i2c_priv_t *priv = MR_DRIVER_PRIV(drv);
     int mask;
 
+    /* Check parameters */
     if ((events == 0U) || ((events & ~I2C_SLAVE_EVENT_MASK) != 0U)) {
         return -MR_EINVAL;
     }
+
+    /* Check slave state */
     if (!priv->slave.active) {
         return -MR_ENODEV;
     }
 
+    /* Disable interrupt */
     mask = mr_port_irq_disable();
+
+    /* Update event mask */
     if (enable) {
         priv->slave.event_mask |= events;
     } else {
         priv->slave.event_mask &= ~events;
     }
+
+    /* Enable interrupt */
     mr_port_irq_enable(mask);
     return 0;
 }
@@ -617,6 +673,7 @@ MR_UNUSED static void i2c_slave_irq(i2c_priv_t *priv) {
     mr_uint32_t events = 0U;
     mr_uint8_t byte;
 
+    /* Check slave state */
     if (!priv->slave.active) {
         return;
     }

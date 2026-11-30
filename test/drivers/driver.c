@@ -537,12 +537,12 @@ MR_TEST(driver, shutdown_fail_keeps_setup) {
     MR_TEST_EXPECT_EQ_INT(MR_DRIVER_IS_SETUP(drv), MR_TRUE);
     MR_TEST_EXPECT_EQ_INT(mr_driver_is_ready(drv), MR_FALSE);
 
-    /* Idempotent setup recovers ready without re-running init */
+    /* Setup on a failed-shutdown driver must not mask the error or fake ready */
     ret = mr_driver_setup(drv);
-    MR_TEST_EXPECT_EQ_INT(ret, 0);
+    MR_TEST_EXPECT_EQ_INT(ret, -1);
     MR_TEST_EXPECT_EQ_INT(test_driver_init_count, 1);
-    MR_TEST_EXPECT_EQ_INT(mr_driver_state(drv), 0);
-    MR_TEST_EXPECT_EQ_INT(mr_driver_is_ready(drv), MR_TRUE);
+    MR_TEST_EXPECT_EQ_INT(mr_driver_state(drv), -1);
+    MR_TEST_EXPECT_EQ_INT(mr_driver_is_ready(drv), MR_FALSE);
 
     ret = mr_driver_shutdown(drv);
     MR_TEST_EXPECT_EQ_INT(ret, -1);
@@ -737,6 +737,17 @@ MR_TEST(driver, hardtree_properties_and_registration) {
     if (found) {
         MR_TEST_EXPECT_EQ_INT(mr_driver_put(found), MR_FALSE);
     }
+    MR_TEST_EXPECT_EQ_PTR(
+        MR_HT_DRIVER_FIND_OR(MR_HT_LABEL(driver_test_auto), MR_NULL),
+        automatic);
+    MR_TEST_EXPECT_EQ_PTR(
+        MR_HT_DRIVER_FIND_OR(MR_HT_LABEL(driver_test_disabled), MR_NULL),
+        MR_NULL);
+    MR_TEST_EXPECT_EQ_PTR(
+        MR_HT_DRIVER_FIND_OR(MR_HT_LABEL(driver_test_missing), MR_NULL),
+        MR_NULL);
+    MR_TEST_EXPECT_EQ_PTR(
+        MR_HT_DRIVER_FIND_OR(MR_HT_DRIVER_PARENT(0), MR_NULL), MR_NULL);
     MR_TEST_EXPECT_EQ_PTR(mr_driver_find("driver_test_disabled"), MR_NULL);
 }
 #endif /* MR_HT_HAS_DRIVER() */

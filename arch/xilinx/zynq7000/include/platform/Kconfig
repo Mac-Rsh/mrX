@@ -1,0 +1,17 @@
+menu "Platform: Zynq-7000"
+
+# ==================================
+# PLATFORM
+# ==================================
+config MR_USE_PLATFORM
+    def_bool y
+
+config MR_USE_ZYNQ7000
+    def_bool y
+    select MR_USE_IRQ
+    help
+        Use a classic Vitis Standalone BSP for Zynq-7000 CPU0. Board code
+        configures the PS clocks and pin mux before starting mrX. Do not
+        share the GIC or an mrX-owned peripheral with a parallel BSP driver.
+
+endmenu

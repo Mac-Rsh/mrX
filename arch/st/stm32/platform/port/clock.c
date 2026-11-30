@@ -166,7 +166,9 @@ mr_uint64_t mr_port_clock_hires_tick(void) {
     mask = mr_port_irq_disable();
 
     /* Check clock state */
-    if (!__clock_hires_ready || (SystemCoreClock == 0U)) {
+    if ((!__clock_hires_ready) || (SystemCoreClock == 0U)) {
+
+        /* Unlock */
         mr_port_irq_enable(mask);
         return 0U;
     }

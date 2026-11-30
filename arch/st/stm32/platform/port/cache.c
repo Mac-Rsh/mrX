@@ -169,7 +169,7 @@ mr_err_t mr_port_dcache_disable(void) {
 
 #if defined(STM32_DCACHE_HAL)
     /* Skip uninitialized or disabled peripheral D-Cache */
-    if (!__dcache_inited || (HAL_DCACHE_IsEnabled(&__dcache) == 0U)) {
+    if ((!__dcache_inited) || (HAL_DCACHE_IsEnabled(&__dcache) == 0U)) {
         return 0;
     }
 #endif /* defined(STM32_DCACHE_HAL) */

@@ -74,15 +74,15 @@ stateDiagram-v2
 
 ### 运行期行为约定
 
-| 场景                                                   | 行为                                                                                                       |
-|--------------------------------------------------------|------------------------------------------------------------------------------------------------------------|
-| 对已 setup 的驱动再次 `mr_driver_setup`                | 幂等，直接将状态清 0 并返回 0，不重复执行 `init`                                                           |
-| 对未 setup 的驱动调用 `mr_driver_shutdown`             | 安全返回 0，不执行 `deinit`                                                                                |
-| 并发对同一驱动执行 `setup`/`shutdown`                  | 后到者原子抢锁失败，立即返回 `-MR_EBUSY`，不阻塞等待                                                       |
-| 对已调用 `mr_driver_del` 的驱动执行 `setup`/`shutdown` | 返回 `-MR_EPERM`                                                                                           |
-| `clazz` 未提供 `init` 或 `deinit`                      | 视为无需硬件操作，直接成功并更新 `SETUP` 标志                                                              |
-| `init` 返回非 0                                        | `setup` 返回该错误码，驱动保持未 setup，错误码写入 `state`                                                 |
-| `deinit` 返回非 0                                      | `shutdown` 返回该错误码，驱动保持 `SETUP` 标志，错误码写入 `state`（`mr_driver_is_ready` 返回 `MR_FALSE`） |
+| 场景                                                   | 行为                                                                                                                                               |
+|--------------------------------------------------------|----------------------------------------------------------------------------------------------------------------------------------------------------|
+| 对已 setup 的驱动再次 `mr_driver_setup`                | 不重复执行 `init`，直接返回当前 `state`（正常态返回 0；若处于错误态则透传错误码，不清除错误且不恢复 `ready`）                                      |
+| 对未 setup 的驱动调用 `mr_driver_shutdown`             | 安全返回 0，不执行 `deinit`                                                                                                                        |
+| 并发对同一驱动执行 `setup`/`shutdown`                  | 后到者原子抢锁失败，立即返回 `-MR_EBUSY`，不阻塞等待                                                                                               |
+| 对已调用 `mr_driver_del` 的驱动执行 `setup`/`shutdown` | 返回 `-MR_EPERM`                                                                                                                                   |
+| `clazz` 未提供 `init` 或 `deinit`                      | 视为无需硬件操作，直接成功并更新 `SETUP` 标志                                                                                                      |
+| `init` 返回非 0                                        | `setup` 返回该错误码，驱动保持未 setup，错误码写入 `state`                                                                                         |
+| `deinit` 返回非 0                                      | `shutdown` 返回该错误码，驱动保持 `SETUP` 标志，错误码写入 `state`（`mr_driver_is_ready` 返回 `MR_FALSE`，需重试 `shutdown` 完成后再重新 `setup`） |
 
 ### 初始化级别
 
@@ -151,6 +151,7 @@ stateDiagram-v2
 | `MR_DRIVER_CLAZZES_STATIK(_name)` / `MR_DRIVER_CLAZZES_DYNAMIC(_name)` | 获取静态 / 动态通道 clazz 指针                                                           |
 | `MR_HT_DRIVER_INSTALL(_id, _dclazz, _type, _data, _priv, _ops)`        | 从 HardTree 节点安装驱动实例（级别取 `INIT_LEVEL` 属性，缺省为 `MR_DRIVER_LEVEL_DEFER`） |
 | `MR_HT_DRIVER_FIND(_node)`                                             | 通过 HardTree 节点名取驱动对象地址                                                       |
+| `MR_HT_DRIVER_FIND_OR(_node, _default)`                                | 通过 HardTree 节点名取驱动对象地址，节点不存在或未启用时返回 `_default`                  |
 
 ## 内部实现
 

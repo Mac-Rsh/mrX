@@ -256,9 +256,9 @@ static mr_err_t adc_stream_offset(const mr_driver_t *drv, mr_size_t *offset) {
 }
 
 mr_err_t mr_sim_adc_stream_step(mr_driver_t *drv) {
-    mr_sim_adc_t *sim;
     mr_uint32_t events = 0U;
     mr_size_t written, half;
+    mr_sim_adc_t *sim;
     int state;
 
     if (!drv) {
@@ -270,7 +270,7 @@ mr_err_t mr_sim_adc_stream_step(mr_driver_t *drv) {
     }
 
     state = mr_spinlock_lock_irqsave(&sim->lock);
-    if (!sim->stream_busy || !sim->stream_seq.buf) {
+    if ((!sim->stream_busy) || (!sim->stream_seq.buf)) {
         mr_spinlock_unlock_irqrestore(&sim->lock, state);
         return -MR_EBUSY;
     }
@@ -281,7 +281,8 @@ mr_err_t mr_sim_adc_stream_step(mr_driver_t *drv) {
     sim->stream_offset += written;
 
     half = sim->stream_seq.size / 2U;
-    if ((half > 0U) && !sim->stream_half_sent && (sim->stream_offset >= half)) {
+    if ((sim->stream_offset >= half) && (half > 0U)
+        && (!sim->stream_half_sent)) {
         sim->stream_half_sent = MR_TRUE;
         events |= MR_ADC_WAIT_STREAM_HALF;
     }
@@ -361,7 +362,7 @@ mr_err_t mr_sim_adc_set(mr_driver_t *drv, mr_uint32_t channel,
     }
     ad_data = (mr_adc_data_t *)MR_DRIVER_DATA(drv);
     sim = (mr_sim_adc_t *)MR_DRIVER_PRIV(drv);
-    if ((!ad_data) || (!sim) || !(ad_data->exist_mask & (1U << channel))) {
+    if ((!ad_data) || (!sim) || (!(ad_data->exist_mask & (1U << channel)))) {
         return -MR_EINVAL;
     }
 
@@ -382,7 +383,7 @@ mr_err_t mr_sim_adc_get(mr_driver_t *drv, mr_uint32_t channel,
     }
     ad_data = (mr_adc_data_t *)MR_DRIVER_DATA(drv);
     sim = (mr_sim_adc_t *)MR_DRIVER_PRIV(drv);
-    if ((!ad_data) || (!sim) || !(ad_data->exist_mask & (1U << channel))) {
+    if ((!ad_data) || (!sim) || (!(ad_data->exist_mask & (1U << channel)))) {
         return -MR_EINVAL;
     }
 
@@ -394,8 +395,8 @@ mr_err_t mr_sim_adc_get(mr_driver_t *drv, mr_uint32_t channel,
 
 mr_err_t mr_sim_adc_set_millivolt(mr_driver_t *drv, mr_uint32_t channel,
                                   mr_int32_t mv, mr_uint8_t resolution) {
-    mr_adc_data_t *ad_data;
     mr_uint64_t full_scale, raw;
+    mr_adc_data_t *ad_data;
 
     if ((!drv) || (resolution == 0U) || (resolution > 32U) || (mv < 0)) {
         return -MR_EINVAL;
@@ -421,7 +422,6 @@ mr_err_t mr_sim_adc_set_millivolt(mr_driver_t *drv, mr_uint32_t channel,
         .lock = MR_SPINLOCK_INIT(),                                            \
     };                                                                         \
     MR_HT_ADC_INSTALL(_id, &MR_CAT(__win_adc_priv_, _id), _ops)
-
 MR_HT_DRIVER_FOREACH(WIN_HT_ADC_INSTALL, &__win_adc_ops);
 #endif /* MR_HT_HAS_DRIVER() */
 #endif /* defined(MR_USE_DRIVER_ADC) */

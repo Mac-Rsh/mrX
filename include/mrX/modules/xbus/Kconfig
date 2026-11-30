@@ -57,6 +57,16 @@ config MR_CFG_XBUS_TOPIC_BUCKETS
     help
         Number of hash buckets used by the global XBus topic registry.
 
+config MR_CFG_XBUS_NOTIFY_STACK_CAP
+    depends on MR_USE_MODULE_XBUS
+    int "XBus stack notify collector capacity"
+    default 4
+    range 1 64
+    help
+        Number of subscriber notification entries buffered on the stack before
+        spilling to dynamic allocation. Increasing this avoids heap allocation
+        on publish when a topic has more than 4 subscribers.
+
 config MR_USE_MODULE_XBUS_TRACE
     depends on MR_USE_MODULE_XBUS && MR_USE_TRACE
     bool "Use XBus trace"

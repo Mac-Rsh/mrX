@@ -168,8 +168,9 @@ mr_err_t mr_ch32_timer_claim(TIM_TypeDef *tim, const mr_driver_t *drv) {
     mr_err_t ret;
     int mask;
 
-    /* Lock */
+    /* Disable interrupt */
     mask = mr_port_irq_disable();
+
     ret = -MR_ENOMEM;
     for (index = 0U; index < MR_ARRAY_SIZE(__timer_owners); index++) {
         if (__timer_owners[index].tim == tim) {
@@ -184,7 +185,7 @@ mr_err_t mr_ch32_timer_claim(TIM_TypeDef *tim, const mr_driver_t *drv) {
         }
     }
 
-    /* Unlock */
+    /* Enable interrupt */
     mr_port_irq_enable(mask);
     return ret;
 }

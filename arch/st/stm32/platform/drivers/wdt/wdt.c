@@ -260,7 +260,7 @@ static mr_err_t wdt_start(const mr_driver_t *drv) {
 
 #if defined(STM32_WDT_HAS_EWI)
     /* Restore WDT event state */
-    if ((priv->ewit != 0U) && !priv->event_enabled) {
+    if ((priv->ewit != 0U) && (!priv->event_enabled)) {
         WDT_WRITE_ENABLE(priv);
         CLEAR_BIT(priv->handle.Instance->EWCR, IWDG_EWCR_EWIE);
         WDT_WRITE_DISABLE(priv);
@@ -344,16 +344,7 @@ void HAL_IWDG_EarlyWakeupCallback(IWDG_HandleTypeDef *hiwdg) {
 }
 #endif /* defined(STM32_WDT_HAS_EWI) */
 
-/* Instance install */
-#define ST_HT_WDT_INSTALL(_id, _ops)                                           \
-    static wdt_priv_t MR_CAT(__wdt_priv_, _id) = {                             \
-        .handle = {                                                            \
-            .Instance = MR_HT_DRIVER_PROP(_id, st_iwdgx),                      \
-        },                                                                     \
-        __ST_HT_WDT_IRQ_INIT(_id)                                              \
-    };                                                                         \
-    __ST_HT_WDT_IRQ_INSTALL(_id)                                               \
-    MR_HT_WDT_INSTALL(_id, &MR_CAT(__wdt_priv_, _id), _ops)
+/* Instance install helpers */
 #if defined(STM32_WDT_HAS_EWI)
 #define __ST_HT_WDT_HAS_IRQ(_id)                                               \
     MR_MACRO_AND(MR_HT_DRIVER_HAS_PROP(_id, st_irqn),                          \
@@ -372,6 +363,17 @@ void HAL_IWDG_EarlyWakeupCallback(IWDG_HandleTypeDef *hiwdg) {
 #define __ST_HT_WDT_IRQ_INIT(_id)
 #define __ST_HT_WDT_IRQ_INSTALL(_id)
 #endif /* defined(STM32_WDT_HAS_EWI) */
+
+/* Instance install */
+#define ST_HT_WDT_INSTALL(_id, _ops)                                           \
+    static wdt_priv_t MR_CAT(__wdt_priv_, _id) = {                             \
+        .handle = {                                                            \
+            .Instance = MR_HT_DRIVER_PROP(_id, st_iwdgx),                      \
+        },                                                                     \
+        __ST_HT_WDT_IRQ_INIT(_id)                                              \
+    };                                                                         \
+    __ST_HT_WDT_IRQ_INSTALL(_id)                                               \
+    MR_HT_WDT_INSTALL(_id, &MR_CAT(__wdt_priv_, _id), _ops)
 MR_HT_DRIVER_FOREACH(ST_HT_WDT_INSTALL, &__wdt_ops);
 #endif /* MR_HT_HAS_DRIVER() */
 #endif /* defined(MR_USE_DRIVER_WDT) */

@@ -265,6 +265,16 @@ mr_xbus_domain_t *mr_xbus_domain_default(void);
  */
 mr_xbus_domain_t *mr_xbus_domain_current(void);
 
+#if !defined(MR_USE_MODULE_XBUS_MULTIUSER)
+/**
+ * @brief This function switches the built-in current domain.
+ *
+ * @param domain The target domain.
+ * @return The previous current domain.
+ */
+mr_xbus_domain_t *mr_xbus_domain_switch(mr_xbus_domain_t *domain);
+#endif /* !defined(MR_USE_MODULE_XBUS_MULTIUSER) */
+
 /**
  * @brief This function resets a domain.
  *
@@ -312,27 +322,24 @@ MR_INLINE mr_bool_t mr_xbus_domain_put(mr_xbus_domain_t *domain) {
 }
 
 /**
- * @brief This function initializes a topic.
+ * @brief This function initializes a topic in the current domain.
  *
  * @param topic The topic.
- * @param domain The domain.
  * @param path The topic path.
  * @param cfg The topic configuration.
  * @return 0 on success, a negative error code on failure.
  */
-mr_err_t mr_xbus_topic_init(mr_xbus_topic_t *topic, mr_xbus_domain_t *domain,
-                            const char *path, const mr_xbus_topic_cfg_t *cfg);
+mr_err_t mr_xbus_topic_init(mr_xbus_topic_t *topic, const char *path,
+                            const mr_xbus_topic_cfg_t *cfg);
 
 /**
- * @brief This function creates a topic.
+ * @brief This function creates a topic in the current domain.
  *
- * @param domain The domain.
  * @param path The topic path.
  * @param cfg The topic configuration.
  * @return The topic on success, MR_NULL on failure.
  */
-mr_xbus_topic_t *mr_xbus_topic_create(mr_xbus_domain_t *domain,
-                                      const char *path,
+mr_xbus_topic_t *mr_xbus_topic_create(const char *path,
                                       const mr_xbus_topic_cfg_t *cfg);
 
 /**
@@ -344,13 +351,12 @@ mr_xbus_topic_t *mr_xbus_topic_create(mr_xbus_domain_t *domain,
 mr_err_t mr_xbus_topic_del(mr_xbus_topic_t *topic);
 
 /**
- * @brief This function finds a topic by path.
+ * @brief This function finds a topic by path in the current domain.
  *
- * @param domain The domain.
  * @param path The topic path.
  * @return The topic on success, MR_NULL on failure.
  */
-mr_xbus_topic_t *mr_xbus_topic_find(mr_xbus_domain_t *domain, const char *path);
+mr_xbus_topic_t *mr_xbus_topic_find(const char *path);
 
 /**
  * @brief This function sets topic ACL masks.
@@ -390,41 +396,50 @@ mr_err_t mr_xbus_topic_acl_revoke(mr_xbus_topic_t *topic,
                                   mr_bool_t write);
 
 /**
- * @brief This function publishes a message to a topic.
+ * @brief This function publishes a message to a topic from the current domain.
  *
- * @param domain The domain.
  * @param topic The topic.
  * @param data The message payload.
  * @param len The message payload length.
  * @return 0 on success, a negative error code on failure.
  */
-mr_err_t mr_xbus_publish(mr_xbus_domain_t *domain, mr_xbus_topic_t *topic,
-                         const void *data, mr_size_t len);
+mr_err_t mr_xbus_publish(mr_xbus_topic_t *topic, const void *data,
+                         mr_size_t len);
 
 /**
- * @brief This function publishes a message to a topic by path.
+ * @brief This function publishes a message to a topic by path from the current domain.
  *
- * @param domain The domain.
  * @param path The topic path.
  * @param data The message payload.
  * @param len The message payload length.
  * @return 0 on success, a negative error code on failure.
  */
-mr_err_t mr_xbus_publish_path(mr_xbus_domain_t *domain, const char *path,
-                              const void *data, mr_size_t len);
+mr_err_t mr_xbus_publish_path(const char *path, const void *data,
+                              mr_size_t len);
 
 /**
- * @brief This function reads the latest message from a topic.
+ * @brief This function reads the latest message from a topic in the current domain.
  *
- * @param domain The domain.
  * @param topic The topic.
  * @param buf The destination buffer.
  * @param size The destination buffer size.
  * @param meta The metadata output.
  * @return The number of bytes copied on success, a negative error code on failure.
  */
-mr_ssize_t mr_xbus_topic_read(mr_xbus_domain_t *domain, mr_xbus_topic_t *topic,
-                              void *buf, mr_size_t size, mr_xbus_meta_t *meta);
+mr_ssize_t mr_xbus_topic_read(mr_xbus_topic_t *topic, void *buf, mr_size_t size,
+                              mr_xbus_meta_t *meta);
+
+/**
+ * @brief This function reads the latest message from a topic by path in the current domain.
+ *
+ * @param path The topic path.
+ * @param buf The destination buffer.
+ * @param size The destination buffer size.
+ * @param meta The metadata output.
+ * @return The number of bytes copied on success, a negative error code on failure.
+ */
+mr_ssize_t mr_xbus_topic_read_path(const char *path, void *buf, mr_size_t size,
+                                   mr_xbus_meta_t *meta);
 
 /**
  * @brief This function iterates over all registered topics.
@@ -466,26 +481,24 @@ MR_INLINE mr_bool_t mr_xbus_topic_put(mr_xbus_topic_t *topic) {
 }
 
 /**
- * @brief This function initializes a subscription.
+ * @brief This function initializes a subscription in the current domain.
  *
  * @param sub The subscription.
- * @param domain The domain.
  * @param pattern The topic path or wildcard pattern.
  * @param cfg The subscription configuration.
  * @return 0 on success, a negative error code on failure.
  */
-mr_err_t mr_xbus_sub_init(mr_xbus_sub_t *sub, mr_xbus_domain_t *domain,
-                          const char *pattern, const mr_xbus_sub_cfg_t *cfg);
+mr_err_t mr_xbus_sub_init(mr_xbus_sub_t *sub, const char *pattern,
+                          const mr_xbus_sub_cfg_t *cfg);
 
 /**
- * @brief This function creates a subscription.
+ * @brief This function creates a subscription in the current domain.
  *
- * @param domain The domain.
  * @param pattern The topic path or wildcard pattern.
  * @param cfg The subscription configuration.
  * @return The subscription on success, MR_NULL on failure.
  */
-mr_xbus_sub_t *mr_xbus_sub_create(mr_xbus_domain_t *domain, const char *pattern,
+mr_xbus_sub_t *mr_xbus_sub_create(const char *pattern,
                                   const mr_xbus_sub_cfg_t *cfg);
 
 /**

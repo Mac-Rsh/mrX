@@ -46,22 +46,22 @@ static const mr_xtrace_output_ops_t __win_file_ops = {
 
 /* Windows file output default path */
 #if defined(MR_USE_MODULE_XTRACE_PROTO_SYSVIEW)
-#define WIN_XTRACE_DEFAULT_PATH "Xtrace.SVDat"
+#define WIN_XTRACE_DEFAULT_PATH         "Xtrace.SVDat"
 #elif defined(MR_USE_MODULE_XTRACE_PROTO_CTF)
-#define WIN_XTRACE_DEFAULT_PATH "Xtrace_ctf"
+#define WIN_XTRACE_DEFAULT_PATH         "Xtrace_ctf"
 #else
-#define WIN_XTRACE_DEFAULT_PATH "Xtrace.bin"
+#define WIN_XTRACE_DEFAULT_PATH         "Xtrace.bin"
 #endif /* defined(MR_USE_MODULE_XTRACE_PROTO_SYSVIEW) */
 
 /* Windows host core name */
 #if defined(__x86_64__) || defined(_M_X64)
-#define WIN_XTRACE_CORE_NAME "x86_64"
+#define WIN_XTRACE_CORE_NAME            "x86_64"
 #elif defined(__i386__) || defined(_M_IX86)
-#define WIN_XTRACE_CORE_NAME "x86"
+#define WIN_XTRACE_CORE_NAME            "x86"
 #elif defined(__aarch64__) || defined(_M_ARM64)
-#define WIN_XTRACE_CORE_NAME "ARM64"
+#define WIN_XTRACE_CORE_NAME            "ARM64"
 #else
-#define WIN_XTRACE_CORE_NAME "Host"
+#define WIN_XTRACE_CORE_NAME            "Host"
 #endif /* defined(__x86_64__) || defined(_M_X64) */
 
 /* Windows file output context definition */
@@ -174,7 +174,7 @@ static mr_err_t win_file_init(void *priv) {
 
 #if defined(MR_USE_MODULE_XTRACE_PROTO_CTF)
     /* Create standard CTF directory and metadata */
-    if (!CreateDirectoryA(ctx->path, MR_NULL)
+    if ((!CreateDirectoryA(ctx->path, MR_NULL))
         && (GetLastError() != ERROR_ALREADY_EXISTS)) {
         return -MR_EIO;
     }
@@ -309,21 +309,21 @@ void mr_port_trace(mr_uint64_t timestamp, mr_uint32_t type, const char *tag,
 
     /* Build trace event */
     event.timestamp = timestamp;
-    event.type = type;
-    event.tag = tag;
     event.name = name;
     event.args = args;
     event.argc = argc;
+    event.type = type;
+    event.tag = tag;
 
     /* Emit trace event to xtrace */
     mr_xtrace_emit(&event);
 #else
     MR_IGNORE(timestamp);
-    MR_IGNORE(type);
-    MR_IGNORE(tag);
     MR_IGNORE(name);
     MR_IGNORE(args);
     MR_IGNORE(argc);
+    MR_IGNORE(type);
+    MR_IGNORE(tag);
 #endif /* defined(MR_USE_MODULE_XTRACE) */
 }
 #endif /* defined(MR_USE_TRACE) */

@@ -134,7 +134,7 @@ void mr_win_platform_clock_init(void) {
     LARGE_INTEGER freq;
 
     /* Init the performance counter frequency before starting the tick thread */
-    if (!QueryPerformanceFrequency(&freq) || (freq.QuadPart <= 0)) {
+    if ((!QueryPerformanceFrequency(&freq)) || (freq.QuadPart <= 0)) {
         return;
     }
 
@@ -193,7 +193,7 @@ void mr_port_clock_busy_wait(mr_uint32_t us) {
     mr_uint64_t freq, wait_ticks;
 
     /* Use a local frequency so this also works before platform initialization */
-    if ((us == 0U) || !QueryPerformanceFrequency(&frequency)
+    if ((us == 0U) || (!QueryPerformanceFrequency(&frequency))
         || (frequency.QuadPart <= 0)) {
         return;
     }

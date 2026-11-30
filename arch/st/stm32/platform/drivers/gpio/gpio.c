@@ -231,7 +231,7 @@ static mr_err_t gpio_pin_configure(const mr_driver_t *drv, mr_uint32_t pin,
             ret = -MR_EPERM;
             goto _exit;
         }
-        if ((line->drv != MR_NULL) && !irq_claimed) {
+        if ((line->drv != MR_NULL) && (!irq_claimed)) {
             ret = -MR_EBUSY;
             goto _exit;
         }
@@ -242,7 +242,7 @@ static mr_err_t gpio_pin_configure(const mr_driver_t *drv, mr_uint32_t pin,
     }
 
     /* Init EXTI event */
-    if (irq_mode && !MR_OBJECT_IS_INITED((mr_object_t *)&line->events)) {
+    if (irq_mode && (!MR_OBJECT_IS_INITED((mr_object_t *)&line->events))) {
         ret = mr_waitable_init(&line->events);
         if (ret < 0) {
             goto _exit;
@@ -294,7 +294,7 @@ static mr_err_t gpio_pin_configure(const mr_driver_t *drv, mr_uint32_t pin,
         line->drv = drv;
 
         /* Init EXTI IRQ */
-        if (!irq_claimed && irq_owned) {
+        if ((!irq_claimed) && irq_owned) {
             HAL_NVIC_SetPriority(irqn, priv->irq_priority, 0U);
             HAL_NVIC_ClearPendingIRQ(irqn);
             HAL_NVIC_EnableIRQ(irqn);
@@ -644,6 +644,39 @@ void HAL_GPIO_EXTI_Callback(uint16_t gpio_pin) {
 #endif /* defined(__HAL_GPIO_EXTI_CLEAR_RISING_IT)                             \
     && defined(__HAL_GPIO_EXTI_CLEAR_FALLING_IT) */
 
+/* Instance install helpers */
+#define __ST_HT_GPIO_IRQ_OWNED_BIT(_id, _n)                                    \
+    MR_MACRO_IF(MR_HT_DRIVER_HAS_PROP(_id, MR_CAT(st_irq_handler_, _n)),       \
+                (| (1U << (_n))), ())
+#define __ST_HT_GPIO_IRQ_OWNED_MASK(_id)                                       \
+    (0U __ST_HT_GPIO_IRQ_OWNED_BIT(_id, 0) __ST_HT_GPIO_IRQ_OWNED_BIT(         \
+        _id, 1) __ST_HT_GPIO_IRQ_OWNED_BIT(_id, 2)                             \
+         __ST_HT_GPIO_IRQ_OWNED_BIT(_id, 3) __ST_HT_GPIO_IRQ_OWNED_BIT(        \
+             _id, 4) __ST_HT_GPIO_IRQ_OWNED_BIT(_id, 5)                        \
+             __ST_HT_GPIO_IRQ_OWNED_BIT(_id, 6) __ST_HT_GPIO_IRQ_OWNED_BIT(    \
+                 _id, 7) __ST_HT_GPIO_IRQ_OWNED_BIT(_id, 8)                    \
+                 __ST_HT_GPIO_IRQ_OWNED_BIT(_id, 9)                            \
+                     __ST_HT_GPIO_IRQ_OWNED_BIT(_id, 10)                       \
+                         __ST_HT_GPIO_IRQ_OWNED_BIT(_id, 11)                   \
+                             __ST_HT_GPIO_IRQ_OWNED_BIT(_id, 12)               \
+                                 __ST_HT_GPIO_IRQ_OWNED_BIT(_id, 13)           \
+                                     __ST_HT_GPIO_IRQ_OWNED_BIT(_id, 14)       \
+                                         __ST_HT_GPIO_IRQ_OWNED_BIT(_id, 15))
+#define __ST_HT_GPIO_EXTI_MASK(_id)                                            \
+    MR_HT_DRIVER_PROP_OR(_id, st_exti_mask, __ST_HT_GPIO_IRQ_OWNED_MASK(_id))
+#define __ST_HT_GPIO_IRQN(_id, _n)                                             \
+    MR_HT_DRIVER_PROP_OR(_id, MR_CAT(st_irqn_, _n), EXTI##_n##_IRQn)
+#define __ST_HT_GPIO_IRQN_INIT(_id, _n)                                        \
+    MR_MACRO_IF(MR_HT_DRIVER_HAS_PROP(_id, MR_CAT(st_irq_handler_, _n)),       \
+                ([_n] = __ST_HT_GPIO_IRQN(_id, _n), ), ())
+#define __ST_HT_GPIO_EXTI_IRQ(_id, _n)                                         \
+    MR_MACRO_IF(                                                               \
+        MR_HT_DRIVER_HAS_PROP(_id, MR_CAT(st_irq_handler_, _n)),               \
+        (void MR_HT_DRIVER_PROP(_id, MR_CAT(st_irq_handler_, _n))(void) {      \
+            HAL_GPIO_EXTI_IRQHandler(MR_CAT(GPIO_PIN_, _n));                   \
+        }),                                                                    \
+        ())
+
 /* Instance install */
 #define ST_HT_GPIO_INSTALL(_id, _ops)                                          \
     static void MR_CAT(__gpio_clk_enable_, _id)(void) {                        \
@@ -686,37 +719,6 @@ void HAL_GPIO_EXTI_Callback(uint16_t gpio_pin) {
     __ST_HT_GPIO_EXTI_IRQ(_id, 14)                                             \
     __ST_HT_GPIO_EXTI_IRQ(_id, 15)                                             \
     MR_HT_GPIO_INSTALL(_id, &MR_CAT(__gpio_priv_, _id), _ops)
-#define __ST_HT_GPIO_IRQ_OWNED_BIT(_id, _n)                                    \
-    MR_MACRO_IF(MR_HT_DRIVER_HAS_PROP(_id, MR_CAT(st_irq_handler_, _n)),       \
-                (| (1U << (_n))), ())
-#define __ST_HT_GPIO_IRQ_OWNED_MASK(_id)                                       \
-    (0U __ST_HT_GPIO_IRQ_OWNED_BIT(_id, 0) __ST_HT_GPIO_IRQ_OWNED_BIT(         \
-        _id, 1) __ST_HT_GPIO_IRQ_OWNED_BIT(_id, 2)                             \
-         __ST_HT_GPIO_IRQ_OWNED_BIT(_id, 3) __ST_HT_GPIO_IRQ_OWNED_BIT(        \
-             _id, 4) __ST_HT_GPIO_IRQ_OWNED_BIT(_id, 5)                        \
-             __ST_HT_GPIO_IRQ_OWNED_BIT(_id, 6) __ST_HT_GPIO_IRQ_OWNED_BIT(    \
-                 _id, 7) __ST_HT_GPIO_IRQ_OWNED_BIT(_id, 8)                    \
-                 __ST_HT_GPIO_IRQ_OWNED_BIT(_id, 9)                            \
-                     __ST_HT_GPIO_IRQ_OWNED_BIT(_id, 10)                       \
-                         __ST_HT_GPIO_IRQ_OWNED_BIT(_id, 11)                   \
-                             __ST_HT_GPIO_IRQ_OWNED_BIT(_id, 12)               \
-                                 __ST_HT_GPIO_IRQ_OWNED_BIT(_id, 13)           \
-                                     __ST_HT_GPIO_IRQ_OWNED_BIT(_id, 14)       \
-                                         __ST_HT_GPIO_IRQ_OWNED_BIT(_id, 15))
-#define __ST_HT_GPIO_EXTI_MASK(_id)                                            \
-    MR_HT_DRIVER_PROP_OR(_id, st_exti_mask, __ST_HT_GPIO_IRQ_OWNED_MASK(_id))
-#define __ST_HT_GPIO_IRQN(_id, _n)                                             \
-    MR_HT_DRIVER_PROP_OR(_id, MR_CAT(st_irqn_, _n), EXTI##_n##_IRQn)
-#define __ST_HT_GPIO_IRQN_INIT(_id, _n)                                        \
-    MR_MACRO_IF(MR_HT_DRIVER_HAS_PROP(_id, MR_CAT(st_irq_handler_, _n)),       \
-                ([_n] = __ST_HT_GPIO_IRQN(_id, _n), ), ())
-#define __ST_HT_GPIO_EXTI_IRQ(_id, _n)                                         \
-    MR_MACRO_IF(                                                               \
-        MR_HT_DRIVER_HAS_PROP(_id, MR_CAT(st_irq_handler_, _n)),               \
-        (void MR_HT_DRIVER_PROP(_id, MR_CAT(st_irq_handler_, _n))(void) {      \
-            HAL_GPIO_EXTI_IRQHandler(MR_CAT(GPIO_PIN_, _n));                   \
-        }),                                                                    \
-        ())
 MR_HT_DRIVER_FOREACH(ST_HT_GPIO_INSTALL, &__gpio_ops);
 #endif /* MR_HT_HAS_DRIVER() */
 #endif /* defined(MR_USE_DRIVER_GPIO) */

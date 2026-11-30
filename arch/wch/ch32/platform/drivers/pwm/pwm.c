@@ -124,6 +124,7 @@ static mr_err_t pwm_break_inactive(const pwm_priv_t *priv) {
     mr_uint8_t level;
     mr_ssize_t size;
 
+    /* Check break input */
     if (!mr_driver_is_ready(priv->bkin.drv)) {
         return -MR_ENODEV;
     }
@@ -305,9 +306,9 @@ static mr_err_t pwm_configure(const mr_driver_t *drv,
     center = config->alignment == MR_PWM_ALIGN_CENTER;
     if (mr_ch32_timer_is_basic(priv->tim)
         || ((center || ((data->comp_mask | data->fault_mask) != 0U))
-            && !mr_ch32_timer_is_advanced(priv->tim))
+            && (!mr_ch32_timer_is_advanced(priv->tim)))
         || (config->cycles != 0U)
-        || (!center && (config->alignment != MR_PWM_ALIGN_EDGE_UP))
+        || ((!center) && (config->alignment != MR_PWM_ALIGN_EDGE_UP))
         || (config->update_mode != MR_PWM_UPDATE_PERIOD)) {
         return -MR_ENOSYS;
     }
@@ -328,11 +329,13 @@ static mr_err_t pwm_configure(const mr_driver_t *drv,
         return ret;
     }
 
-    /* Lock */
+    /* Disable interrupt */
     mask = mr_port_irq_disable();
 
     /* Check PWM state */
     if ((priv->running != 0U) || priv->fault.enable) {
+
+        /* Enable interrupt */
         mr_port_irq_enable(mask);
         return -MR_EBUSY;
     }
@@ -340,6 +343,8 @@ static mr_err_t pwm_configure(const mr_driver_t *drv,
     /* Claim the timer */
     ret = mr_ch32_timer_claim(priv->tim, drv);
     if (ret != 0) {
+
+        /* Enable interrupt */
         mr_port_irq_enable(mask);
         return ret;
     }
@@ -371,7 +376,7 @@ static mr_err_t pwm_configure(const mr_driver_t *drv,
     priv->configured = 0U;
     priv->complementary = 0U;
 
-    /* Unlock */
+    /* Enable interrupt */
     mr_port_irq_enable(mask);
     return 0;
 }
@@ -381,11 +386,13 @@ static mr_err_t pwm_configuration(const mr_driver_t *drv,
     pwm_priv_t *priv = MR_DRIVER_PRIV(drv);
     int mask;
 
-    /* Lock */
+    /* Disable interrupt */
     mask = mr_port_irq_disable();
 
     /* Check PWM state */
     if (priv->base.hz == 0U) {
+
+        /* Enable interrupt */
         mr_port_irq_enable(mask);
         return -MR_ENODEV;
     }
@@ -393,7 +400,7 @@ static mr_err_t pwm_configuration(const mr_driver_t *drv,
     /* Get PWM configuration */
     *config = priv->config;
 
-    /* Unlock */
+    /* Enable interrupt */
     mr_port_irq_enable(mask);
     return 0;
 }
@@ -415,7 +422,7 @@ static mr_err_t pwm_channel_configure(const mr_driver_t *drv,
     /* Check configuration */
     if ((config->phase != 0U) || (config->idle == MR_PWM_IDLE_HIGH_Z)
         || (config->dead_rise != config->dead_fall)
-        || (!config->comp && (config->dead_rise != 0U))) {
+        || ((!config->comp) && (config->dead_rise != 0U))) {
         return -MR_ENOSYS;
     }
     if ((priv->bkin.drv != MR_NULL)
@@ -435,7 +442,7 @@ static mr_err_t pwm_channel_configure(const mr_driver_t *drv,
         }
     }
 
-    /* Lock */
+    /* Disable interrupt */
     mask = mr_port_irq_disable();
 
     /* Check PWM state */
@@ -493,7 +500,7 @@ static mr_err_t pwm_channel_configure(const mr_driver_t *drv,
                  (config->idle == MR_PWM_IDLE_ACTIVE) ? PWM_MODE_ACTIVE
                                                       : PWM_MODE_INACTIVE);
         priv->tim->CCER = ccer | (TIM_CC1E << shift);
-        if (!priv->grouped && mr_ch32_timer_is_advanced(priv->tim)) {
+        if ((!priv->grouped) && mr_ch32_timer_is_advanced(priv->tim)) {
             priv->tim->BDTR |= TIM_MOE;
         }
         priv->channels[channel] = *config;
@@ -504,7 +511,7 @@ static mr_err_t pwm_channel_configure(const mr_driver_t *drv,
         priv->configured |= bit;
     }
 
-    /* Unlock */
+    /* Enable interrupt */
     mr_port_irq_enable(mask);
     return ret;
 }
@@ -515,12 +522,14 @@ static mr_err_t pwm_channel_configuration(const mr_driver_t *drv,
     pwm_priv_t *priv = MR_DRIVER_PRIV(drv);
     int mask;
 
-    /* Lock */
+    /* Disable interrupt */
     mask = mr_port_irq_disable();
 
     /* Check channel */
     if ((channel >= PWM_CHANNELS)
         || ((priv->configured & (1U << channel)) == 0U)) {
+
+        /* Enable interrupt */
         mr_port_irq_enable(mask);
         return -MR_ENODEV;
     }
@@ -528,12 +537,13 @@ static mr_err_t pwm_channel_configuration(const mr_driver_t *drv,
     /* Get channel configuration */
     *config = priv->channels[channel];
 
-    /* Unlock */
+    /* Enable interrupt */
     mr_port_irq_enable(mask);
     return 0;
 }
 
 static mr_bool_t pwm_comp_state_supported(const mr_pwm_update_t *update) {
+    /* Check complementary output states */
     if (update->state == MR_PWM_OUTPUT_PWM) {
         return update->comp_state == MR_PWM_OUTPUT_PWM;
     }
@@ -554,11 +564,13 @@ static mr_err_t pwm_update(const mr_driver_t *drv,
     mr_size_t i;
     int mask;
 
-    /* Lock */
+    /* Disable interrupt */
     mask = mr_port_irq_disable();
 
     /* Check PWM state */
     if (priv->base.hz == 0U) {
+
+        /* Enable interrupt */
         mr_port_irq_enable(mask);
         return -MR_ENODEV;
     }
@@ -574,7 +586,7 @@ static mr_err_t pwm_update(const mr_driver_t *drv,
                    || (updates[i].state == MR_PWM_OUTPUT_HIGH_Z)) {
             ret = -MR_ENOSYS;
         } else if (((priv->complementary & (1U << ch)) != 0U)
-                   && !pwm_comp_state_supported(&updates[i])) {
+                   && (!pwm_comp_state_supported(&updates[i]))) {
             /* A complementary pair shares one compare reference */
             ret = -MR_ENOSYS;
         } else if (updates[i].state == MR_PWM_OUTPUT_INACTIVE) {
@@ -588,6 +600,8 @@ static mr_err_t pwm_update(const mr_driver_t *drv,
                                           &compare[ch], &pulse[ch]);
         }
         if (ret != 0) {
+
+            /* Enable interrupt */
             mr_port_irq_enable(mask);
             return ret;
         }
@@ -607,7 +621,7 @@ static mr_err_t pwm_update(const mr_driver_t *drv,
     }
     priv->tim->CTLR1 &= ~TIM_UDIS;
 
-    /* Unlock */
+    /* Enable interrupt */
     mr_port_irq_enable(mask);
     return 0;
 }
@@ -618,23 +632,31 @@ static mr_err_t pwm_start(const mr_driver_t *drv, mr_uint32_t channels) {
     mr_err_t ret;
     int mask;
 
-    /* Lock */
+    /* Disable interrupt */
     mask = mr_port_irq_disable();
 
     /* Check channels */
     if (channels == 0U) {
+
+        /* Enable interrupt */
         mr_port_irq_enable(mask);
         return 0;
     }
     if ((channels & ~priv->configured) != 0U) {
+
+        /* Enable interrupt */
         mr_port_irq_enable(mask);
         return -MR_ENODEV;
     }
     if ((channels & priv->running) != 0U) {
+
+        /* Enable interrupt */
         mr_port_irq_enable(mask);
         return -MR_EBUSY;
     }
     if (priv->grouped && (channels != priv->configured)) {
+
+        /* Enable interrupt */
         mr_port_irq_enable(mask);
         return -MR_ENOSYS;
     }
@@ -642,6 +664,8 @@ static mr_err_t pwm_start(const mr_driver_t *drv, mr_uint32_t channels) {
         ret = (pwm_fault_mask(priv) != 0U) ? -MR_EBUSY
                                           : pwm_break_inactive(priv);
         if (ret != 0) {
+
+            /* Enable interrupt */
             mr_port_irq_enable(mask);
             return ret;
         }
@@ -667,6 +691,8 @@ static mr_err_t pwm_start(const mr_driver_t *drv, mr_uint32_t channels) {
     if (priv->grouped) {
         /* Keep BKE armed through MOE and reject a fault racing with start */
         if (pwm_fault_mask(priv) != 0U) {
+
+            /* Enable interrupt */
             mr_port_irq_enable(mask);
             return -MR_EBUSY;
         }
@@ -674,6 +700,8 @@ static mr_err_t pwm_start(const mr_driver_t *drv, mr_uint32_t channels) {
         if (priv->fault.enable && ((pwm_fault_mask(priv) != 0U)
                                   || ((priv->tim->BDTR & TIM_MOE) == 0U))) {
             priv->tim->BDTR &= ~TIM_MOE;
+
+            /* Enable interrupt */
             mr_port_irq_enable(mask);
             return -MR_EBUSY;
         }
@@ -684,7 +712,7 @@ static mr_err_t pwm_start(const mr_driver_t *drv, mr_uint32_t channels) {
     priv->running |= channels;
     priv->tim->CTLR1 |= TIM_CEN;
 
-    /* Unlock */
+    /* Enable interrupt */
     mr_port_irq_enable(mask);
     return 0;
 }
@@ -694,17 +722,21 @@ static mr_err_t pwm_stop(const mr_driver_t *drv, mr_uint32_t channels) {
     mr_uint32_t ch;
     int mask;
 
-    /* Lock */
+    /* Disable interrupt */
     mask = mr_port_irq_disable();
 
     /* Check PWM state */
     if (priv->running == 0U) {
+
+        /* Enable interrupt */
         mr_port_irq_enable(mask);
         return 0;
     }
     channels &= priv->running;
     if (priv->grouped && (channels != 0U)) {
         if (channels != priv->running) {
+
+            /* Enable interrupt */
             mr_port_irq_enable(mask);
             return -MR_ENOSYS;
         }
@@ -729,7 +761,7 @@ static mr_err_t pwm_stop(const mr_driver_t *drv, mr_uint32_t channels) {
         priv->tim->INTFR = (mr_uint16_t)~TIM_UIF;
     }
 
-    /* Unlock */
+    /* Enable interrupt */
     mr_port_irq_enable(mask);
     return 0;
 }
@@ -738,10 +770,14 @@ static mr_err_t pwm_state(const mr_driver_t *drv, mr_pwm_state_t *state) {
     pwm_priv_t *priv = MR_DRIVER_PRIV(drv);
     int mask;
 
-    /* Get PWM state */
+    /* Disable interrupt */
     mask = mr_port_irq_disable();
+
+    /* Get PWM state */
     state->running_mask = priv->running;
     state->fault_mask = pwm_fault_mask(priv);
+
+    /* Enable interrupt */
     mr_port_irq_enable(mask);
     return 0;
 }
@@ -753,21 +789,29 @@ static mr_err_t pwm_fault_configure(const mr_driver_t *drv, mr_uint32_t fault,
     mr_err_t ret;
     int mask;
 
+    /* Check fault support */
     if ((fault != 0U) || (priv->bkin.drv == MR_NULL)) {
         return -MR_ENOSYS;
     }
+
+    /* Check fault configuration */
     if ((config->filter != 0U) || (config->mode != MR_PWM_FAULT_LATCHED)) {
         return -MR_ENOSYS;
     }
 
+    /* Disable interrupt */
     mask = mr_port_irq_disable();
+
+    /* Check PWM state */
     if (priv->base.hz == 0U) {
         ret = -MR_ENODEV;
     } else if ((priv->running != 0U) || (pwm_fault_mask(priv) != 0U)) {
         ret = -MR_EBUSY;
     } else {
         ret = 0;
-        if (config->enable && !priv->fault.enable) {
+
+        /* Claim the break input pin when enabling */
+        if (config->enable && (!priv->fault.enable)) {
             ret = mr_ch32_gpio_pin_alternate(&priv->bkin, MR_FALSE,
                                             MR_GPIO_PULL_NONE,
                                             MR_GPIO_OTYPE_PP);
@@ -792,6 +836,8 @@ static mr_err_t pwm_fault_configure(const mr_driver_t *drv, mr_uint32_t fault,
             }
         }
     }
+
+    /* Enable interrupt */
     mr_port_irq_enable(mask);
     return ret;
 }
@@ -802,15 +848,26 @@ static mr_err_t pwm_fault_configuration(const mr_driver_t *drv,
     const pwm_priv_t *priv = MR_DRIVER_PRIV(drv);
     int mask;
 
+    /* Check fault support */
     if ((fault != 0U) || (priv->bkin.drv == MR_NULL)) {
         return -MR_ENOSYS;
     }
+
+    /* Disable interrupt */
     mask = mr_port_irq_disable();
+
+    /* Check PWM state */
     if (priv->base.hz == 0U) {
+
+        /* Enable interrupt */
         mr_port_irq_enable(mask);
         return -MR_ENODEV;
     }
+
+    /* Get fault configuration */
     *config = priv->fault;
+
+    /* Enable interrupt */
     mr_port_irq_enable(mask);
     return 0;
 }
@@ -820,10 +877,15 @@ static mr_err_t pwm_fault_clear(const mr_driver_t *drv, mr_uint32_t faults) {
     mr_err_t ret;
     int mask;
 
+    /* Check fault support */
     if ((faults != PWM_BREAK_FAULT) || (priv->bkin.drv == MR_NULL)) {
         return -MR_ENOSYS;
     }
+
+    /* Disable interrupt */
     mask = mr_port_irq_disable();
+
+    /* Check PWM state */
     if (priv->base.hz == 0U) {
         ret = -MR_ENODEV;
     } else if (priv->running != 0U) {
@@ -844,6 +906,8 @@ static mr_err_t pwm_fault_clear(const mr_driver_t *drv, mr_uint32_t faults) {
             }
         }
     }
+
+    /* Enable interrupt */
     mr_port_irq_enable(mask);
     return ret;
 }
@@ -889,7 +953,7 @@ static mr_err_t pwm_signal_control(const mr_driver_t *drv,
     mr_err_t ret;
     int mask;
 
-    /* Lock */
+    /* Disable interrupt */
     mask = mr_port_irq_disable();
 
     /* Check signal */
@@ -900,7 +964,7 @@ static mr_err_t pwm_signal_control(const mr_driver_t *drv,
         pwm_set_trgo(priv->tim, enable ? TIM_MMS_1 : 0U);
     }
 
-    /* Unlock */
+    /* Enable interrupt */
     mr_port_irq_enable(mask);
     return ret;
 }
@@ -914,9 +978,9 @@ static mr_err_t pwm_event_control(const mr_driver_t *drv, mr_uint32_t events,
     if ((priv->tim == MR_NULL)
         || ((events & ~(MR_PWM_WAIT_PERIOD | MR_PWM_WAIT_FAULT)) != 0U)
         || (((events & MR_PWM_WAIT_PERIOD) != 0U)
-            && !mr_ch32_irq_valid(priv->irqn))
+            && (!mr_ch32_irq_valid(priv->irqn)))
         || (((events & MR_PWM_WAIT_FAULT) != 0U)
-            && !mr_ch32_irq_valid(priv->brk_irqn))) {
+            && (!mr_ch32_irq_valid(priv->brk_irqn)))) {
         return -MR_ENOSYS;
     }
     if (events == 0U) {
@@ -924,7 +988,7 @@ static mr_err_t pwm_event_control(const mr_driver_t *drv, mr_uint32_t events,
                 || mr_ch32_irq_valid(priv->brk_irqn)) ? 0 : -MR_ENOSYS;
     }
 
-    /* Lock */
+    /* Disable interrupt */
     mask = mr_port_irq_disable();
 
     /* Update event state */
@@ -963,7 +1027,7 @@ static mr_err_t pwm_event_control(const mr_driver_t *drv, mr_uint32_t events,
         }
     }
 
-    /* Unlock */
+    /* Enable interrupt */
     mr_port_irq_enable(mask);
     return 0;
 }
@@ -974,7 +1038,7 @@ MR_UNUSED static void pwm_irq(mr_driver_t *drv) {
     mr_pwm_event_data_t event;
     int mask;
 
-    /* Lock */
+    /* Disable interrupt */
     mask = mr_port_irq_disable();
 
     /* Handle update event */
@@ -993,7 +1057,7 @@ MR_UNUSED static void pwm_irq(mr_driver_t *drv) {
         }
     }
 
-    /* Unlock */
+    /* Enable interrupt */
     mr_port_irq_enable(mask);
 }
 
@@ -1003,7 +1067,10 @@ MR_UNUSED static void pwm_break_irq(mr_driver_t *drv) {
     mr_pwm_event_data_t event;
     int mask;
 
+    /* Disable interrupt */
     mask = mr_port_irq_disable();
+
+    /* Handle break event */
     if ((pwm_fault_mask(priv) != 0U)
         && ((priv->tim->DMAINTENR & TIM_BIE) != 0U)) {
         /* Mask notifications while BIF remains latched; BKE stays armed */
@@ -1017,8 +1084,32 @@ MR_UNUSED static void pwm_break_irq(mr_driver_t *drv) {
             priv->fault_event = MR_FALSE;
         }
     }
+
+    /* Enable interrupt */
     mr_port_irq_enable(mask);
 }
+
+/* Instance install helpers */
+#define __CH32_HT_PWM_IRQ(_id)                                                 \
+    MR_MACRO_IF(MR_HT_DRIVER_HAS_PROP(_id, wch_irq_handler),                   \
+                (MR_CH32_INTERRUPT void                                        \
+                     MR_HT_DRIVER_PROP(_id, wch_irq_handler)(void) {           \
+                     pwm_irq(MR_HT_DRIVER_FIND(MR_HT_DRIVER(_id)));            \
+                 }),                                                           \
+                ())
+#define __CH32_HT_PWM_IRQ_NUMBER(_id)                                          \
+    MR_HT_DRIVER_PROP_OR(_id, wch_irqn, PWM_NO_IRQ)
+#define __CH32_HT_PWM_IRQ_PRIORITY(_id)                                        \
+    MR_HT_DRIVER_PROP_OR(_id, wch_irq_priority, 0U)
+#define __CH32_HT_PWM_BRK_IRQ(_id)                                             \
+    MR_MACRO_IF(MR_HT_DRIVER_HAS_PROP(_id, wch_brk_irq_handler),               \
+                (MR_CH32_INTERRUPT void                                        \
+                     MR_HT_DRIVER_PROP(_id, wch_brk_irq_handler)(void) {       \
+                     pwm_break_irq(MR_HT_DRIVER_FIND(MR_HT_DRIVER(_id)));      \
+                 }),                                                           \
+                ())
+#define __CH32_HT_PWM_BRK_IRQ_NUMBER(_id)                                      \
+    MR_HT_DRIVER_PROP_OR(_id, wch_brk_irqn, PWM_NO_IRQ)
 
 /* Instance install */
 #define CH32_HT_PWM_INSTALL(_id, _ops)                                         \
@@ -1050,26 +1141,6 @@ MR_UNUSED static void pwm_break_irq(mr_driver_t *drv) {
     MR_HT_PWM_INSTALL(_id, &MR_CAT(__pwm_priv_, _id),                          \
                       MR_HT_DRIVER_HAS_PROP(_id, wch_bkin)                     \
                           ? &__pwm_break_ops : (_ops))
-#define __CH32_HT_PWM_IRQ(_id)                                                 \
-    MR_MACRO_IF(MR_HT_DRIVER_HAS_PROP(_id, wch_irq_handler),                   \
-                (MR_CH32_INTERRUPT void                                        \
-                     MR_HT_DRIVER_PROP(_id, wch_irq_handler)(void) {           \
-                     pwm_irq(MR_HT_DRIVER_FIND(MR_HT_DRIVER(_id)));            \
-                 }),                                                           \
-                ())
-#define __CH32_HT_PWM_IRQ_NUMBER(_id)                                          \
-    MR_HT_DRIVER_PROP_OR(_id, wch_irqn, PWM_NO_IRQ)
-#define __CH32_HT_PWM_IRQ_PRIORITY(_id)                                        \
-    MR_HT_DRIVER_PROP_OR(_id, wch_irq_priority, 0U)
-#define __CH32_HT_PWM_BRK_IRQ(_id)                                             \
-    MR_MACRO_IF(MR_HT_DRIVER_HAS_PROP(_id, wch_brk_irq_handler),               \
-                (MR_CH32_INTERRUPT void                                        \
-                     MR_HT_DRIVER_PROP(_id, wch_brk_irq_handler)(void) {       \
-                     pwm_break_irq(MR_HT_DRIVER_FIND(MR_HT_DRIVER(_id)));      \
-                 }),                                                           \
-                ())
-#define __CH32_HT_PWM_BRK_IRQ_NUMBER(_id)                                      \
-    MR_HT_DRIVER_PROP_OR(_id, wch_brk_irqn, PWM_NO_IRQ)
 MR_HT_DRIVER_FOREACH(CH32_HT_PWM_INSTALL, &__pwm_ops);
 #endif /* MR_HT_HAS_DRIVER() */
 #endif /* defined(MR_USE_DRIVER_PWM) */

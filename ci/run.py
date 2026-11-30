@@ -1,20 +1,94 @@
 #!/usr/bin/env python3
-"""mrX local & CI full test runner (Windows host + MinGW GNU ld sections)."""
+"""mrX local & CI multi-target test & cross-compilation runner."""
 
 from __future__ import annotations
 
 import argparse
 from concurrent.futures import ThreadPoolExecutor, as_completed
+from dataclasses import dataclass
 import hashlib
 import os
 from pathlib import Path
 import shutil
 import subprocess
 import sys
-import tempfile
 
 
 ROOT = Path(__file__).resolve().parent.parent
+
+
+@dataclass(frozen=True)
+class TargetSpec:
+    """Build and execution configuration for one CI target."""
+
+    name: str
+    default_cc: str
+    default_config: str
+    platform_toml: str | None
+    baremetal: bool
+    cflags: tuple[str, ...]
+    ldflags: tuple[str, ...]
+    output_name: str
+    run_tests: bool
+    size_tool: str | None = None
+
+
+TARGETS: dict[str, TargetSpec] = {
+    "win64": TargetSpec(
+        name="win64",
+        default_cc="gcc",
+        default_config="ci/win_test.config",
+        platform_toml="arch/win/install.toml",
+        baremetal=False,
+        cflags=("-O0", "-g", "-Wall", "-Wextra", "-Wno-sign-compare",
+                "-Wno-unused-parameter"),
+        ldflags=("-lws2_32",),
+        output_name="mrx_ci_test.exe",
+        run_tests=True,
+    ),
+    "win32": TargetSpec(
+        name="win32",
+        default_cc="gcc",
+        default_config="ci/win32_test.config",
+        platform_toml="arch/win/install.toml",
+        baremetal=False,
+        cflags=("-O0", "-g", "-Wall", "-Wextra", "-Wno-sign-compare",
+                "-Wno-unused-parameter"),
+        ldflags=("-lws2_32",),
+        output_name="mrx_ci_test.exe",
+        run_tests=True,
+    ),
+    "arm-none-eabi": TargetSpec(
+        name="arm-none-eabi",
+        default_cc="arm-none-eabi-gcc",
+        default_config="ci/baremetal_test.config",
+        platform_toml=None,
+        baremetal=True,
+        cflags=("-mcpu=cortex-m4", "-mthumb", "-mfloat-abi=soft", "-Os", "-g",
+                "-ffreestanding", "-ffunction-sections", "-fdata-sections",
+                "-Wall", "-Wextra", "-Wno-sign-compare", "-Wno-unused-parameter"),
+        ldflags=("-mcpu=cortex-m4", "-mthumb", "-mfloat-abi=soft",
+                 "-nostdlib", "-Wl,--gc-sections", "-lgcc"),
+        output_name="mrx_ci_arm.elf",
+        run_tests=False,
+        size_tool="arm-none-eabi-size",
+    ),
+    "riscv32": TargetSpec(
+        name="riscv32",
+        default_cc="riscv64-unknown-elf-gcc",
+        default_config="ci/baremetal_test.config",
+        platform_toml=None,
+        baremetal=True,
+        cflags=("-march=rv32imac", "-mabi=ilp32", "-Os", "-g",
+                "-ffreestanding", "-ffunction-sections", "-fdata-sections",
+                "-Wall", "-Wextra", "-Wno-sign-compare", "-Wno-unused-parameter"),
+        ldflags=("-march=rv32imac", "-mabi=ilp32",
+                 "-nostdlib", "-Wl,--gc-sections", "-lgcc"),
+        output_name="mrx_ci_rv32.elf",
+        run_tests=False,
+        size_tool="riscv64-unknown-elf-size",
+    ),
+}
 
 
 def run_cmd(cmd: list[str], env: dict[str, str] | None = None,
@@ -37,14 +111,19 @@ def run_cmd(cmd: list[str], env: dict[str, str] | None = None,
     return res
 
 
-def prepare_mingw_env(cc_arg: str) -> tuple[str, str, dict[str, str]]:
+def prepare_toolchain_env(cc_arg: str, target: TargetSpec) -> tuple[str, str | None, dict[str, str]]:
     env = os.environ.copy()
     cc_path = shutil.which(cc_arg)
-    if not cc_path:
-        for candidate in (
-            r"C:\msys64\ucrt64\bin\gcc.exe",
-            r"C:\msys64\mingw64\bin\gcc.exe",
-        ):
+    if not cc_path and not target.baremetal:
+        candidates = (
+            (r"C:\msys64\mingw32\bin\gcc.exe",)
+            if target.name == "win32"
+            else (
+                r"C:\msys64\ucrt64\bin\gcc.exe",
+                r"C:\msys64\mingw64\bin\gcc.exe",
+            )
+        )
+        for candidate in candidates:
             if Path(candidate).is_file():
                 cc_path = candidate
                 break
@@ -54,9 +133,11 @@ def prepare_mingw_env(cc_arg: str) -> tuple[str, str, dict[str, str]]:
     cc_dir = str(Path(cc_path).resolve().parent)
     env["PATH"] = cc_dir + os.pathsep + env.get("PATH", "")
 
-    ld_path = shutil.which("ld", path=cc_dir) or shutil.which("ld", path=env["PATH"])
-    if not ld_path:
-        raise SystemExit("[ci] ERROR: GNU 'ld' not found alongside gcc")
+    ld_path: str | None = None
+    if not target.baremetal:
+        ld_path = shutil.which("ld", path=cc_dir) or shutil.which("ld", path=env["PATH"])
+        if not ld_path:
+            raise SystemExit("[ci] ERROR: GNU 'ld' not found alongside gcc")
     return cc_path, ld_path, env
 
 
@@ -72,15 +153,23 @@ def export_default_ld_script(ld_path: str, out_lds: Path,
     out_lds.write_text(script_body, encoding="utf-8")
 
 
-def collect_sources(generated_c: list[Path]) -> list[Path]:
+def collect_sources(generated_c: list[Path], target: TargetSpec) -> list[Path]:
+    folders = ["kernel", "libc", "drivers", "fs", "modules", "test"]
+    if not target.baremetal:
+        folders.append("platform")
+
     srcs: list[Path] = []
-    for folder in ("kernel", "libc", "drivers", "fs", "modules", "platform", "test"):
+    for folder in folders:
         base = ROOT / folder
         if base.is_dir():
             srcs.extend(sorted(base.rglob("*.c")))
     srcs.extend(generated_c)
-    srcs.append(ROOT / "ci" / "win_sim_test.c")
-    srcs.append(ROOT / "ci" / "main.c")
+    if target.baremetal:
+        srcs.append(ROOT / "ci" / "baremetal_stub.c")
+    else:
+        srcs.append(ROOT / "ci" / "win_sim_test.c")
+        srcs.append(ROOT / "ci" / "main.c")
+
     # Deduplicate preserving order
     seen: set[Path] = set()
     unique: list[Path] = []
@@ -107,12 +196,15 @@ def compile_one(cc: str, src: Path, obj_dir: Path, inc_dirs: list[Path],
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="mrX CI full test runner")
-    parser.add_argument("--cc", default="gcc", help="MinGW GCC executable (default: gcc)")
-    parser.add_argument("--config", default="ci/win_test.config",
-                        help="Kconfig .config preset (default: ci/win_test.config)")
-    parser.add_argument("--build-dir", default="build/ci",
-                        help="Build output directory (default: build/ci)")
+    parser = argparse.ArgumentParser(description="mrX CI multi-target test runner")
+    parser.add_argument("--target", choices=sorted(TARGETS), default="win64",
+                        help="Target profile (default: win64)")
+    parser.add_argument("--cc", default=None,
+                        help="C compiler executable (default: determined by --target)")
+    parser.add_argument("--config", default=None,
+                        help="Kconfig .config preset (default: determined by --target)")
+    parser.add_argument("--build-dir", default=None,
+                        help="Build output directory (default: build/ci/<target>)")
     parser.add_argument("--jobs", "-j", type=int, default=os.cpu_count() or 4,
                         help="Parallel compile jobs")
     parser.add_argument("--skip-scripts", action="store_true",
@@ -120,11 +212,13 @@ def main() -> int:
     parser.add_argument("--only-scripts", action="store_true",
                         help="Only run Python scripts/tests")
     parser.add_argument("--keep-platform", action="store_true",
-                        help="Keep installed arch/win in platform/ after run")
+                        help="Keep installed platform/ files after run")
     parser.add_argument("--pthread", action="store_true", default=True,
-                        help="Enable MR_USE_TEST_PTHREAD concurrency tests (default: on)")
+                        help="Enable MR_USE_TEST_PTHREAD concurrency tests (host only, default: on)")
     parser.add_argument("--no-pthread", dest="pthread", action="store_false",
                         help="Disable MR_USE_TEST_PTHREAD concurrency tests")
+    parser.add_argument("--coverage", action="store_true",
+                        help="Enable gcov/gcovr C code coverage (host targets only)")
     parser.add_argument("--suite", help="Run a single MR_TEST suite")
     parser.add_argument("--case", nargs=2, metavar=("SUITE", "NAME"),
                         help="Run a single MR_TEST case")
@@ -137,8 +231,15 @@ def main() -> int:
         if args.only_scripts:
             return 0
 
-    cc_path, ld_path, env = prepare_mingw_env(args.cc)
-    build_dir = (ROOT / args.build_dir).resolve()
+    target = TARGETS[args.target]
+    if args.coverage and target.baremetal:
+        raise SystemExit(f"[ci] ERROR: --coverage is not supported for bare-metal target '{target.name}'")
+    cc_arg = args.cc or target.default_cc
+    config_rel = args.config or target.default_config
+    build_rel = args.build_dir or f"build/ci/{target.name}"
+
+    cc_path, ld_path, env = prepare_toolchain_env(cc_arg, target)
+    build_dir = (ROOT / build_rel).resolve()
     gen_inc = build_dir / "include"
     obj_dir = build_dir / "obj"
     obj_dir.mkdir(parents=True, exist_ok=True)
@@ -149,16 +250,18 @@ def main() -> int:
     env["TEMP"] = str(tmp_dir)
 
     platform_was_installed = (ROOT / "platform" / "platform.c").is_file()
+    installed_platform = False
 
     try:
-        print("\n=== [2/4] Install arch/win & generate headers/linker script ===", flush=True)
-        if not platform_was_installed:
+        print(f"\n=== [2/4] Prepare target '{target.name}' headers & linker script ===", flush=True)
+        if target.platform_toml and not platform_was_installed:
             run_cmd([sys.executable, "scripts/cli.py", "platform", "install",
-                     "-i", "arch/win/install.toml"], env=env)
+                     "-i", target.platform_toml], env=env)
+            installed_platform = True
 
         # Copy config preset into build_dir so kconfig does not dirty repo root
         cfg_copy = build_dir / ".config"
-        shutil.copyfile(ROOT / args.config, cfg_copy)
+        shutil.copyfile(ROOT / config_rel, cfg_copy)
 
         run_cmd([
             sys.executable, "scripts/cli.py", "kconfig", "--no-ui",
@@ -170,6 +273,7 @@ def main() -> int:
             sys.executable, "scripts/cli.py", "htc",
             "-i", "test/drivers/fixtures/driver.hts",
             "-o", str(gen_inc / "mrX" / "mr_hardgen.h"),
+            "--no-cpp",
         ], env=env)
 
         rpc_idl_c = build_dir / "rpc_idl.c"
@@ -181,20 +285,29 @@ def main() -> int:
             "--no-cpp",
         ], env=env)
 
-        lds_path = build_dir / "win.lds"
-        export_default_ld_script(ld_path, lds_path, env)
+        lds_path = build_dir / f"{target.name}.lds"
+        if target.baremetal:
+            shutil.copyfile(ROOT / "ci" / "baremetal.lds", lds_path)
+        else:
+            assert ld_path is not None
+            export_default_ld_script(ld_path, lds_path, env)
+
         run_cmd([
             sys.executable, "scripts/cli.py", "sections",
             "-i", str(lds_path),
         ], env=env)
 
-        print("\n=== [3/4] Compile & link full test binary ===", flush=True)
-        srcs = collect_sources([rpc_idl_c])
+        print(f"\n=== [3/4] Compile & link '{target.name}' ===", flush=True)
+        srcs = collect_sources([rpc_idl_c], target)
         inc_dirs = [gen_inc, ROOT / "include"]
-        cflags = ["-O0", "-g", "-Wall", "-Wextra", "-Wno-sign-compare",
-                  "-Wno-unused-parameter"]
-        if args.pthread:
+        cflags = list(target.cflags)
+        use_pthread = args.pthread and not target.baremetal
+        if use_pthread:
             cflags.append("-DMR_USE_TEST_PTHREAD")
+        if args.coverage:
+            for gcda in obj_dir.glob("*.gcda"):
+                gcda.unlink()
+            cflags.extend(["--coverage", "-fprofile-update=atomic"])
 
         objs: list[Path] = []
         failed = False
@@ -217,7 +330,7 @@ def main() -> int:
         if failed:
             return 1
 
-        exe_path = build_dir / "mrx_ci_test.exe"
+        out_path = build_dir / target.output_name
         # Use response file to stay well under Windows command-line length limits
         rsp_path = build_dir / "link.rsp"
         rsp_lines = [str(o).replace("\\", "/") for o in sorted(objs)]
@@ -227,26 +340,57 @@ def main() -> int:
             cc_path,
             f"@{rsp_path}",
             f"-Wl,-T,{lds_path}",
-            "-lws2_32",
+            *target.ldflags,
         ]
-        if args.pthread:
+        if use_pthread:
             link_cmd.append("-lpthread")
-        link_cmd.extend(["-o", str(exe_path)])
+        if args.coverage:
+            link_cmd.append("--coverage")
+        link_cmd.extend(["-o", str(out_path)])
         run_cmd(link_cmd, env=env)
 
-        print("\n=== [4/4] Run full mrX C test suite ===", flush=True)
-        test_cmd = [str(exe_path)]
-        if args.case:
-            test_cmd.extend(args.case)
-        elif args.suite:
-            test_cmd.append(args.suite)
-        run_cmd(test_cmd, env=env, cwd=build_dir)
+        if target.run_tests:
+            print("\n=== [4/4] Run full mrX C test suite ===", flush=True)
+            test_cmd = [str(out_path)]
+            if args.case:
+                test_cmd.extend(args.case)
+            elif args.suite:
+                test_cmd.append(args.suite)
+            run_cmd(test_cmd, env=env, cwd=build_dir)
+            if args.coverage:
+                cov_dir = build_dir / "coverage"
+                cov_dir.mkdir(parents=True, exist_ok=True)
+                gcov_bin = shutil.which("gcov", path=env["PATH"])
+                gcovr_bin = shutil.which("gcovr")
+                gcovr_cmd = [gcovr_bin] if gcovr_bin else [sys.executable, "-m", "gcovr"]
+                gcovr_cmd.extend([
+                    "-r", str(ROOT),
+                    str(obj_dir),
+                    "--filter", "kernel/",
+                    "--filter", "libc/",
+                    "--filter", "drivers/",
+                    "--filter", "fs/",
+                    "--filter", "modules/",
+                    "--exclude-throw-branches",
+                    "--print-summary",
+                    "--html-details", str(cov_dir / "index.html"),
+                    "--cobertura", str(build_dir / "coverage.xml"),
+                ])
+                if gcov_bin:
+                    gcovr_cmd.extend(["--gcov-executable", gcov_bin])
+                run_cmd(gcovr_cmd, env=env)
+        else:
+            print(f"\n=== [4/4] Cross-compile output summary ({target.name}) ===", flush=True)
+            if target.size_tool:
+                size_bin = shutil.which(target.size_tool, path=env["PATH"])
+                if size_bin:
+                    run_cmd([size_bin, str(out_path)], env=env)
         return 0
     finally:
-        if (not platform_was_installed) and (not args.keep_platform):
+        if installed_platform and (not args.keep_platform) and target.platform_toml:
             subprocess.run(
                 [sys.executable, "scripts/cli.py", "platform", "uninstall",
-                 "-i", "arch/win/install.toml", "--force"],
+                 "-i", target.platform_toml, "--force"],
                 cwd=str(ROOT),
                 env=env,
                 stdout=subprocess.DEVNULL,

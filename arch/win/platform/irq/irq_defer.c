@@ -20,7 +20,7 @@ static DWORD WINAPI irq_defer_thread_entry(LPVOID param) {
     /* Set thread priority */
     SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_ABOVE_NORMAL);
 
-    /* Wait until the first deferred work is posted */
+    /* Wait for deferred work */
     WaitForSingleObject(__irq_defer_sem, INFINITE);
 
     while (1) {
@@ -33,7 +33,7 @@ static DWORD WINAPI irq_defer_thread_entry(LPVOID param) {
 static void irq_defer_hook_suspend(void *param) {
     MR_IGNORE(param);
 
-    /* Wait for the next deferred work */
+    /* Wait for deferred work */
     WaitForSingleObject(__irq_defer_sem, INFINITE);
 }
 
@@ -47,8 +47,10 @@ static void irq_defer_hook_wakeup(void *param) {
 
 void mr_win_platform_irq_defer_init(void) {
 #if defined(MR_USE_IRQ_DEFER_HOOK)
-    static const mr_irq_defer_hook_t __hook
-        = {.suspend = irq_defer_hook_suspend, .wakeup = irq_defer_hook_wakeup};
+    static const mr_irq_defer_hook_t __hook = {
+        .suspend = irq_defer_hook_suspend,
+        .wakeup = irq_defer_hook_wakeup,
+    };
     HANDLE thread;
 
     /* Init irq defer semaphore */

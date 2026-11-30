@@ -39,7 +39,7 @@ static mr_err_t i2c_configure(const mr_driver_t *drv,
     if (config->clock_rate == 0U) {
         return -MR_EINVAL;
     }
-    if ((!config->addr10 && (config->own_addr > 0x7FU))
+    if (((!config->addr10) && (config->own_addr > 0x7FU))
         || (config->addr10 && (config->own_addr > 0x3FFU))) {
         return -MR_EINVAL;
     }
@@ -67,8 +67,8 @@ static mr_err_t i2c_configuration(const mr_driver_t *drv,
 
 static mr_bool_t i2c_find_dev(mr_sim_i2c_t *sim, mr_uint16_t addr,
                               mr_bool_t addr10, mr_sim_i2c_dev_t *out) {
-    int state;
     mr_size_t i;
+    int state;
 
     state = mr_spinlock_lock_irqsave(&sim->lock);
     for (i = 0U; i < MR_SIM_I2C_DEV_MAX; i++) {
@@ -109,7 +109,7 @@ static mr_ssize_t i2c_transfer(const mr_driver_t *drv, const mr_i2c_msg_t *msgs,
         if ((msgs[i].len > 0U) && (!msgs[i].buf)) {
             return -MR_EINVAL;
         }
-        if ((!addr10 && (msgs[i].addr > 0x7FU))
+        if (((!addr10) && (msgs[i].addr > 0x7FU))
             || (addr10 && (msgs[i].addr > 0x3FFU))) {
             return -MR_EINVAL;
         }
@@ -140,7 +140,7 @@ static mr_ssize_t i2c_transfer(const mr_driver_t *drv, const mr_i2c_msg_t *msgs,
             }
         }
 
-        if (!i2c_find_dev(sim, addr, addr10, &dev) || !dev.transfer) {
+        if ((!i2c_find_dev(sim, addr, addr10, &dev)) || (!dev.transfer)) {
             return -MR_EIO;
         }
         ret = dev.transfer(dev.priv, &msgs[seg_start], seg_end - seg_start);
@@ -220,9 +220,9 @@ mr_err_t mr_sim_i2c_init(mr_driver_t *drv, mr_sim_i2c_t *sim) {
 }
 
 mr_err_t mr_sim_i2c_attach(mr_driver_t *drv, const mr_sim_i2c_dev_t *dev) {
+    mr_size_t i, free_slot = MR_SIM_I2C_DEV_MAX;
     mr_sim_i2c_t *sim;
     int state;
-    mr_size_t i, free_slot = MR_SIM_I2C_DEV_MAX;
 
     if ((!drv) || (!dev) || (!dev->transfer)) {
         return -MR_EINVAL;
@@ -239,7 +239,7 @@ mr_err_t mr_sim_i2c_attach(mr_driver_t *drv, const mr_sim_i2c_dev_t *dev) {
             mr_spinlock_unlock_irqrestore(&sim->lock, state);
             return -MR_EBUSY;
         }
-        if (!sim->dev_used[i] && (free_slot == MR_SIM_I2C_DEV_MAX)) {
+        if ((!sim->dev_used[i]) && (free_slot == MR_SIM_I2C_DEV_MAX)) {
             free_slot = i;
         }
     }
@@ -256,8 +256,8 @@ mr_err_t mr_sim_i2c_attach(mr_driver_t *drv, const mr_sim_i2c_dev_t *dev) {
 mr_err_t mr_sim_i2c_detach(mr_driver_t *drv, mr_uint16_t addr,
                            mr_bool_t addr10) {
     mr_sim_i2c_t *sim;
-    int state;
     mr_size_t i;
+    int state;
 
     if (!drv) {
         return -MR_EINVAL;
@@ -314,7 +314,6 @@ mr_err_t mr_sim_i2c_eeprom_attach(mr_driver_t *drv, mr_sim_i2c_eeprom_t *eeprom,
         .lock = MR_SPINLOCK_INIT(),                                            \
     };                                                                         \
     MR_HT_I2C_INSTALL(_id, &MR_CAT(__win_i2c_priv_, _id), _ops)
-
 MR_HT_DRIVER_FOREACH(WIN_HT_I2C_INSTALL, &__win_i2c_ops);
 #endif /* MR_HT_HAS_DRIVER() */
 #endif /* defined(MR_USE_DRIVER_I2C) */

@@ -129,7 +129,7 @@ typedef struct uart_priv {
 #define UART_DMA_EVENT_MASK                                                    \
     (MR_DMA_WAIT_HALF | MR_DMA_WAIT_DONE | MR_DMA_WAIT_ERROR)
 #else
-#define UART_EVENT_MASK UART_EVENT_BASE_MASK
+#define UART_EVENT_MASK                 UART_EVENT_BASE_MASK
 #endif /* defined(UART_USE_STREAM) */
 /* UART data register definition */
 #if defined(STM32_UART_HAS_RDR_TDR)
@@ -290,7 +290,7 @@ static void uart_interrupts_update(uart_priv_t *priv) {
     mr_bool_t rx_ready_enable, tc_enable;
     int mask;
 
-    /* Lock */
+    /* Disable interrupt */
     mask = mr_port_irq_disable();
 
     /* Update RX ready interrupt */
@@ -318,8 +318,8 @@ static void uart_interrupts_update(uart_priv_t *priv) {
              && (__HAL_UART_GET_FLAG(&priv->handle, UART_FLAG_TC) == 0U);
 #if defined(UART_USE_STREAM)
     if (priv->tx_stream.active) {
-        tc_enable = !priv->tx_stream.circular && priv->tx_stream.dma_complete
-                 && !priv->tx_stream.complete;
+        tc_enable = (!priv->tx_stream.circular) && priv->tx_stream.dma_complete
+                 && (!priv->tx_stream.complete);
     }
 #endif /* defined(UART_USE_STREAM) */
     if (tc_enable) {
@@ -337,9 +337,10 @@ static void uart_interrupts_update(uart_priv_t *priv) {
         __HAL_UART_DISABLE_IT(&priv->handle, UART_IT_ERR);
     }
 
-    /* Unlock */
+    /* Enable interrupt */
     mr_port_irq_enable(mask);
 }
+
 static mr_err_t uart_pin_check(const uart_pin_t *pin) {
     /* Check pin */
     if ((pin->spec.drv == MR_NULL) || (pin->spec.pin >= 16U)
@@ -370,7 +371,7 @@ static mr_err_t uart_gpio_configure(uart_priv_t *priv, mr_uint8_t mode,
     }
 
     /* Configure UART pins */
-    if (!reconfigure || (priv->config.mode != mode)) {
+    if ((!reconfigure) || (priv->config.mode != mode)) {
         if (mode != MR_UART_MODE_RX) {
             ret = mr_stm32_gpio_pin_alternate(
                 &priv->tx.spec, priv->tx.alternate, MR_GPIO_PULL_NONE,
@@ -526,12 +527,16 @@ static mr_ssize_t uart_read(const mr_driver_t *drv, void *buf, mr_size_t size) {
     completed = 0U;
 #if !defined(STM32_UART_HAS_ICR)
     if (size != 0U) {
+        /* Disable interrupt */
         mask = mr_port_irq_disable();
+
         if (priv->rx_pending) {
             *dst++ = priv->rx_byte;
             priv->rx_pending = MR_FALSE;
             completed++;
         }
+
+        /* Enable interrupt */
         mr_port_irq_enable(mask);
     }
 #endif /* !defined(STM32_UART_HAS_ICR) */
@@ -573,8 +578,12 @@ static mr_ssize_t uart_write(const mr_driver_t *drv, const void *buf,
 
     /* Update TX complete interrupt */
     if ((completed != 0U) && (priv->event_mask & MR_UART_WAIT_TX_DONE)) {
+        /* Disable interrupt */
         int mask = mr_port_irq_disable();
+
         __HAL_UART_ENABLE_IT(&priv->handle, UART_IT_TC);
+
+        /* Enable interrupt */
         mr_port_irq_enable(mask);
     }
     return (mr_ssize_t)completed;
@@ -670,8 +679,12 @@ static mr_err_t uart_stream_stop(uart_priv_t *priv, uart_stream_t *stream,
 
     /* Stop UART DMA request */
     {
+        /* Disable interrupt */
         int mask = mr_port_irq_disable();
+
         CLEAR_BIT(priv->handle.Instance->CR3, dma_mask);
+
+        /* Enable interrupt */
         mr_port_irq_enable(mask);
     }
 
@@ -699,8 +712,12 @@ static mr_err_t uart_stream_stop(uart_priv_t *priv, uart_stream_t *stream,
     /* Update UART interrupt */
     if ((dma_mask == USART_CR3_DMAT)
         && ((priv->event_mask & MR_UART_WAIT_TX_DONE) == 0U)) {
+        /* Disable interrupt */
         int mask = mr_port_irq_disable();
+
         __HAL_UART_DISABLE_IT(&priv->handle, UART_IT_TC);
+
+        /* Enable interrupt */
         mr_port_irq_enable(mask);
     }
     if (dma_mask == USART_CR3_DMAR) {
@@ -711,7 +728,7 @@ static mr_err_t uart_stream_stop(uart_priv_t *priv, uart_stream_t *stream,
 
 static mr_err_t uart_stream_is_busy(uart_stream_t *stream, mr_bool_t *busy) {
     /* Check stream state */
-    if (!stream->active || stream->complete) {
+    if ((!stream->active) || stream->complete) {
         *busy = MR_FALSE;
         return 0;
     }
@@ -749,7 +766,7 @@ static mr_err_t uart_stream_start(const mr_driver_t *drv, uart_stream_t *stream,
 
     /* Check UART mode */
     if ((receive && (priv->config.mode == MR_UART_MODE_TX))
-        || (!receive && (priv->config.mode == MR_UART_MODE_RX))) {
+        || ((!receive) && (priv->config.mode == MR_UART_MODE_RX))) {
         return -MR_EINVAL;
     }
 
@@ -820,11 +837,15 @@ static mr_err_t uart_stream_start(const mr_driver_t *drv, uart_stream_t *stream,
 
     /* Start UART DMA request */
     {
+        /* Disable interrupt */
         int mask = mr_port_irq_disable();
+
         if (!receive) {
             uart_clear_tc(priv);
         }
         SET_BIT(priv->handle.Instance->CR3, dma_mask);
+
+        /* Enable interrupt */
         mr_port_irq_enable(mask);
     }
     return 0;
@@ -929,19 +950,23 @@ static mr_err_t uart_event_control(const mr_driver_t *drv, mr_uint32_t events,
     }
 #if defined(UART_USE_STREAM)
     /* Check TX stream */
-    if (!enable && (events & MR_UART_WAIT_TX_DONE) && priv->tx_stream.active) {
+    if ((!enable) && (events & MR_UART_WAIT_TX_DONE) && priv->tx_stream.active) {
         return -MR_EBUSY;
     }
 #endif /* defined(UART_USE_STREAM) */
 
     /* Update event mask */
     {
+        /* Disable interrupt */
         int mask = mr_port_irq_disable();
+
         if (enable) {
             priv->event_mask |= events;
         } else {
             priv->event_mask &= ~events;
         }
+
+        /* Enable interrupt */
         mr_port_irq_enable(mask);
     }
 
@@ -980,7 +1005,7 @@ static void uart_irq_handle(uart_priv_t *priv) {
         __HAL_UART_DISABLE_IT(&priv->handle, UART_IT_TC);
 #if defined(UART_USE_STREAM)
         if (priv->tx_stream.active) {
-            if (!priv->tx_stream.circular && priv->tx_stream.dma_complete) {
+            if ((!priv->tx_stream.circular) && priv->tx_stream.dma_complete) {
                 priv->tx_stream.complete = MR_TRUE;
                 if (!priv->tx_stream.failed
                     && (priv->event_mask & MR_UART_WAIT_TX_DONE)) {
@@ -1016,6 +1041,24 @@ static void uart_irq_handle(uart_priv_t *priv) {
     }
 }
 
+/* Instance install helpers */
+#define __ST_HT_UART_PIN(_id, _prop, _af_prop)                                 \
+    {                                                                          \
+        .spec = MR_HT_GPIO_SPEC_OR(_id, _prop, {0}),                           \
+        .alternate = MR_HT_DRIVER_PROP_OR(_id, _af_prop, 0),                   \
+    }
+#if defined(UART_USE_STREAM)
+#define __ST_HT_UART_STREAM_INIT(_id)                                          \
+    .rx_stream = {                                                             \
+        .dma = MR_HT_DMA_SPEC_OR(_id, st_rx_dma, {0}),                         \
+    },                                                                         \
+    .tx_stream = {                                                             \
+        .dma = MR_HT_DMA_SPEC_OR(_id, st_tx_dma, {0}),                         \
+    },
+#else
+#define __ST_HT_UART_STREAM_INIT(_id)
+#endif /* defined(UART_USE_STREAM) */
+
 /* Instance install */
 #define ST_HT_UART_INSTALL(_id, _ops)                                          \
     static void MR_CAT(__uart_clk_enable_, _id)(void) {                        \
@@ -1036,22 +1079,6 @@ static void uart_irq_handle(uart_priv_t *priv) {
         uart_irq_handle(&MR_CAT(__uart_priv_, _id));                           \
     }                                                                          \
     MR_HT_UART_INSTALL(_id, &MR_CAT(__uart_priv_, _id), _ops)
-#define __ST_HT_UART_PIN(_id, _prop, _af_prop)                                 \
-    {                                                                          \
-        .spec = MR_HT_GPIO_SPEC_OR(_id, _prop, {0}),                           \
-        .alternate = MR_HT_DRIVER_PROP_OR(_id, _af_prop, 0),                   \
-    }
-#if defined(UART_USE_STREAM)
-#define __ST_HT_UART_STREAM_INIT(_id)                                          \
-    .rx_stream = {                                                             \
-        .dma = MR_HT_DMA_SPEC_OR(_id, st_rx_dma, {0}),                         \
-    },                                                                         \
-    .tx_stream = {                                                             \
-        .dma = MR_HT_DMA_SPEC_OR(_id, st_tx_dma, {0}),                         \
-    },
-#else
-#define __ST_HT_UART_STREAM_INIT(_id)
-#endif /* defined(UART_USE_STREAM) */
 MR_HT_DRIVER_FOREACH(ST_HT_UART_INSTALL, &__uart_ops);
 #endif /* MR_HT_HAS_DRIVER() */
 #endif /* defined(MR_USE_DRIVER_UART) */

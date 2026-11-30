@@ -13,7 +13,7 @@
 int mr_port_output(const char *buf, mr_size_t size) {
     size_t n;
 
-    n = fwrite(buf, 1, (size_t)size, stdout);
+    n = fwrite(buf, 1U, (size_t)size, stdout);
     if ((n != (size_t)size) && ferror(stdout)) {
         return -1;
     }

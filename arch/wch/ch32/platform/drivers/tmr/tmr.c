@@ -166,7 +166,7 @@ static mr_err_t tmr_configure(const mr_driver_t *drv,
     }
 
     /* Check streamlined timer */
-    if (!tmr_is_streamlined(priv)
+    if ((!tmr_is_streamlined(priv))
         && ((priv->tim3_input_hz != 0U) || (priv->tim3_dma_compare != 0U)
             || (priv->tim3_cc1_ticks != 0U) || (priv->tim3_cc2_ticks != 0U))) {
         return -MR_ENOSYS;
@@ -194,11 +194,13 @@ static mr_err_t tmr_configure(const mr_driver_t *drv,
         return -MR_ERANGE;
     }
 
-    /* Lock */
+    /* Disable interrupt */
     mask = mr_port_irq_disable();
 
     /* Check TMR state */
     if (priv->configured && (priv->signal || tmr_running(priv))) {
+
+        /* Enable interrupt */
         mr_port_irq_enable(mask);
         return -MR_EBUSY;
     }
@@ -206,6 +208,8 @@ static mr_err_t tmr_configure(const mr_driver_t *drv,
     /* Claim the timer */
     ret = mr_ch32_timer_claim(priv->tim, drv);
     if (ret != 0) {
+
+        /* Enable interrupt */
         mr_port_irq_enable(mask);
         return ret;
     }
@@ -219,7 +223,7 @@ static mr_err_t tmr_configure(const mr_driver_t *drv,
     priv->config.period = base.period;
     priv->configured = MR_TRUE;
 
-    /* Unlock */
+    /* Enable interrupt */
     mr_port_irq_enable(mask);
     return 0;
 }
@@ -229,11 +233,13 @@ static mr_err_t tmr_configuration(const mr_driver_t *drv,
     tmr_priv_t *priv = MR_DRIVER_PRIV(drv);
     int mask;
 
-    /* Lock */
+    /* Disable interrupt */
     mask = mr_port_irq_disable();
 
     /* Check TMR state */
     if (!priv->configured) {
+
+        /* Enable interrupt */
         mr_port_irq_enable(mask);
         return -MR_ENODEV;
     }
@@ -241,7 +247,7 @@ static mr_err_t tmr_configuration(const mr_driver_t *drv,
     /* Get TMR configuration */
     *config = priv->config;
 
-    /* Unlock */
+    /* Enable interrupt */
     mr_port_irq_enable(mask);
     return 0;
 }
@@ -250,15 +256,19 @@ static mr_err_t tmr_start(const mr_driver_t *drv) {
     tmr_priv_t *priv = MR_DRIVER_PRIV(drv);
     int mask;
 
-    /* Lock */
+    /* Disable interrupt */
     mask = mr_port_irq_disable();
 
     /* Check TMR state */
     if (!priv->configured) {
+
+        /* Enable interrupt */
         mr_port_irq_enable(mask);
         return -MR_ENODEV;
     }
     if (tmr_running(priv)) {
+
+        /* Enable interrupt */
         mr_port_irq_enable(mask);
         return -MR_EBUSY;
     }
@@ -269,6 +279,8 @@ static mr_err_t tmr_start(const mr_driver_t *drv) {
         priv->tim->TIM3_CNT = 0U;
         tmr_tim3_dma(priv, priv->signal);
         priv->tim->TIM3_CTLR |= SLTM_CEN;
+
+        /* Enable interrupt */
         mr_port_irq_enable(mask);
         return 0;
     }
@@ -288,7 +300,7 @@ static mr_err_t tmr_start(const mr_driver_t *drv) {
     /* Start TMR */
     priv->tim->CTLR1 |= TIM_CEN;
 
-    /* Unlock */
+    /* Enable interrupt */
     mr_port_irq_enable(mask);
     return 0;
 }
@@ -297,7 +309,7 @@ static mr_err_t tmr_stop(const mr_driver_t *drv) {
     tmr_priv_t *priv = MR_DRIVER_PRIV(drv);
     int mask;
 
-    /* Lock */
+    /* Disable interrupt */
     mask = mr_port_irq_disable();
 
 #if defined(MR_USE_CH32VM00X) && defined(TIM3)
@@ -307,6 +319,8 @@ static mr_err_t tmr_stop(const mr_driver_t *drv) {
             tmr_tim3_dma(priv, MR_FALSE);
             priv->tim->TIM3_CTLR &= ~SLTM_CEN;
         }
+
+        /* Enable interrupt */
         mr_port_irq_enable(mask);
         return 0;
     }
@@ -319,7 +333,7 @@ static mr_err_t tmr_stop(const mr_driver_t *drv) {
         priv->tim->INTFR = (mr_uint16_t)~TIM_UIF;
     }
 
-    /* Unlock */
+    /* Enable interrupt */
     mr_port_irq_enable(mask);
     return 0;
 }
@@ -328,9 +342,13 @@ static mr_err_t tmr_is_busy(const mr_driver_t *drv, mr_bool_t *busy) {
     tmr_priv_t *priv = MR_DRIVER_PRIV(drv);
     int mask;
 
-    /* Get TMR state */
+    /* Disable interrupt */
     mask = mr_port_irq_disable();
+
+    /* Get TMR state */
     *busy = priv->configured && tmr_running(priv);
+
+    /* Enable interrupt */
     mr_port_irq_enable(mask);
     return 0;
 }
@@ -350,11 +368,13 @@ static mr_err_t tmr_signal_control(const mr_driver_t *drv,
         return -MR_ENOSYS;
     }
 
-    /* Lock */
+    /* Disable interrupt */
     mask = mr_port_irq_disable();
 
     /* Check TMR state */
     if (!priv->configured) {
+
+        /* Enable interrupt */
         mr_port_irq_enable(mask);
         return -MR_ENODEV;
     }
@@ -365,6 +385,8 @@ static mr_err_t tmr_signal_control(const mr_driver_t *drv,
         /* Arm the request only while the timer is counting */
         tmr_tim3_dma(priv, enable && tmr_running(priv));
         priv->signal = enable;
+
+        /* Enable interrupt */
         mr_port_irq_enable(mask);
         return 0;
     }
@@ -372,7 +394,7 @@ static mr_err_t tmr_signal_control(const mr_driver_t *drv,
     priv->tim->CTLR2 = enable ? TIM_MMS_1 : 0U;
     priv->signal = enable;
 
-    /* Unlock */
+    /* Enable interrupt */
     mr_port_irq_enable(mask);
     return 0;
 }
@@ -389,15 +411,17 @@ static mr_err_t tmr_event_control(const mr_driver_t *drv, mr_uint32_t events,
 
     /* Check TMR capability */
     if ((priv->tim == MR_NULL) || tmr_is_streamlined(priv)
-        || !mr_ch32_irq_valid(priv->irqn)) {
+        || (!mr_ch32_irq_valid(priv->irqn))) {
         return -MR_ENOSYS;
     }
 
-    /* Lock */
+    /* Disable interrupt */
     mask = mr_port_irq_disable();
 
     /* Update event state */
     if (priv->events == enable) {
+
+        /* Enable interrupt */
         mr_port_irq_enable(mask);
         return 0;
     }
@@ -417,7 +441,7 @@ static mr_err_t tmr_event_control(const mr_driver_t *drv, mr_uint32_t events,
         NVIC_DisableIRQ((IRQn_Type)priv->irqn);
     }
 
-    /* Unlock */
+    /* Enable interrupt */
     mr_port_irq_enable(mask);
     return 0;
 }
@@ -432,7 +456,7 @@ MR_UNUSED static void tmr_irq(mr_driver_t *drv) {
         return;
     }
 
-    /* Lock */
+    /* Disable interrupt */
     mask = mr_port_irq_disable();
 
     /* Handle update event */
@@ -440,7 +464,8 @@ MR_UNUSED static void tmr_irq(mr_driver_t *drv) {
         && ((priv->tim->DMAINTENR & TIM_UIE) != 0U)) {
         priv->tim->INTFR = (mr_uint16_t)~TIM_UIF;
         data = MR_DRIVER_DATA(drv);
-        if (!mr_driver_is_ready(drv) || !MR_OBJECT_IS_INITED(&data->event)) {
+        if ((!mr_driver_is_ready(drv))
+            || (!MR_OBJECT_IS_INITED(&data->event))) {
             priv->tim->DMAINTENR &= ~TIM_UIE;
             priv->events = MR_FALSE;
         } else {
@@ -449,9 +474,22 @@ MR_UNUSED static void tmr_irq(mr_driver_t *drv) {
         }
     }
 
-    /* Unlock */
+    /* Enable interrupt */
     mr_port_irq_enable(mask);
 }
+
+/* Instance install helpers */
+#define __CH32_HT_TMR_IRQ(_id)                                                 \
+    MR_MACRO_IF(MR_HT_DRIVER_HAS_PROP(_id, wch_irq_handler),                   \
+                (MR_CH32_INTERRUPT void                                        \
+                     MR_HT_DRIVER_PROP(_id, wch_irq_handler)(void) {           \
+                     tmr_irq(MR_HT_DRIVER_FIND(MR_HT_DRIVER(_id)));            \
+                 }),                                                           \
+                ())
+#define __CH32_HT_TMR_IRQ_NUMBER(_id)                                          \
+    MR_HT_DRIVER_PROP_OR(_id, wch_irqn, TMR_NO_IRQ)
+#define __CH32_HT_TMR_IRQ_PRIORITY(_id)                                        \
+    MR_HT_DRIVER_PROP_OR(_id, wch_irq_priority, 0U)
 
 /* Instance install */
 #define CH32_HT_TMR_INSTALL(_id, _ops)                                         \
@@ -469,17 +507,6 @@ MR_UNUSED static void tmr_irq(mr_driver_t *drv) {
     };                                                                         \
     __CH32_HT_TMR_IRQ(_id)                                                     \
     MR_HT_TMR_INSTALL(_id, &MR_CAT(__tmr_priv_, _id), _ops)
-#define __CH32_HT_TMR_IRQ(_id)                                                 \
-    MR_MACRO_IF(MR_HT_DRIVER_HAS_PROP(_id, wch_irq_handler),                   \
-                (MR_CH32_INTERRUPT void                                        \
-                     MR_HT_DRIVER_PROP(_id, wch_irq_handler)(void) {           \
-                     tmr_irq(MR_HT_DRIVER_FIND(MR_HT_DRIVER(_id)));            \
-                 }),                                                           \
-                ())
-#define __CH32_HT_TMR_IRQ_NUMBER(_id)                                          \
-    MR_HT_DRIVER_PROP_OR(_id, wch_irqn, TMR_NO_IRQ)
-#define __CH32_HT_TMR_IRQ_PRIORITY(_id)                                        \
-    MR_HT_DRIVER_PROP_OR(_id, wch_irq_priority, 0U)
 MR_HT_DRIVER_FOREACH(CH32_HT_TMR_INSTALL, &__tmr_ops);
 #endif /* MR_HT_HAS_DRIVER() */
 #endif /* defined(MR_USE_DRIVER_TMR) */

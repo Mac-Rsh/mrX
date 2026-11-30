@@ -133,6 +133,10 @@ typedef struct dma_priv {
 #define DMA_CHANNELS                    (6U)
 #elif defined(DMA1_Channel5)
 #define DMA_CHANNELS                    (5U)
+#elif defined(DMA1_Channel4)
+#define DMA_CHANNELS                    (4U)
+#elif defined(DMA1_Channel3)
+#define DMA_CHANNELS                    (3U)
 #else
 #error "Unsupported STM32 classic DMA channel count"
 #endif /* classic DMA channel count */
@@ -1234,7 +1238,7 @@ static mr_err_t dma_start(const mr_driver_t *drv, mr_uint32_t channel,
 
     /* Resolve transfer topology */
     circular = (transfer->next == transfer);
-    if ((transfer->next != MR_NULL) && !circular) {
+    if ((transfer->next != MR_NULL) && (!circular)) {
         return -MR_ENOSYS;
     }
 

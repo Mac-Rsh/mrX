@@ -94,9 +94,9 @@ MR_UNUSED static const mr_spi_ops_t __spi_ops = {
      | MR_SPI_WAIT_STREAM_ERROR | MR_SPI_WAIT_STREAM_DONE)
 #define SPI_DMA_EVENT_MASK                                                     \
     (MR_DMA_WAIT_HALF | MR_DMA_WAIT_DONE | MR_DMA_WAIT_ERROR)
-#define SPI_EVENT_MASK (SPI_SLAVE_EVENT_MASK | SPI_STREAM_EVENT_MASK)
+#define SPI_EVENT_MASK                  (SPI_SLAVE_EVENT_MASK | SPI_STREAM_EVENT_MASK)
 #else
-#define SPI_EVENT_MASK SPI_SLAVE_EVENT_MASK
+#define SPI_EVENT_MASK                  SPI_SLAVE_EVENT_MASK
 #endif /* defined(SPI_USE_STREAM) */
 
 /* SPI pin type */
@@ -198,10 +198,13 @@ static const mr_uint8_t __spi_dummy_tx[SPI_DUMMY_CHUNK_SIZE] = {
 };
 
 static mr_bool_t spi_fifo_push(spi_slave_fifo_t *fifo, mr_uint16_t value) {
+    /* Check FIFO capacity */
     if ((fifo->data == MR_NULL) || (fifo->cap == 0U)
         || (fifo->count >= fifo->cap)) {
         return MR_FALSE;
     }
+
+    /* Push frame into FIFO */
     fifo->data[fifo->head] = value;
     fifo->head = (fifo->head + 1U) % fifo->cap;
     fifo->count++;
@@ -209,9 +212,12 @@ static mr_bool_t spi_fifo_push(spi_slave_fifo_t *fifo, mr_uint16_t value) {
 }
 
 static mr_bool_t spi_fifo_pop(spi_slave_fifo_t *fifo, mr_uint16_t *value) {
+    /* Check FIFO availability */
     if ((fifo->data == MR_NULL) || (fifo->cap == 0U) || (fifo->count == 0U)) {
         return MR_FALSE;
     }
+
+    /* Pop frame from FIFO */
     *value = fifo->data[fifo->tail];
     fifo->tail = (fifo->tail + 1U) % fifo->cap;
     fifo->count--;
@@ -219,6 +225,7 @@ static mr_bool_t spi_fifo_pop(spi_slave_fifo_t *fifo, mr_uint16_t *value) {
 }
 
 static void spi_fifo_reset(spi_slave_fifo_t *fifo) {
+    /* Reset FIFO state */
     fifo->head = 0U;
     fifo->tail = 0U;
     fifo->count = 0U;
@@ -228,6 +235,7 @@ static void spi_event_notify(const spi_priv_t *priv, mr_uint32_t cs,
                              mr_uint32_t events) {
     mr_spi_event_data_t data;
 
+    /* Filter SPI events */
     events &= priv->event_mask;
     if ((events != 0U) && (priv->driver != MR_NULL)) {
         data.cs = cs;
@@ -237,6 +245,7 @@ static void spi_event_notify(const spi_priv_t *priv, mr_uint32_t cs,
 
 #if defined(RCC_CLOCKTYPE_PCLK2)
 static mr_bool_t spi_is_apb2(const SPI_TypeDef *instance) {
+    /* Check APB2 SPI instances */
 #if defined(SPI1)
     if (instance == SPI1) {
         return MR_TRUE;
@@ -262,6 +271,7 @@ static mr_bool_t spi_is_apb2(const SPI_TypeDef *instance) {
 #endif /* defined(RCC_CLOCKTYPE_PCLK2) */
 
 static mr_uint32_t spi_clock_freq(const SPI_TypeDef *instance) {
+    /* Get SPI input clock */
 #if defined(RCC_CLOCKTYPE_PCLK2)
     if (spi_is_apb2(instance)) {
         return HAL_RCC_GetPCLK2Freq();
@@ -302,9 +312,12 @@ static mr_err_t spi_select_prescaler(const SPI_TypeDef *instance,
 
 static mr_err_t spi_pin_configure_opt(const spi_pin_t *pin,
                                       mr_bool_t required) {
+    /* Skip optional missing pins */
     if (pin->spec.drv == MR_NULL) {
         return required ? -MR_ENODEV : 0;
     }
+
+    /* Configure the alternate function pin */
     return mr_stm32_gpio_pin_alternate(&pin->spec, pin->alternate,
                                        MR_GPIO_PULL_NONE, MR_GPIO_OTYPE_PP);
 }
@@ -329,6 +342,7 @@ static mr_err_t spi_pins_init(spi_priv_t *priv) {
     mr_size_t i;
     mr_err_t ret;
 
+    /* Skip initialized pins */
     if (priv->pins_inited) {
         return 0;
     }
@@ -412,6 +426,7 @@ static void spi_slave_rx_err_it_control(spi_priv_t *priv, mr_bool_t enable) {
 }
 
 static mr_uint16_t spi_slave_hw_read(const spi_priv_t *priv) {
+    /* Read a frame in the configured data width */
     if (priv->slave.config.data_bits == 16U) {
         return *(volatile mr_uint16_t *)&SPI_RX_DATA(priv);
     }
@@ -419,6 +434,7 @@ static mr_uint16_t spi_slave_hw_read(const spi_priv_t *priv) {
 }
 
 static void spi_slave_hw_write(const spi_priv_t *priv, mr_uint16_t value) {
+    /* Write a frame in the configured data width */
     if (priv->slave.config.data_bits == 16U) {
         *(volatile mr_uint16_t *)&SPI_TX_DATA(priv) = value;
     } else {
@@ -446,6 +462,7 @@ static mr_uint32_t spi_slave_drain_rx(spi_priv_t *priv) {
     mr_uint32_t events = 0U;
     mr_uint16_t frame;
 
+    /* Drain received frames into the RX FIFO */
     while (spi_slave_hw_rx_ready(priv)) {
         frame = spi_slave_hw_read(priv);
         if (spi_fifo_push(&priv->slave.rx_fifo, frame)) {
@@ -461,6 +478,7 @@ static mr_uint32_t spi_slave_feed_tx(spi_priv_t *priv) {
     mr_uint32_t events = 0U;
     mr_uint16_t frame;
 
+    /* Feed frames from the TX FIFO */
     while (spi_slave_hw_tx_ready(priv)) {
         if (!spi_fifo_pop(&priv->slave.tx_fifo, &frame)) {
             spi_slave_tx_it_control(priv, MR_FALSE);
@@ -486,6 +504,7 @@ static void spi_slave_nss_event(mr_waiter_t *waiter, void *param,
     MR_IGNORE(event);
     MR_IGNORE(data);
 
+    /* Check slave state */
     if (!priv->slave.active) {
         return;
     }
@@ -493,7 +512,9 @@ static void spi_slave_nss_event(mr_waiter_t *waiter, void *param,
     mr_gpio_read(priv->cs_slots[0].gpio.drv, priv->cs_slots[0].gpio.pin,
                  &level);
 
+    /* Disable interrupt */
     mask = mr_port_irq_disable();
+
     if (level == 0U) {
         if (!priv->slave.selected) {
             priv->slave.selected = 1U;
@@ -520,6 +541,8 @@ static void spi_slave_nss_event(mr_waiter_t *waiter, void *param,
             spi_events |= MR_SPI_WAIT_DESELECT;
         }
     }
+
+    /* Enable interrupt */
     mr_port_irq_enable(mask);
 
     if (spi_events != 0U) {
@@ -531,11 +554,15 @@ static void spi_slave_disable(spi_priv_t *priv) {
     mr_gpio_config_t cfg;
     int mask;
 
-    if (!priv->slave.active && !priv->slave.nss_attached) {
+    /* Check slave state */
+    if ((!priv->slave.nss_attached) && (!priv->slave.active)) {
         return;
     }
 
+    /* Disable interrupt */
     mask = mr_port_irq_disable();
+
+    /* Deactivate slave and slave interrupts */
     priv->slave.active = 0U;
     priv->slave.selected = 0U;
     if (priv->hw_inited) {
@@ -547,10 +574,15 @@ static void spi_slave_disable(spi_priv_t *priv) {
     if (priv->irq_valid) {
         HAL_NVIC_DisableIRQ(priv->irqn);
     }
+
+    /* Reset slave FIFOs */
     spi_fifo_reset(&priv->slave.rx_fifo);
     spi_fifo_reset(&priv->slave.tx_fifo);
+
+    /* Enable interrupt */
     mr_port_irq_enable(mask);
 
+    /* Detach NSS tracking and restore the CS pin input */
     if (priv->slave.nss_attached) {
         mr_gpio_event_disable(priv->cs_slots[0].gpio.drv,
                               priv->cs_slots[0].gpio.pin, MR_GPIO_WAIT_EXTI);
@@ -562,6 +594,8 @@ static void spi_slave_disable(spi_priv_t *priv) {
                           priv->cs_slots[0].gpio.pin, &cfg);
         priv->slave.nss_attached = 0U;
     }
+
+    /* Deinit SPI peripheral */
     if (priv->hw_inited) {
         HAL_SPI_DeInit(&priv->handle);
         priv->hw_inited = 0U;
@@ -584,7 +618,8 @@ static mr_err_t spi_slave_configure(const mr_driver_t *drv,
         return 0;
     }
 
-    if (!priv->irq_valid || (priv->cs_num == 0U)
+    /* Check slave resources */
+    if ((!priv->irq_valid) || (priv->cs_num == 0U)
         || (priv->cs_slots[0].gpio.drv == MR_NULL)) {
         return -MR_ENODEV;
     }
@@ -820,9 +855,12 @@ static mr_err_t spi_configuration(const mr_driver_t *drv, mr_uint32_t cs,
                                   mr_spi_config_t *config) {
     spi_priv_t *priv = MR_DRIVER_PRIV(drv);
 
+    /* Check chip-select */
     if (cs >= priv->cs_num) {
         return -MR_EINVAL;
     }
+
+    /* Get slave configuration */
     if (priv->slave.active) {
         if (cs != 0U) {
             return -MR_EINVAL;
@@ -830,10 +868,11 @@ static mr_err_t spi_configuration(const mr_driver_t *drv, mr_uint32_t cs,
         *config = priv->slave.config;
         return 0;
     }
+
+    /* Get master configuration */
     if (!priv->cs_slots[cs].configured) {
         return -MR_ENODEV;
     }
-
     *config = priv->cs_slots[cs].config;
     return 0;
 }
@@ -913,6 +952,7 @@ static mr_ssize_t spi_transfer(const mr_driver_t *drv, mr_uint32_t cs,
     mr_size_t frame_bytes, i;
     mr_err_t ret;
 
+    /* Check transfer state */
     if (priv->slave.active) {
         return -MR_EPERM;
     }
@@ -957,17 +997,23 @@ static mr_ssize_t spi_slave_read(const mr_driver_t *drv, mr_uint32_t cs,
     mr_uint16_t frame;
     int mask;
 
-    if ((cs != 0U) || !priv->slave.active) {
+    /* Check slave state */
+    if ((cs != 0U) || (!priv->slave.active)) {
         return -MR_ENODEV;
     }
+
+    /* Check buffer alignment */
     frame_bytes = (priv->slave.config.data_bits == 16U) ? 2U : 1U;
     if (((size % frame_bytes) != 0U)
         || ((frame_bytes > 1U) && (((mr_uintptr_t)dst % frame_bytes) != 0U))) {
         return -MR_EINVAL;
     }
 
-    completed = 0U;
+    /* Disable interrupt */
     mask = mr_port_irq_disable();
+
+    /* Copy received frames from the RX FIFO */
+    completed = 0U;
     while ((completed < size) && spi_fifo_pop(&priv->slave.rx_fifo, &frame)) {
         if (frame_bytes == 2U) {
             *(mr_uint16_t *)(dst + completed) = frame;
@@ -976,6 +1022,8 @@ static mr_ssize_t spi_slave_read(const mr_driver_t *drv, mr_uint32_t cs,
         }
         completed += frame_bytes;
     }
+
+    /* Enable interrupt */
     mr_port_irq_enable(mask);
     return (mr_ssize_t)completed;
 }
@@ -988,17 +1036,23 @@ static mr_ssize_t spi_slave_write(const mr_driver_t *drv, mr_uint32_t cs,
     mr_uint16_t frame;
     int mask;
 
-    if ((cs != 0U) || !priv->slave.active) {
+    /* Check slave state */
+    if ((cs != 0U) || (!priv->slave.active)) {
         return -MR_ENODEV;
     }
+
+    /* Check buffer alignment */
     frame_bytes = (priv->slave.config.data_bits == 16U) ? 2U : 1U;
     if (((size % frame_bytes) != 0U)
         || ((frame_bytes > 1U) && (((mr_uintptr_t)src % frame_bytes) != 0U))) {
         return -MR_EINVAL;
     }
 
-    completed = 0U;
+    /* Disable interrupt */
     mask = mr_port_irq_disable();
+
+    /* Push transmit frames into the TX FIFO */
+    completed = 0U;
     while (completed < size) {
         frame = (frame_bytes == 2U) ? *(const mr_uint16_t *)(src + completed)
                                     : (mr_uint16_t)src[completed];
@@ -1007,12 +1061,16 @@ static mr_ssize_t spi_slave_write(const mr_driver_t *drv, mr_uint32_t cs,
         }
         completed += frame_bytes;
     }
+
+    /* Refill the shift register while selected */
     if ((completed != 0U) && priv->slave.selected) {
         spi_slave_feed_tx(priv);
         if (priv->slave.tx_fifo.count != 0U) {
             spi_slave_tx_it_control(priv, MR_TRUE);
         }
     }
+
+    /* Enable interrupt */
     mr_port_irq_enable(mask);
     return (mr_ssize_t)completed;
 }
@@ -1020,6 +1078,7 @@ static mr_ssize_t spi_slave_write(const mr_driver_t *drv, mr_uint32_t cs,
 #if defined(SPI_USE_STREAM)
 static void spi_dma_req_control(spi_priv_t *priv, mr_bool_t rx, mr_bool_t tx,
                                 mr_bool_t enable) {
+    /* Control SPI DMA requests */
 #if defined(STM32_SPI_V2)
     uint32_t mask = 0U;
 
@@ -1056,10 +1115,12 @@ static void spi_stream_dma_event(spi_priv_t *priv, mr_wait_event_t event,
     spi_stream_t *stream = &priv->stream;
     mr_uint32_t spi_event = 0U;
 
-    if (!stream->active || stream->complete) {
+    /* Check stream state */
+    if ((!stream->active) || stream->complete) {
         return;
     }
 
+    /* Halt the stream on a DMA error */
     if ((event & MR_DMA_WAIT_ERROR) != 0U) {
         spi_dma_req_control(priv, MR_TRUE, MR_TRUE, MR_FALSE);
         stream->complete = MR_TRUE;
@@ -1068,10 +1129,13 @@ static void spi_stream_dma_event(spi_priv_t *priv, mr_wait_event_t event,
         return;
     }
 
+    /* Translate half completion */
     if ((event & MR_DMA_WAIT_HALF) != 0U) {
         spi_event |= is_rx ? MR_SPI_WAIT_RX_STREAM_HALF
                            : MR_SPI_WAIT_TX_STREAM_HALF;
     }
+
+    /* Translate completion and stop the oneshot stream */
     if ((event & MR_DMA_WAIT_DONE) != 0U) {
         spi_event |= is_rx ? MR_SPI_WAIT_RX_STREAM_FULL
                            : MR_SPI_WAIT_TX_STREAM_FULL;
@@ -1081,8 +1145,8 @@ static void spi_stream_dma_event(spi_priv_t *priv, mr_wait_event_t event,
             } else {
                 stream->tx_done = MR_TRUE;
             }
-            if ((!stream->use_rx || stream->rx_done)
-                && (!stream->use_tx || stream->tx_done)) {
+            if (((!stream->use_rx) || stream->rx_done)
+                && ((!stream->use_tx) || stream->tx_done)) {
                 spi_dma_req_control(priv, MR_TRUE, MR_TRUE, MR_FALSE);
                 stream->complete = MR_TRUE;
                 spi_cs_set(priv, stream->cs, MR_FALSE);
@@ -1090,6 +1154,8 @@ static void spi_stream_dma_event(spi_priv_t *priv, mr_wait_event_t event,
             }
         }
     }
+
+    /* Raise SPI stream events */
     if (spi_event != 0U) {
         spi_event_notify(priv, stream->cs, spi_event);
     }
@@ -1113,6 +1179,7 @@ static mr_err_t spi_stream_stop(const mr_driver_t *drv) {
     spi_priv_t *priv = MR_DRIVER_PRIV(drv);
     spi_stream_t *stream = &priv->stream;
 
+    /* Check stream state */
     if (!stream->active) {
         return 0;
     }
@@ -1157,6 +1224,7 @@ static mr_err_t spi_stream_start(const mr_driver_t *drv, mr_uint32_t cs,
     mr_bool_t has_tx, has_rx;
     mr_err_t ret;
 
+    /* Check stream state */
     if (priv->slave.active) {
         return -MR_EPERM;
     }
@@ -1180,7 +1248,7 @@ static mr_err_t spi_stream_start(const mr_driver_t *drv, mr_uint32_t cs,
 
     has_tx = (msg->tx_buf != MR_NULL) && (msg->tx_len != 0U);
     has_rx = (msg->rx_buf != MR_NULL) && (msg->rx_len != 0U);
-    if (!has_tx && !has_rx) {
+    if ((!has_tx) && (!has_rx)) {
         return -MR_EINVAL;
     }
     if (has_tx && has_rx && (msg->tx_len != msg->rx_len)) {
@@ -1333,6 +1401,7 @@ static mr_err_t spi_stream_is_busy(const mr_driver_t *drv, mr_bool_t *busy) {
     spi_priv_t *priv = MR_DRIVER_PRIV(drv);
     spi_stream_t *stream = &priv->stream;
 
+    /* Check stream state */
     if (!stream->active) {
         *busy = MR_FALSE;
         return 0;
@@ -1341,6 +1410,8 @@ static mr_err_t spi_stream_is_busy(const mr_driver_t *drv, mr_bool_t *busy) {
         *busy = MR_FALSE;
         return spi_stream_stop(drv);
     }
+
+    /* Report active stream */
     *busy = MR_TRUE;
     return 0;
 }
@@ -1349,6 +1420,7 @@ static mr_err_t spi_rx_stream_offset(const mr_driver_t *drv,
                                      mr_size_t *offset) {
     spi_priv_t *priv = MR_DRIVER_PRIV(drv);
 
+    /* Get RX stream offset */
     if (priv->stream.rx_dma.drv == MR_NULL) {
         return -MR_ENODEV;
     }
@@ -1359,6 +1431,7 @@ static mr_err_t spi_tx_stream_offset(const mr_driver_t *drv,
                                      mr_size_t *offset) {
     spi_priv_t *priv = MR_DRIVER_PRIV(drv);
 
+    /* Get TX stream offset */
     if (priv->stream.tx_dma.drv == MR_NULL) {
         return -MR_ENODEV;
     }
@@ -1371,6 +1444,7 @@ static mr_err_t spi_event_control(const mr_driver_t *drv, mr_uint32_t cs,
     spi_priv_t *priv = MR_DRIVER_PRIV(drv);
     int mask;
 
+    /* Check parameters */
     if (cs >= priv->cs_num) {
         return -MR_EINVAL;
     }
@@ -1378,12 +1452,17 @@ static mr_err_t spi_event_control(const mr_driver_t *drv, mr_uint32_t cs,
         return -MR_EINVAL;
     }
 
+    /* Disable interrupt */
     mask = mr_port_irq_disable();
+
+    /* Update event mask */
     if (enable) {
         priv->event_mask |= events;
     } else {
         priv->event_mask &= ~events;
     }
+
+    /* Enable interrupt */
     mr_port_irq_enable(mask);
     return 0;
 }
@@ -1391,6 +1470,7 @@ static mr_err_t spi_event_control(const mr_driver_t *drv, mr_uint32_t cs,
 MR_UNUSED static void spi_irq_handle(spi_priv_t *priv) {
     mr_uint32_t events = 0U;
 
+    /* Check slave state */
     if (!priv->slave.active) {
         return;
     }

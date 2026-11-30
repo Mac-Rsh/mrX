@@ -513,7 +513,7 @@ static mr_err_t pwm_channel_configuration(const mr_driver_t *drv,
 
     /* Get channel configuration */
     output = pwm_channel_find(priv, channel);
-    if ((output == MR_NULL) || !output->configured) {
+    if ((output == MR_NULL) || (!output->configured)) {
         return -MR_ENODEV;
     }
     *config = output->config;
@@ -544,7 +544,7 @@ static mr_err_t pwm_update(const mr_driver_t *drv,
 
     /* Find PWM channel */
     output = pwm_channel_find(priv, updates[0].channel);
-    if ((output == MR_NULL) || !output->configured) {
+    if ((output == MR_NULL) || (!output->configured)) {
         return -MR_ENODEV;
     }
 
@@ -602,7 +602,7 @@ static mr_err_t pwm_start(const mr_driver_t *drv, mr_uint32_t channels) {
 
         /* Find PWM channel */
         output = pwm_channel_find(priv, index);
-        if ((output == MR_NULL) || !output->configured) {
+        if ((output == MR_NULL) || (!output->configured)) {
             return -MR_ENODEV;
         }
 
@@ -825,6 +825,21 @@ static mr_err_t pwm_signal_control(const mr_driver_t *drv,
 #endif /* defined(STM32_PWM_HAS_MASTER) */
 }
 
+/* Instance install helpers */
+#define __ST_HT_PWM_CHANNEL_IMPL(_elem, _node, _prop)                          \
+    {                                                                          \
+        .gpio = {                                                              \
+            .drv =                                                             \
+                MR_HT_DRIVER_FIND(                                             \
+                    MR_HT_NODE_PROP_ELEM(_node, _prop, _elem, 2)),             \
+            .pin =                                                             \
+                (mr_uint8_t)MR_HT_NODE_PROP_ELEM(_node, _prop, _elem, 3),      \
+        },                                                                     \
+        .hal_channel = MR_HT_NODE_PROP_ELEM(_node, _prop, _elem, 1),           \
+        .alternate = MR_HT_NODE_PROP_ELEM(_node, _prop, _elem, 4),             \
+        .index = MR_HT_NODE_PROP_ELEM(_node, _prop, _elem, 0),                 \
+    }
+
 /* Instance install */
 #define ST_HT_PWM_INSTALL(_id, _ops)                                           \
     static void MR_CAT(__pwm_clk_enable_, _id)(void) {                         \
@@ -842,20 +857,6 @@ static mr_err_t pwm_signal_control(const mr_driver_t *drv,
         .channels_num = MR_HT_DRIVER_PROP_ELEM_NUM(_id, st_channels),          \
     };                                                                         \
     MR_HT_PWM_INSTALL(_id, &MR_CAT(__pwm_priv_, _id), _ops)
-
-#define __ST_HT_PWM_CHANNEL_IMPL(_elem, _node, _prop)                          \
-    {                                                                          \
-        .gpio = {                                                              \
-            .drv =                                                             \
-                MR_HT_DRIVER_FIND(                                             \
-                    MR_HT_NODE_PROP_ELEM(_node, _prop, _elem, 2)),             \
-            .pin =                                                             \
-                (mr_uint8_t)MR_HT_NODE_PROP_ELEM(_node, _prop, _elem, 3),      \
-        },                                                                     \
-        .hal_channel = MR_HT_NODE_PROP_ELEM(_node, _prop, _elem, 1),           \
-        .alternate = MR_HT_NODE_PROP_ELEM(_node, _prop, _elem, 4),             \
-        .index = MR_HT_NODE_PROP_ELEM(_node, _prop, _elem, 0),                 \
-    }
 MR_HT_DRIVER_FOREACH(ST_HT_PWM_INSTALL, &__pwm_ops);
 #endif /* MR_HT_HAS_DRIVER() */
 #endif /* defined(MR_USE_DRIVER_PWM) */

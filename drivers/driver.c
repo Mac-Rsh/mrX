@@ -134,8 +134,7 @@ mr_err_t mr_driver_setup(mr_driver_t *drv) {
 
     /* Check whether driver is setup */
     if (mr_atomic_load(&drv->flags) & MR_DRIVER_FLAG_SETUP) {
-        mr_driver_state_set(drv, 0);
-        ret = 0;
+        ret = mr_driver_state(drv);
         goto _exit;
     }
 

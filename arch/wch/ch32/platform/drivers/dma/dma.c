@@ -252,7 +252,7 @@ static mr_err_t dma_channel_configure(const mr_driver_t *drv,
         return -MR_ENOSYS;
     }
 
-    /* Lock */
+    /* Disable interrupt */
     mask = mr_port_irq_disable();
 
     /* Check controller ownership */
@@ -267,6 +267,7 @@ static mr_err_t dma_channel_configure(const mr_driver_t *drv,
             ret = -MR_EBUSY;
         } else {
             /* Init channel */
+            ret = 0;
             __dma_owners[hw.controller] = drv;
             state = &priv->channels[channel];
             hw.channel->CFGR = 0U;
@@ -279,7 +280,7 @@ static mr_err_t dma_channel_configure(const mr_driver_t *drv,
         }
     }
 
-    /* Unlock */
+    /* Enable interrupt */
     mr_port_irq_enable(mask);
     return ret;
 }
@@ -298,7 +299,7 @@ static mr_err_t dma_channel_configuration(const mr_driver_t *drv,
         return ret;
     }
 
-    /* Lock */
+    /* Disable interrupt */
     mask = mr_port_irq_disable();
 
     /* Check channel state */
@@ -309,7 +310,7 @@ static mr_err_t dma_channel_configuration(const mr_driver_t *drv,
         ret = -MR_ENODEV;
     }
 
-    /* Unlock */
+    /* Enable interrupt */
     mr_port_irq_enable(mask);
     return ret;
 }
@@ -352,12 +353,13 @@ static mr_err_t dma_start(const mr_driver_t *drv, mr_uint32_t channel,
 
     /* Resolve transfer topology */
     circular = (transfer->next == transfer);
-    if (!circular && (transfer->next != MR_NULL)) {
+    if ((!circular) && (transfer->next != MR_NULL)) {
         return -MR_ENOSYS;
     }
 
-    /* Lock */
+    /* Disable interrupt */
     mask = mr_port_irq_disable();
+
     state = &priv->channels[channel];
 
     /* Check channel state */
@@ -385,10 +387,10 @@ static mr_err_t dma_start(const mr_driver_t *drv, mr_uint32_t channel,
     /* Validate transfer endpoints */
     source = (mr_uintptr_t)transfer->src;
     destination = (mr_uintptr_t)transfer->dst;
-    if (!dma_valid_address(source, 1U << config.src_width, config.src_adj,
-                           count)
-        || !dma_valid_address(destination, 1U << config.dst_width,
-                              config.dst_adj, count)) {
+    if ((!dma_valid_address(source, 1U << config.src_width, config.src_adj,
+                            count))
+        || (!dma_valid_address(destination, 1U << config.dst_width,
+                               config.dst_adj, count))) {
         ret = -MR_EINVAL;
         goto _exit;
     }
@@ -430,8 +432,9 @@ static mr_err_t dma_start(const mr_driver_t *drv, mr_uint32_t channel,
     /* Publish CPU writes to the source before enabling the DMA master */
     __asm__ volatile ("fence iorw, iorw" ::: "memory");
     hw.channel->CFGR = control | DMA_CFGR1_EN;
+    ret = 0;
 _exit:
-    /* Unlock */
+    /* Enable interrupt */
     mr_port_irq_enable(mask);
     return ret;
 }
@@ -449,8 +452,9 @@ static mr_err_t dma_stop(const mr_driver_t *drv, mr_uint32_t channel) {
         return ret;
     }
 
-    /* Lock */
+    /* Disable interrupt */
     mask = mr_port_irq_disable();
+
     state = &priv->channels[channel];
 
     /* Check channel state */
@@ -477,7 +481,7 @@ static mr_err_t dma_stop(const mr_driver_t *drv, mr_uint32_t channel) {
     }
     __asm__ volatile ("fence iorw, iorw" ::: "memory");
 _exit:
-    /* Unlock */
+    /* Enable interrupt */
     mr_port_irq_enable(mask);
     return ret;
 }
@@ -495,10 +499,14 @@ static mr_err_t dma_is_busy(const mr_driver_t *drv, mr_uint32_t channel,
         return ret;
     }
 
-    /* Get channel state */
+    /* Disable interrupt */
     mask = mr_port_irq_disable();
+
+    /* Get channel state */
     *busy = priv->channels[channel].configured && dma_active(&hw);
     __asm__ volatile ("fence iorw, iorw" ::: "memory");
+
+    /* Enable interrupt */
     mr_port_irq_enable(mask);
     return 0;
 }
@@ -518,8 +526,9 @@ static mr_err_t dma_offset(const mr_driver_t *drv, mr_uint32_t channel,
         return ret;
     }
 
-    /* Lock */
+    /* Disable interrupt */
     mask = mr_port_irq_disable();
+
     state = &priv->channels[channel];
 
     /* Get channel progress */
@@ -541,7 +550,7 @@ static mr_err_t dma_offset(const mr_driver_t *drv, mr_uint32_t channel,
         *offset = (mr_size_t)(state->count - remaining) << width;
     }
 
-    /* Unlock */
+    /* Enable interrupt */
     mr_port_irq_enable(mask);
     return ret;
 }
@@ -565,8 +574,10 @@ static mr_err_t dma_event_attach(const mr_driver_t *drv, mr_uint32_t channel,
         return -MR_ENOSYS;
     }
 
-    /* Attach DMA event */
+    /* Disable interrupt */
     mask = mr_port_irq_disable();
+
+    /* Attach DMA event */
     state = &priv->channels[channel];
     ret = 0;
     if (!MR_OBJECT_IS_INITED(&state->waitable)) {
@@ -575,6 +586,8 @@ static mr_err_t dma_event_attach(const mr_driver_t *drv, mr_uint32_t channel,
     if (ret == 0) {
         ret = mr_waiter_wait(entry, &state->waitable);
     }
+
+    /* Enable interrupt */
     mr_port_irq_enable(mask);
     return ret;
 }
@@ -605,8 +618,9 @@ static mr_err_t dma_event_control(const mr_driver_t *drv, mr_uint32_t channel,
         return -MR_ENOSYS;
     }
 
-    /* Lock */
+    /* Disable interrupt */
     mask = mr_port_irq_disable();
+
     state = &priv->channels[channel];
 
     /* Check channel state */
@@ -633,7 +647,7 @@ static mr_err_t dma_event_control(const mr_driver_t *drv, mr_uint32_t channel,
         hw.channel->CFGR = (hw.channel->CFGR & ~CH32_DMA_IRQ_MASK) | bits;
     }
 _exit:
-    /* Unlock */
+    /* Enable interrupt */
     mr_port_irq_enable(mask);
     return ret;
 }
@@ -650,11 +664,13 @@ MR_UNUSED static void dma_irq(const mr_driver_t *drv, mr_uint32_t channel) {
         return;
     }
 
-    /* Lock */
+    /* Disable interrupt */
     mask = mr_port_irq_disable();
 
     /* Check controller ownership */
     if (__dma_owners[hw.controller] != drv) {
+
+        /* Enable interrupt */
         mr_port_irq_enable(mask);
         return;
     }
@@ -687,14 +703,28 @@ MR_UNUSED static void dma_irq(const mr_driver_t *drv, mr_uint32_t channel) {
 
     /* Raise DMA event */
     events &= state->events;
-    if ((events != 0U) && MR_DRIVER_IS_SETUP(drv) && !MR_DRIVER_IS_DYING(drv)
+    if ((events != 0U) && MR_DRIVER_IS_SETUP(drv) && (!MR_DRIVER_IS_DYING(drv))
         && MR_OBJECT_IS_INITED(&state->waitable)) {
         mr_waitable_raise(&state->waitable, events, MR_NULL);
     }
 
-    /* Unlock */
+    /* Enable interrupt */
     mr_port_irq_enable(mask);
 }
+
+/* Instance install helpers */
+#define __CH32_HT_DMA_IRQN(_id, _n)                                            \
+    MR_HT_DRIVER_PROP_OR(_id, MR_CAT(wch_irqn_, _n), CH32_DMA_NO_IRQ)
+#define __CH32_HT_DMA_IRQ_ENTRY(_n, _id)                                       \
+    __CH32_HT_DMA_IRQN(_id, _n)
+#define __CH32_HT_DMA_IRQ_HANDLER(_n, _id)                                     \
+    MR_MACRO_IF(                                                               \
+        MR_HT_DRIVER_HAS_PROP(_id, MR_CAT(wch_irq_handler_, _n)),              \
+        (MR_CH32_INTERRUPT void                                                \
+             MR_HT_DRIVER_PROP(_id, MR_CAT(wch_irq_handler_, _n))(void) {      \
+             dma_irq(MR_HT_DRIVER_FIND(MR_HT_DRIVER(_id)), (_n));              \
+         }),                                                                   \
+        ())
 
 /* Instance install */
 #define CH32_HT_DMA_INSTALL(_id, _ops)                                         \
@@ -708,18 +738,6 @@ MR_UNUSED static void dma_irq(const mr_driver_t *drv, mr_uint32_t channel) {
     };                                                                         \
     MR_LISTIFY_NEST(CH32_DMA_CHANNELS, (), __CH32_HT_DMA_IRQ_HANDLER, _id)     \
     MR_HT_DMA_INSTALL(_id, &MR_CAT(__dma_priv_, _id), _ops)
-#define __CH32_HT_DMA_IRQN(_id, _n)                                            \
-    MR_HT_DRIVER_PROP_OR(_id, MR_CAT(wch_irqn_, _n), CH32_DMA_NO_IRQ)
-#define __CH32_HT_DMA_IRQ_ENTRY(_n, _id)                                       \
-    __CH32_HT_DMA_IRQN(_id, _n)
-#define __CH32_HT_DMA_IRQ_HANDLER(_n, _id)                                     \
-    MR_MACRO_IF(                                                               \
-        MR_HT_DRIVER_HAS_PROP(_id, MR_CAT(wch_irq_handler_, _n)),              \
-        (MR_CH32_INTERRUPT void                                                \
-             MR_HT_DRIVER_PROP(_id, MR_CAT(wch_irq_handler_, _n))(void) {      \
-             dma_irq(MR_HT_DRIVER_FIND(MR_HT_DRIVER(_id)), (_n));              \
-         }),                                                                   \
-        ())
 MR_HT_DRIVER_FOREACH(CH32_HT_DMA_INSTALL, &__dma_ops);
 #endif /* MR_HT_HAS_DRIVER() */
 #endif /* defined(MR_USE_DRIVER_DMA) */

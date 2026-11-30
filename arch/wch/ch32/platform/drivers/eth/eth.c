@@ -243,7 +243,7 @@ static mr_bool_t eth_phy_supports_100(const eth_priv_t *priv) {
     MR_IGNORE(priv);
     return MR_TRUE;
 #elif defined(MR_USE_CH32V30X)
-    return priv->internal_rmii_phy || !priv->internal_phy;
+    return priv->internal_rmii_phy || (!priv->internal_phy);
 #else
     return !priv->internal_phy;
 #endif /* CH32 Ethernet PHY type */
@@ -277,7 +277,8 @@ static mr_err_t eth_phy_prepare_rmii(const eth_priv_t *priv) {
     }
     if (ret == 0) {
         ret = eth_phy_update(priv, CH32_PHY_RMII_CLOCK_REG,
-                             CH32_PHY_RMII_CLOCK_MASK, CH32_PHY_RMII_CLOCK_VALUE);
+                             CH32_PHY_RMII_CLOCK_MASK,
+                             CH32_PHY_RMII_CLOCK_VALUE);
     }
 
     /* Restore Clause 22 register access even after a failed update */
@@ -411,15 +412,18 @@ static void eth_mac_flow(mr_bool_t rx, mr_bool_t tx) {
 #endif /* defined(CH32_ETH_USE_DMA) */
 }
 
-static void eth_pause_resolve(mr_eth_link_t *link, const mr_eth_config_t *config,
+static void eth_pause_resolve(mr_eth_link_t *link,
+                              const mr_eth_config_t *config,
                               mr_uint16_t advert, mr_uint16_t peer) {
     /* IEEE 802.3 pause resolution precedes applying the requested directions */
     if ((advert & peer & CH32_PHY_ADV_PAUSE) != 0U) {
         link->flow.rx = config->flow.rx;
         link->flow.tx = config->flow.tx;
     } else if ((advert & peer & CH32_PHY_ADV_ASYM_PAUSE) != 0U) {
-        link->flow.rx = config->flow.rx && ((advert & CH32_PHY_ADV_PAUSE) != 0U);
-        link->flow.tx = config->flow.tx && ((peer & CH32_PHY_ADV_PAUSE) != 0U);
+        link->flow.rx = config->flow.rx
+                        && ((advert & CH32_PHY_ADV_PAUSE) != 0U);
+        link->flow.tx = config->flow.tx
+                        && ((peer & CH32_PHY_ADV_PAUSE) != 0U);
     }
 }
 
@@ -549,13 +553,14 @@ static void eth_hw_stop(const eth_priv_t *priv) {
     MR_IGNORE(RCC->AHBRSTR);
     RCC->AHBRSTR &= ~RCC_AHBPeriph_ETH_MAC;
     RCC->AHBPCENR &= ~CH32_ETH_CLOCKS;
-    if (priv->internal_phy && !priv->internal_rmii_phy) {
+    if (priv->internal_phy && (!priv->internal_rmii_phy)) {
         EXTEN->EXTEN_CTR &= ~EXTEN_ETH_10M_EN;
     }
 #endif /* defined(MR_USE_CH32V4X7) */
 }
 
-static mr_err_t eth_hw_prepare(eth_priv_t *priv, const mr_eth_config_t *config) {
+static mr_err_t eth_hw_prepare(eth_priv_t *priv,
+                               const mr_eth_config_t *config) {
     ETH_DMADESCTypeDef *desc;
     const mr_uint8_t *mac;
     mr_uint32_t i;
@@ -603,7 +608,7 @@ static mr_err_t eth_hw_prepare(eth_priv_t *priv, const mr_eth_config_t *config) 
 #if defined(MR_USE_CH32V4X7)
     ETH->MACCR = 0U;
 #else
-    ETH->MACCR = (priv->internal_phy && !priv->internal_rmii_phy)
+    ETH->MACCR = (priv->internal_phy && (!priv->internal_rmii_phy))
                      ? ETH_Internal_Pull_Up_Res_Enable : 0U;
 #endif /* defined(MR_USE_CH32V4X7) */
     if (config->loopback == MR_ETH_LOOPBACK_MAC) {
@@ -764,7 +769,8 @@ static mr_uint32_t eth_hw_events(eth_priv_t *priv) {
     if ((status & ETH_DMASR_ROS) != 0U) {
         events |= MR_ETH_WAIT_RX_ERROR;
     }
-    if (priv->tx_pending && ((__eth_tx_desc.Status & ETH_DMATxDesc_OWN) == 0U)) {
+    if (priv->tx_pending
+        && ((__eth_tx_desc.Status & ETH_DMATxDesc_OWN) == 0U)) {
         priv->tx_pending = MR_FALSE;
         tx_errors = ETH_DMATxDesc_ES;
         if (priv->config.csum.tx) {
@@ -787,7 +793,8 @@ static void eth_hw_stop(const eth_priv_t *priv) {
     EXTEN->EXTEN_CTR &= ~EXTEN_ETH_10M_EN;
 }
 
-static mr_err_t eth_hw_prepare(eth_priv_t *priv, const mr_eth_config_t *config) {
+static mr_err_t eth_hw_prepare(eth_priv_t *priv,
+                               const mr_eth_config_t *config) {
     const mr_uint8_t *mac;
     mr_uintptr_t rx, tx;
 
@@ -795,8 +802,10 @@ static mr_err_t eth_hw_prepare(eth_priv_t *priv, const mr_eth_config_t *config) 
     rx = (mr_uintptr_t)__eth_rx_buf;
     tx = (mr_uintptr_t)__eth_tx_buf;
     if ((rx < CH32_ETH10M_SRAM_BASE) || (tx < CH32_ETH10M_SRAM_BASE)
-        || (rx - CH32_ETH10M_SRAM_BASE > CH32_ETH10M_SRAM_SIZE - CH32_ETH_DMA_SIZE)
-        || (tx - CH32_ETH10M_SRAM_BASE > CH32_ETH10M_SRAM_SIZE - CH32_ETH_DMA_SIZE)) {
+        || ((rx - CH32_ETH10M_SRAM_BASE)
+            > (CH32_ETH10M_SRAM_SIZE - CH32_ETH_DMA_SIZE))
+        || ((tx - CH32_ETH10M_SRAM_BASE)
+            > (CH32_ETH10M_SRAM_SIZE - CH32_ETH_DMA_SIZE))) {
         return -MR_ERANGE;
     }
 
@@ -883,12 +892,14 @@ static mr_uint32_t eth_hw_events(eth_priv_t *priv) {
     events = 0U;
     if (((irq & (RB_ETH_EIR_RXIF | RB_ETH_EIR_RXERIF)) != 0U)
         && (priv->rx_pending == 0)) {
-        /* The next frame must not overwrite this one before the caller reads it */
+        /* The next frame must not overwrite this one before the caller
+         * reads it */
         R8_ETH_ECON1 &= ~RB_ETH_ECON1_RXEN;
         bytes = R16_ETH_ERXLN;
         if (((irq & RB_ETH_EIR_RXERIF) != 0U)
             || ((status & (RB_ETH_ESTAT_BUFER | RB_ETH_ESTAT_RXCRCER
-                           | RB_ETH_ESTAT_RXNIBBLE | RB_ETH_ESTAT_RXMORE)) != 0U)
+                           | RB_ETH_ESTAT_RXNIBBLE
+                           | RB_ETH_ESTAT_RXMORE)) != 0U)
             || (bytes < MR_ETH_FRAME_MIN) || (bytes > MR_ETH_FRAME_MAX)) {
             priv->rx_pending = -MR_EIO;
             events |= MR_ETH_WAIT_RX_ERROR;
@@ -952,7 +963,7 @@ static void eth_stop(const mr_driver_t *drv) {
     mr_eth_frame_t *rx, *tx;
 #endif /* defined(MR_USE_DRIVER_ETH_STREAM) */
 
-    /* Lock */
+    /* Disable interrupt */
     mask = mr_port_irq_disable();
 
     /* Stop the hardware and cancel pending work */
@@ -969,7 +980,7 @@ static void eth_stop(const mr_driver_t *drv) {
     priv->link_up = MR_FALSE;
 #endif /* defined(MR_USE_DRIVER_ETH_STREAM) */
 
-    /* Unlock */
+    /* Enable interrupt */
     mr_port_irq_enable(mask);
 
     /* Unprepare the board resources */
@@ -1002,7 +1013,8 @@ static mr_err_t eth_configure(const mr_driver_t *drv,
     if (((config->flow.rx || config->flow.tx)
          && (config->duplex == MR_ETH_DUPLEX_HALF))
         || (config->speed > MR_ETH_SPEED_100M)
-        || ((config->speed == MR_ETH_SPEED_100M) && !eth_phy_supports_100(priv))) {
+        || ((config->speed == MR_ETH_SPEED_100M)
+            && (!eth_phy_supports_100(priv)))) {
         return -MR_ENOSYS;
     }
 #if !defined(CH32_ETH_USE_DMA)
@@ -1020,7 +1032,7 @@ static mr_err_t eth_configure(const mr_driver_t *drv,
         return -MR_ENOSYS;
     }
     if ((priv->mdio_div != CH32_ETH_DEFAULT_MDIO)
-        && !eth_mdio_div_valid(priv->mdio_div)) {
+        && (!eth_mdio_div_valid(priv->mdio_div))) {
         return -MR_EINVAL;
     }
 #endif /* defined(MR_USE_CH32V4X7) */
@@ -1055,7 +1067,7 @@ static mr_err_t eth_configure(const mr_driver_t *drv,
                  (config->duplex == MR_ETH_DUPLEX_HALF)
                      ? MR_ETH_DUPLEX_HALF : MR_ETH_DUPLEX_FULL);
 
-    /* Lock */
+    /* Disable interrupt */
     mask = mr_port_irq_disable();
 
     /* Start the MAC */
@@ -1065,7 +1077,7 @@ static mr_err_t eth_configure(const mr_driver_t *drv,
     eth_hw_start();
     NVIC_EnableIRQ(ETH_IRQn);
 
-    /* Unlock */
+    /* Enable interrupt */
     mr_port_irq_enable(mask);
     return 0;
 }
@@ -1078,11 +1090,11 @@ static mr_err_t eth_link(const mr_driver_t *drv, mr_eth_link_t *link) {
     /* Refresh the link before applying the MAC mode */
     ret = eth_link_refresh(priv, link);
 
-    /* Lock */
+    /* Disable interrupt */
     mask = mr_port_irq_disable();
 
     /* Apply the resolved link mode to the MAC */
-    if (priv->active && !priv->fault) {
+    if (priv->active && (!priv->fault)) {
         if ((ret == 0) && link->up) {
             eth_mac_link(link->speed, link->duplex);
             eth_mac_flow(link->flow.rx, link->flow.tx);
@@ -1091,10 +1103,10 @@ static mr_err_t eth_link(const mr_driver_t *drv, mr_eth_link_t *link) {
         }
     }
 #if defined(MR_USE_DRIVER_ETH_STREAM)
-    priv->link_up = (ret == 0) && link->up && priv->active && !priv->fault;
+    priv->link_up = (ret == 0) && link->up && priv->active && (!priv->fault);
 #endif /* defined(MR_USE_DRIVER_ETH_STREAM) */
 
-    /* Unlock */
+    /* Enable interrupt */
     mr_port_irq_enable(mask);
     return ret;
 }
@@ -1104,7 +1116,7 @@ static mr_ssize_t eth_read(const mr_driver_t *drv, void *buf, mr_size_t size) {
     mr_ssize_t ret;
     int mask;
 
-    /* Lock */
+    /* Disable interrupt */
     mask = mr_port_irq_disable();
 
     /* Check the receive state */
@@ -1120,7 +1132,7 @@ static mr_ssize_t eth_read(const mr_driver_t *drv, void *buf, mr_size_t size) {
         ret = eth_hw_read(priv, buf, size);
     }
 
-    /* Unlock */
+    /* Enable interrupt */
     mr_port_irq_enable(mask);
     return ret;
 }
@@ -1140,17 +1152,18 @@ static mr_ssize_t eth_write(const mr_driver_t *drv, const void *buf,
     int mask;
 
 #if defined(MR_USE_DRIVER_ETH_STREAM)
-    /* Lock */
+    /* Disable interrupt */
     mask = mr_port_irq_disable();
 
     /* Check TX stream ownership */
     if (priv->tx_stream.enabled) {
-        /* Unlock */
+
+        /* Enable interrupt */
         mr_port_irq_enable(mask);
         return -MR_EBUSY;
     }
 
-    /* Unlock */
+    /* Enable interrupt */
     mr_port_irq_enable(mask);
 #endif /* defined(MR_USE_DRIVER_ETH_STREAM) */
 
@@ -1163,7 +1176,7 @@ static mr_ssize_t eth_write(const mr_driver_t *drv, const void *buf,
         return -MR_EAGAIN;
     }
 
-    /* Lock */
+    /* Disable interrupt */
     mask = mr_port_irq_disable();
 
     /* Check the transmit state */
@@ -1182,7 +1195,7 @@ static mr_ssize_t eth_write(const mr_driver_t *drv, const void *buf,
         ret = (mr_ssize_t)size;
     }
 
-    /* Unlock */
+    /* Enable interrupt */
     mr_port_irq_enable(mask);
     return ret;
 }
@@ -1192,7 +1205,7 @@ static mr_err_t eth_stream_start(eth_priv_t *priv, eth_stream_t *stream) {
     mr_err_t ret;
     int mask;
 
-    /* Lock */
+    /* Disable interrupt */
     mask = mr_port_irq_disable();
 
     /* Check the stream state */
@@ -1207,7 +1220,7 @@ static mr_err_t eth_stream_start(eth_priv_t *priv, eth_stream_t *stream) {
         ret = 0;
     }
 
-    /* Unlock */
+    /* Enable interrupt */
     mr_port_irq_enable(mask);
     return ret;
 }
@@ -1234,11 +1247,12 @@ static mr_err_t eth_stream_stop(const mr_driver_t *drv, eth_stream_t *stream,
     mr_eth_frame_t *frame;
     int mask;
 
-    /* Lock */
+    /* Disable interrupt */
     mask = mr_port_irq_disable();
+
     frame = eth_stream_cancel(stream);
 
-    /* Unlock */
+    /* Enable interrupt */
     mr_port_irq_enable(mask);
 
     /* Hardware only accesses backend buffers, including after TX cancel */
@@ -1260,12 +1274,17 @@ static mr_err_t eth_tx_stream_stop(const mr_driver_t *drv) {
     return eth_stream_stop(drv, &priv->tx_stream, MR_FALSE);
 }
 
-static mr_err_t eth_stream_is_busy(const eth_stream_t *stream, mr_bool_t *busy) {
+static mr_err_t eth_stream_is_busy(const eth_stream_t *stream,
+                                   mr_bool_t *busy) {
     int mask;
 
-    /* Get stream state */
+    /* Disable interrupt */
     mask = mr_port_irq_disable();
+
+    /* Get stream state */
     *busy = stream->enabled;
+
+    /* Enable interrupt */
     mr_port_irq_enable(mask);
     return 0;
 }
@@ -1308,7 +1327,7 @@ static mr_err_t eth_rx_stream_submit(const mr_driver_t *drv,
     mr_err_t ret;
     int mask;
 
-    /* Lock */
+    /* Disable interrupt */
     mask = mr_port_irq_disable();
 
     /* Check the RX stream state */
@@ -1329,7 +1348,7 @@ static mr_err_t eth_rx_stream_submit(const mr_driver_t *drv,
         ret = 0;
     }
 
-    /* Unlock */
+    /* Enable interrupt */
     mr_port_irq_enable(mask);
     return ret;
 }
@@ -1341,7 +1360,7 @@ static mr_err_t eth_tx_stream_submit(const mr_driver_t *drv,
     mr_err_t ret;
     int mask;
 
-    /* Lock */
+    /* Disable interrupt */
     mask = mr_port_irq_disable();
 
     /* Check the TX stream state */
@@ -1352,7 +1371,7 @@ static mr_err_t eth_tx_stream_submit(const mr_driver_t *drv,
                || ((rx != MR_NULL) && eth_stream_conflicts(frame, frame->size,
                                                           rx, rx->capacity))) {
         ret = -MR_EBUSY;
-    } else if (!priv->link_up || priv->tx_pending) {
+    } else if ((!priv->link_up) || priv->tx_pending) {
         ret = -MR_EAGAIN;
     } else {
         priv->tx_stream.frame = frame;
@@ -1361,7 +1380,7 @@ static mr_err_t eth_tx_stream_submit(const mr_driver_t *drv,
         ret = 0;
     }
 
-    /* Unlock */
+    /* Enable interrupt */
     mr_port_irq_enable(mask);
     return ret;
 }
@@ -1377,12 +1396,13 @@ MR_UNUSED static void eth_irq_handle(mr_driver_t *drv) {
     mr_eth_frame_t *rx, *tx;
 #endif /* defined(MR_USE_DRIVER_ETH_STREAM) */
 
-    /* Lock */
+    /* Disable interrupt */
     mask = mr_port_irq_disable();
 
     /* Check the MAC state */
     if (!priv->active) {
-        /* Unlock */
+
+        /* Enable interrupt */
         mr_port_irq_enable(mask);
         return;
     }
@@ -1412,7 +1432,7 @@ MR_UNUSED static void eth_irq_handle(mr_driver_t *drv) {
     if (rx != MR_NULL) {
         events &= ~(MR_ETH_WAIT_RX_READY | MR_ETH_WAIT_RX_ERROR);
     }
-    if (priv->tx_stream_inflight && !priv->tx_pending) {
+    if (priv->tx_stream_inflight && (!priv->tx_pending)) {
         if (!priv->fault) {
             tx = priv->tx_stream.frame;
             priv->tx_stream.frame = MR_NULL;
@@ -1423,7 +1443,7 @@ MR_UNUSED static void eth_irq_handle(mr_driver_t *drv) {
     }
 #endif /* defined(MR_USE_DRIVER_ETH_STREAM) */
 
-    /* Unlock */
+    /* Enable interrupt */
     mr_port_irq_enable(mask);
 
     /* Return detached frames to their waiters */
@@ -1434,7 +1454,7 @@ MR_UNUSED static void eth_irq_handle(mr_driver_t *drv) {
 
     /* Raise events for the remaining event masks */
     data = MR_DRIVER_DATA(drv);
-    if (MR_DRIVER_IS_SETUP(drv) && !MR_DRIVER_IS_DYING(drv)
+    if (MR_DRIVER_IS_SETUP(drv) && (!MR_DRIVER_IS_DYING(drv))
         && MR_OBJECT_IS_INITED(&data->event)) {
         if ((events & MR_ETH_WAIT_RX_ERROR) != 0U) {
             mr_eth_event_raise(drv, MR_ETH_WAIT_RX_ERROR, MR_NULL);
@@ -1450,6 +1470,26 @@ MR_UNUSED static void eth_irq_handle(mr_driver_t *drv) {
         }
     }
 }
+
+/* Instance install helpers */
+#if defined(CH32_ETH_USE_DMA)
+/* Internal PHY selection and management clock definition */
+#define __CH32_HT_ETH_INTERNAL_PHY(_id)                                        \
+    MR_HT_DRIVER_PROP_OR(_id, wch_internal_phy, 1U)
+#define __CH32_HT_ETH_MDIO(_id)                                                \
+    .mdio_div =                                                                \
+        MR_HT_DRIVER_PROP_OR(_id, wch_mdio_div, CH32_ETH_DEFAULT_MDIO),
+#else
+#define __CH32_HT_ETH_INTERNAL_PHY(_id) (1U)
+#define __CH32_HT_ETH_MDIO(_id)
+#endif /* defined(CH32_ETH_USE_DMA) */
+
+#if defined(MR_USE_CH32V30X)
+#define __CH32_HT_ETH_RMII_PHY(_id)                                            \
+    .internal_rmii_phy = MR_HT_DRIVER_HAS_PROP(_id, wch_internal_rmii_phy),
+#else
+#define __CH32_HT_ETH_RMII_PHY(_id)
+#endif /* defined(MR_USE_CH32V30X) */
 
 /* Instance install */
 #define CH32_HT_ETH_INSTALL(_id, _ops)                                         \
@@ -1471,24 +1511,6 @@ MR_UNUSED static void eth_irq_handle(mr_driver_t *drv) {
         eth_irq_handle(MR_HT_DRIVER_FIND(MR_HT_DRIVER(_id)));                  \
     }                                                                          \
     MR_HT_ETH_INSTALL(_id, &MR_CAT(__eth_priv_, _id), _ops)
-#if defined(CH32_ETH_USE_DMA)
-/* Internal PHY selection and management clock definition */
-#define __CH32_HT_ETH_INTERNAL_PHY(_id)                                        \
-    MR_HT_DRIVER_PROP_OR(_id, wch_internal_phy, 1U)
-#define __CH32_HT_ETH_MDIO(_id)                                                \
-    .mdio_div =                                                                \
-        MR_HT_DRIVER_PROP_OR(_id, wch_mdio_div, CH32_ETH_DEFAULT_MDIO),
-#else
-#define __CH32_HT_ETH_INTERNAL_PHY(_id)     (1U)
-#define __CH32_HT_ETH_MDIO(_id)
-#endif /* defined(CH32_ETH_USE_DMA) */
-
-#if defined(MR_USE_CH32V30X)
-#define __CH32_HT_ETH_RMII_PHY(_id)                                            \
-    .internal_rmii_phy = MR_HT_DRIVER_HAS_PROP(_id, wch_internal_rmii_phy),
-#else
-#define __CH32_HT_ETH_RMII_PHY(_id)
-#endif /* defined(MR_USE_CH32V30X) */
 MR_HT_DRIVER_FOREACH(CH32_HT_ETH_INSTALL, &__eth_ops);
 #endif /* MR_HT_HAS_DRIVER() */
 #endif /* defined(MR_USE_DRIVER_ETH) */

@@ -85,7 +85,7 @@ static mr_err_t wwdg_configure(const mr_driver_t *drv,
         || (config->feed_max > (unit * 8U * WWDG_MAX_TICKS) / hz)) {
         return -MR_EINVAL;
     }
-    if ((config->pretimeout != 0U) && !priv->has_irq) {
+    if ((config->pretimeout != 0U) && (!priv->has_irq)) {
         return -MR_ENOSYS;
     }
 
@@ -116,11 +116,13 @@ static mr_err_t wwdg_configure(const mr_driver_t *drv,
     counter = (mr_uint8_t)(WWDG_LAST_COUNT - 1U + ticks);
     window = (mr_uint8_t)(counter + 1U - elapsed);
 
-    /* Lock */
+    /* Disable interrupt */
     mask = mr_port_irq_disable();
 
     /* Check WDT state */
     if (priv->running) {
+
+        /* Enable interrupt */
         mr_port_irq_enable(mask);
         return -MR_EBUSY;
     }
@@ -133,7 +135,7 @@ static mr_err_t wwdg_configure(const mr_driver_t *drv,
     priv->window = window;
     priv->prescaler = (mr_uint8_t)prescaler;
 
-    /* Unlock */
+    /* Enable interrupt */
     mr_port_irq_enable(mask);
     return 0;
 }
@@ -143,11 +145,13 @@ static mr_err_t wwdg_configuration(const mr_driver_t *drv,
     const wwdg_priv_t *priv = MR_DRIVER_PRIV(drv);
     int mask;
 
-    /* Lock */
+    /* Disable interrupt */
     mask = mr_port_irq_disable();
 
     /* Check WDT state */
     if (priv->counter == 0U) {
+
+        /* Enable interrupt */
         mr_port_irq_enable(mask);
         return -MR_ENODEV;
     }
@@ -155,7 +159,7 @@ static mr_err_t wwdg_configuration(const mr_driver_t *drv,
     /* Get WDT configuration */
     *config = priv->config;
 
-    /* Unlock */
+    /* Enable interrupt */
     mr_port_irq_enable(mask);
     return 0;
 }
@@ -165,11 +169,13 @@ static mr_err_t wwdg_start(const mr_driver_t *drv) {
     mr_uint32_t cfgr;
     int mask;
 
-    /* Lock */
+    /* Disable interrupt */
     mask = mr_port_irq_disable();
 
     /* Check WDT state */
     if (priv->running || (priv->counter == 0U)) {
+
+        /* Enable interrupt */
         mr_port_irq_enable(mask);
         return priv->running ? -MR_EBUSY : -MR_ENODEV;
     }
@@ -187,7 +193,7 @@ static mr_err_t wwdg_start(const mr_driver_t *drv) {
     priv->running = MR_TRUE;
     WWDG->CTLR = WWDG_START_BIT | priv->counter;
 
-    /* Unlock */
+    /* Enable interrupt */
     mr_port_irq_enable(mask);
     return 0;
 }
@@ -198,7 +204,7 @@ static mr_err_t wwdg_feed(const mr_driver_t *drv) {
     mr_err_t ret;
     int mask;
 
-    /* Lock */
+    /* Disable interrupt */
     mask = mr_port_irq_disable();
 
     /* Check feed window */
@@ -213,7 +219,7 @@ static mr_err_t wwdg_feed(const mr_driver_t *drv) {
         ret = 0;
     }
 
-    /* Unlock */
+    /* Enable interrupt */
     mr_port_irq_enable(mask);
     return ret;
 }
@@ -222,9 +228,13 @@ static mr_err_t wwdg_is_busy(const mr_driver_t *drv, mr_bool_t *busy) {
     const wwdg_priv_t *priv = MR_DRIVER_PRIV(drv);
     int mask;
 
-    /* Get WDT state */
+    /* Disable interrupt */
     mask = mr_port_irq_disable();
+
+    /* Get WDT state */
     *busy = priv->running;
+
+    /* Enable interrupt */
     mr_port_irq_enable(mask);
     return 0;
 }
@@ -235,15 +245,17 @@ static mr_err_t wwdg_event_control(const mr_driver_t *drv, mr_uint32_t events,
     int mask;
 
     /* Check parameter */
-    if ((events != MR_WDT_WAIT_PRETIMEOUT) || !priv->has_irq) {
+    if ((events != MR_WDT_WAIT_PRETIMEOUT) || (!priv->has_irq)) {
         return -MR_ENOSYS;
     }
 
-    /* Lock */
+    /* Disable interrupt */
     mask = mr_port_irq_disable();
 
     /* Check pretimeout */
     if (enable && (priv->config.pretimeout == 0U)) {
+
+        /* Enable interrupt */
         mr_port_irq_enable(mask);
         return -MR_EINVAL;
     }
@@ -258,7 +270,7 @@ static mr_err_t wwdg_event_control(const mr_driver_t *drv, mr_uint32_t events,
         NVIC_DisableIRQ(WWDG_IRQn);
     }
 
-    /* Unlock */
+    /* Enable interrupt */
     mr_port_irq_enable(mask);
     return 0;
 }
@@ -268,7 +280,7 @@ MR_UNUSED static void wwdg_irq(mr_driver_t *drv) {
     const wwdg_priv_t *priv = MR_DRIVER_PRIV(drv);
     int mask;
 
-    /* Lock */
+    /* Disable interrupt */
     mask = mr_port_irq_disable();
 
     /* Handle pretimeout event */
@@ -281,9 +293,17 @@ MR_UNUSED static void wwdg_irq(mr_driver_t *drv) {
         }
     }
 
-    /* Unlock */
+    /* Enable interrupt */
     mr_port_irq_enable(mask);
 }
+
+/* Instance install helpers */
+#define __CH32_HT_WWDG_IRQ(_id)                                                \
+    MR_MACRO_IF(MR_HT_DRIVER_HAS_PROP(_id, wch_pretimeout_irq),                \
+                (MR_CH32_INTERRUPT void WWDG_IRQHandler(void) {                \
+                     wwdg_irq(MR_HT_DRIVER_FIND(MR_HT_DRIVER(_id)));           \
+                 }),                                                           \
+                ())
 
 /* Instance install */
 #define CH32_HT_WWDG_INSTALL(_id, _ops)                                        \
@@ -295,12 +315,6 @@ MR_UNUSED static void wwdg_irq(mr_driver_t *drv) {
     };                                                                         \
     __CH32_HT_WWDG_IRQ(_id)                                                    \
     MR_HT_WDT_INSTALL(_id, &MR_CAT(__wwdg_priv_, _id), _ops)
-#define __CH32_HT_WWDG_IRQ(_id)                                                \
-    MR_MACRO_IF(MR_HT_DRIVER_HAS_PROP(_id, wch_pretimeout_irq),                \
-                (MR_CH32_INTERRUPT void WWDG_IRQHandler(void) {                \
-                     wwdg_irq(MR_HT_DRIVER_FIND(MR_HT_DRIVER(_id)));           \
-                 }),                                                           \
-                ())
 MR_HT_DRIVER_FOREACH(CH32_HT_WWDG_INSTALL, &__wwdg_ops);
 #endif /* MR_HT_HAS_DRIVER() */
 #endif /* defined(MR_USE_DRIVER_WDT) */

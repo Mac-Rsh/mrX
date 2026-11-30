@@ -88,11 +88,13 @@ static mr_err_t wdt_configure(const mr_driver_t *drv,
         }
     }
 
-    /* Lock */
+    /* Disable interrupt */
     mask = mr_port_irq_disable();
 
     /* Check WDT state */
     if (priv->running) {
+
+        /* Enable interrupt */
         mr_port_irq_enable(mask);
         return -MR_EBUSY;
     }
@@ -101,7 +103,7 @@ static mr_err_t wdt_configure(const mr_driver_t *drv,
     priv->ticks = (mr_uint16_t)ticks;
     priv->prescaler = prescaler;
 
-    /* Unlock */
+    /* Enable interrupt */
     mr_port_irq_enable(mask);
     return 0;
 }
@@ -112,11 +114,13 @@ static mr_err_t wdt_configuration(const mr_driver_t *drv,
     mr_uint32_t cycles;
     int mask;
 
-    /* Lock */
+    /* Disable interrupt */
     mask = mr_port_irq_disable();
 
     /* Get WDT configuration */
     cycles = (mr_uint32_t)priv->ticks * (4U << priv->prescaler);
+
+    /* Enable interrupt */
     mr_port_irq_enable(mask);
     if (cycles == 0U) {
         return -MR_ENODEV;
@@ -148,12 +152,14 @@ static mr_err_t wdt_start(const mr_driver_t *drv) {
     mr_err_t ret;
     int mask;
 
-    /* Lock */
+    /* Disable interrupt */
     mask = mr_port_irq_disable();
 
     /* Check WDT state */
     if (priv->running || (priv->ticks == 0U)) {
         ret = priv->running ? -MR_EBUSY : -MR_ENODEV;
+
+        /* Enable interrupt */
         mr_port_irq_enable(mask);
         return ret;
     }
@@ -191,7 +197,7 @@ static mr_err_t wdt_start(const mr_driver_t *drv) {
     }
 #endif /* defined(MR_USE_CH32V30X) */
 
-    /* Unlock */
+    /* Enable interrupt */
     mr_port_irq_enable(mask);
     return ret;
 }
@@ -208,9 +214,13 @@ static mr_err_t wdt_is_busy(const mr_driver_t *drv, mr_bool_t *busy) {
     wdt_priv_t *priv = MR_DRIVER_PRIV(drv);
     int mask;
 
-    /* Get WDT state */
+    /* Disable interrupt */
     mask = mr_port_irq_disable();
+
+    /* Get WDT state */
     *busy = priv->running || ((FLASH->OBR & WDT_OPTION_SOFTWARE) == 0U);
+
+    /* Enable interrupt */
     mr_port_irq_enable(mask);
     return 0;
 }

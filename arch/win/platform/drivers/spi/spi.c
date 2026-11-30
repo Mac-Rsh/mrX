@@ -118,10 +118,10 @@ static mr_ssize_t spi_transfer(const mr_driver_t *drv, mr_uint32_t cs,
             || ((msgs[i].rx_len % elem) != 0U)) {
             return -MR_EINVAL;
         }
-        if ((msgs[i].tx_len > 0U) && !msgs[i].tx_buf) {
+        if ((msgs[i].tx_len > 0U) && (!msgs[i].tx_buf)) {
             return -MR_EINVAL;
         }
-        if ((msgs[i].rx_len > 0U) && !msgs[i].rx_buf) {
+        if ((msgs[i].rx_len > 0U) && (!msgs[i].rx_buf)) {
             return -MR_EINVAL;
         }
     }
@@ -305,7 +305,6 @@ mr_err_t mr_sim_spi_eeprom_attach(mr_driver_t *drv, mr_sim_spi_eeprom_t *eeprom,
         .lock = MR_SPINLOCK_INIT(),                                            \
     };                                                                         \
     MR_HT_SPI_INSTALL(_id, &MR_CAT(__win_spi_priv_, _id), _ops)
-
 MR_HT_DRIVER_FOREACH(WIN_HT_SPI_INSTALL, &__win_spi_ops);
 #endif /* MR_HT_HAS_DRIVER() */
 #endif /* defined(MR_USE_DRIVER_SPI) */

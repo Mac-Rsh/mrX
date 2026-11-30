@@ -312,9 +312,9 @@ static void uart_rx_irq_update(const uart_priv_t *priv) {
     instance = priv->instance;
     ctlr1 = instance->CTLR1 & ~UART_RX_IRQ_MASK;
     ctlr3 = instance->CTLR3 & ~USART_CTLR3_EIE;
-    armed = ((ctlr1 & USART_CTLR1_RE) != 0U) && !priv->rx_pending;
+    armed = ((ctlr1 & USART_CTLR1_RE) != 0U) && (!priv->rx_pending);
 #if defined(UART_USE_STREAM)
-    armed = armed && !priv->rx_dma.active;
+    armed = armed && (!priv->rx_dma.active);
 #endif /* defined(UART_USE_STREAM) */
     if (armed) {
         if (priv->events & MR_UART_WAIT_RX_READY) {
@@ -350,7 +350,7 @@ static mr_err_t uart_configure(const mr_driver_t *drv,
         return ret;
     }
 
-    /* Lock */
+    /* Disable interrupt */
     mask = mr_port_irq_disable();
 
     /* Check UART state */
@@ -389,7 +389,7 @@ static mr_err_t uart_configure(const mr_driver_t *drv,
     uart_rx_irq_update(priv);
 
 _exit:
-    /* Unlock */
+    /* Enable interrupt */
     mr_port_irq_enable(mask);
     return ret;
 }
@@ -399,11 +399,13 @@ static mr_err_t uart_configuration(const mr_driver_t *drv,
     uart_priv_t *priv = MR_DRIVER_PRIV(drv);
     int mask;
 
-    /* Lock */
+    /* Disable interrupt */
     mask = mr_port_irq_disable();
 
     /* Check UART state */
     if (!priv->initialized) {
+
+        /* Enable interrupt */
         mr_port_irq_enable(mask);
         return -MR_ENODEV;
     }
@@ -411,7 +413,7 @@ static mr_err_t uart_configuration(const mr_driver_t *drv,
     /* Get UART configuration */
     *config = priv->config;
 
-    /* Unlock */
+    /* Enable interrupt */
     mr_port_irq_enable(mask);
     return 0;
 }
@@ -427,35 +429,51 @@ static mr_ssize_t uart_read(const mr_driver_t *drv, void *buf, mr_size_t size) {
     dst = (mr_uint8_t *)buf;
     count = 0U;
     while (count < size) {
+        /* Disable interrupt */
         mask = mr_port_irq_disable();
+
 #if defined(UART_USE_STREAM)
         if (priv->rx_dma.active) {
+
+            /* Enable interrupt */
             mr_port_irq_enable(mask);
             return (count != 0U) ? (mr_ssize_t)count : -MR_EBUSY;
         }
 #endif /* defined(UART_USE_STREAM) */
-        if (!priv->initialized || (priv->config.mode == MR_UART_MODE_TX)) {
+        if ((!priv->initialized) || (priv->config.mode == MR_UART_MODE_TX)) {
+
+            /* Enable interrupt */
             mr_port_irq_enable(mask);
             return (count != 0U) ? (mr_ssize_t)count : -MR_ENODEV;
         }
         if (priv->rx_pending) {
             dst[count++] = priv->rx_byte;
             priv->rx_pending = MR_FALSE;
+
+            /* Enable interrupt */
             mr_port_irq_enable(mask);
             continue;
         }
         if ((priv->instance->STATR & USART_STATR_RXNE) == 0U) {
+
+            /* Enable interrupt */
             mr_port_irq_enable(mask);
             break;
         }
         bits = (priv->config.data_bits == MR_UART_DATA_BITS_7) ? 0x7FU : 0xFFU;
         dst[count++] = (mr_uint8_t)(priv->instance->DATAR & bits);
+
+        /* Enable interrupt */
         mr_port_irq_enable(mask);
     }
 
     /* Rearm receive events after giving the consumer access to the data */
+    /* Disable interrupt */
     mask = mr_port_irq_disable();
+
     uart_rx_irq_update(priv);
+
+    /* Enable interrupt */
     mr_port_irq_enable(mask);
     return (mr_ssize_t)count;
 }
@@ -472,18 +490,26 @@ static mr_ssize_t uart_write(const mr_driver_t *drv, const void *buf,
     src = (const mr_uint8_t *)buf;
     count = 0U;
     while (count < size) {
+        /* Disable interrupt */
         mask = mr_port_irq_disable();
+
 #if defined(UART_USE_STREAM)
         if (priv->tx_dma.active) {
+
+            /* Enable interrupt */
             mr_port_irq_enable(mask);
             return (count != 0U) ? (mr_ssize_t)count : -MR_EBUSY;
         }
 #endif /* defined(UART_USE_STREAM) */
-        if (!priv->initialized || (priv->config.mode == MR_UART_MODE_RX)) {
+        if ((!priv->initialized) || (priv->config.mode == MR_UART_MODE_RX)) {
+
+            /* Enable interrupt */
             mr_port_irq_enable(mask);
             return (count != 0U) ? (mr_ssize_t)count : -MR_ENODEV;
         }
         if ((priv->instance->STATR & USART_STATR_TXE) == 0U) {
+
+            /* Enable interrupt */
             mr_port_irq_enable(mask);
             break;
         }
@@ -492,6 +518,8 @@ static mr_ssize_t uart_write(const mr_driver_t *drv, const void *buf,
         if (priv->events & MR_UART_WAIT_TX_DONE) {
             priv->instance->CTLR1 |= USART_CTLR1_TCIE;
         }
+
+        /* Enable interrupt */
         mr_port_irq_enable(mask);
     }
     return (mr_ssize_t)count;
@@ -518,11 +546,13 @@ static void uart_dma_event(uart_priv_t *priv, uart_dma_stream_t *stream,
     mr_uint32_t events;
     int mask;
 
-    /* Lock */
+    /* Disable interrupt */
     mask = mr_port_irq_disable();
 
     /* Check stream state */
-    if (!stream->active || stream->complete || stream->draining) {
+    if ((!stream->active) || stream->complete || stream->draining) {
+
+        /* Enable interrupt */
         mr_port_irq_enable(mask);
         return;
     }
@@ -559,7 +589,7 @@ static void uart_dma_event(uart_priv_t *priv, uart_dma_stream_t *stream,
     }
     uart_dma_signal(priv, stream, events);
 
-    /* Unlock */
+    /* Enable interrupt */
     mr_port_irq_enable(mask);
 }
 
@@ -658,11 +688,11 @@ static mr_err_t uart_dma_start(const mr_driver_t *drv, mr_bool_t rx,
     if (!mr_driver_is_ready(stream->dma.drv)) {
         return -MR_ENODEV;
     }
-    if (!rx && !circular && !mr_ch32_irq_valid(priv->irqn)) {
+    if ((!rx) && (!circular) && (!mr_ch32_irq_valid(priv->irqn))) {
         return -MR_ENOSYS;
     }
 
-    /* Lock */
+    /* Disable interrupt */
     mask = mr_port_irq_disable();
 
     /* Check UART state */
@@ -673,7 +703,7 @@ static mr_err_t uart_dma_start(const mr_driver_t *drv, mr_bool_t rx,
 
     /* Check UART mode */
     if ((rx && (priv->config.mode == MR_UART_MODE_TX))
-        || (!rx && (priv->config.mode == MR_UART_MODE_RX))) {
+        || ((!rx) && (priv->config.mode == MR_UART_MODE_RX))) {
         ret = -MR_EINVAL;
         goto _exit;
     }
@@ -691,7 +721,7 @@ static mr_err_t uart_dma_start(const mr_driver_t *drv, mr_bool_t rx,
     }
 
     /* Check stream state */
-    if (stream->active && !stream->complete) {
+    if (stream->active && (!stream->complete)) {
         ret = -MR_EBUSY;
         goto _exit;
     }
@@ -762,7 +792,7 @@ _release:
     /* Release waiter */
     mr_waiter_del(&stream->waiter);
 _exit:
-    /* Unlock */
+    /* Enable interrupt */
     mr_port_irq_enable(mask);
     return ret;
 }
@@ -784,11 +814,12 @@ static mr_err_t uart_rx_stream_stop(const mr_driver_t *drv) {
     mr_err_t ret;
     int mask;
 
-    /* Lock */
+    /* Disable interrupt */
     mask = mr_port_irq_disable();
+
     ret = uart_dma_stop(priv, &priv->rx_dma, MR_TRUE);
 
-    /* Unlock */
+    /* Enable interrupt */
     mr_port_irq_enable(mask);
     return ret;
 }
@@ -798,11 +829,12 @@ static mr_err_t uart_tx_stream_stop(const mr_driver_t *drv) {
     mr_err_t ret;
     int mask;
 
-    /* Lock */
+    /* Disable interrupt */
     mask = mr_port_irq_disable();
+
     ret = uart_dma_stop(priv, &priv->tx_dma, MR_FALSE);
 
-    /* Unlock */
+    /* Enable interrupt */
     mr_port_irq_enable(mask);
     return ret;
 }
@@ -812,9 +844,13 @@ static mr_err_t uart_rx_stream_is_busy(const mr_driver_t *drv,
     uart_priv_t *priv = MR_DRIVER_PRIV(drv);
     int mask;
 
-    /* Get RX stream state */
+    /* Disable interrupt */
     mask = mr_port_irq_disable();
-    *busy = priv->rx_dma.active && !priv->rx_dma.complete;
+
+    /* Get RX stream state */
+    *busy = priv->rx_dma.active && (!priv->rx_dma.complete);
+
+    /* Enable interrupt */
     mr_port_irq_enable(mask);
     return 0;
 }
@@ -824,9 +860,13 @@ static mr_err_t uart_tx_stream_is_busy(const mr_driver_t *drv,
     uart_priv_t *priv = MR_DRIVER_PRIV(drv);
     int mask;
 
-    /* Get TX stream state */
+    /* Disable interrupt */
     mask = mr_port_irq_disable();
-    *busy = priv->tx_dma.active && !priv->tx_dma.complete;
+
+    /* Get TX stream state */
+    *busy = priv->tx_dma.active && (!priv->tx_dma.complete);
+
+    /* Enable interrupt */
     mr_port_irq_enable(mask);
     return 0;
 }
@@ -881,17 +921,21 @@ static mr_err_t uart_event_control(const mr_driver_t *drv, mr_uint32_t events,
         return -MR_ENOSYS;
     }
 
-    /* Lock */
+    /* Disable interrupt */
     mask = mr_port_irq_disable();
 
     /* Check UART state */
     if (!priv->initialized) {
+
+        /* Enable interrupt */
         mr_port_irq_enable(mask);
         return -MR_ENODEV;
     }
 #if defined(UART_USE_STREAM)
     /* Check RX stream */
     if (enable && priv->rx_dma.active && (events & MR_UART_WAIT_RX_IDLE)) {
+
+        /* Enable interrupt */
         mr_port_irq_enable(mask);
         return -MR_EBUSY;
     }
@@ -915,14 +959,14 @@ static mr_err_t uart_event_control(const mr_driver_t *drv, mr_uint32_t events,
         priv->events |= events;
         if ((events & MR_UART_WAIT_TX_DONE) && (ctlr1 & USART_CTLR1_TE)
 #if defined(UART_USE_STREAM)
-            && !priv->tx_dma.active
+            && (!priv->tx_dma.active)
 #endif /* defined(UART_USE_STREAM) */
             && ((priv->instance->STATR & USART_STATR_TC) == 0U)) {
             ctlr1 |= USART_CTLR1_TCIE;
         }
     } else {
         priv->events &= ~events;
-        if ((events & MR_UART_WAIT_TX_DONE) && !tx_draining) {
+        if ((events & MR_UART_WAIT_TX_DONE) && (!tx_draining)) {
             ctlr1 &= ~USART_CTLR1_TCIE;
         }
     }
@@ -938,7 +982,7 @@ static mr_err_t uart_event_control(const mr_driver_t *drv, mr_uint32_t events,
     }
 #endif /* defined(UART_USE_STREAM) */
 
-    /* Unlock */
+    /* Enable interrupt */
     mr_port_irq_enable(mask);
     return 0;
 }
@@ -962,7 +1006,7 @@ static mr_uint32_t uart_rx_irq_handle(uart_priv_t *priv, mr_uint16_t status,
         && ((status & UART_RX_ERROR_MASK) != 0U)) {
         events |= MR_UART_WAIT_RX_ERROR;
     }
-    if ((events != 0U) || (overrun && !rxne)
+    if ((events != 0U) || (overrun && (!rxne))
         || (rxne && (priv->events & MR_UART_WAIT_RX_ERROR))) {
         /* STATR followed by DATAR clears IDLE/errors and consumes RXNE */
         data = priv->instance->DATAR;
@@ -994,10 +1038,13 @@ MR_UNUSED static void uart_irq_handle(mr_driver_t *drv) {
     int mask;
 
     /* Keep teardown excluded through the event notification */
+    /* Disable interrupt */
     mask = mr_port_irq_disable();
 
     /* Check UART state */
-    if (!priv->initialized || !mr_ch32_irq_valid(priv->irqn)) {
+    if ((!priv->initialized) || (!mr_ch32_irq_valid(priv->irqn))) {
+
+        /* Enable interrupt */
         mr_port_irq_enable(mask);
         return;
     }
@@ -1005,12 +1052,15 @@ MR_UNUSED static void uart_irq_handle(mr_driver_t *drv) {
     ctlr1 = priv->instance->CTLR1;
 
     /* Disable events for an unusable driver */
-    if (!mr_driver_is_ready(drv) || !MR_OBJECT_IS_INITED(&data->event)) {
+    if ((!mr_driver_is_ready(drv))
+        || (!MR_OBJECT_IS_INITED(&data->event))) {
         priv->instance->CTLR1 = ctlr1 & ~(UART_RX_IRQ_MASK | USART_CTLR1_TCIE);
         priv->instance->CTLR3 &= ~USART_CTLR3_EIE;
         priv->events = 0U;
         priv->rx_pending = MR_FALSE;
         NVIC_DisableIRQ((IRQn_Type)priv->irqn);
+
+        /* Enable interrupt */
         mr_port_irq_enable(mask);
         return;
     }
@@ -1047,28 +1097,11 @@ MR_UNUSED static void uart_irq_handle(mr_driver_t *drv) {
         mr_uart_event_raise(drv, events);
     }
 
-    /* Unlock */
+    /* Enable interrupt */
     mr_port_irq_enable(mask);
 }
 
-/* Instance install */
-#define CH32_HT_UART_INSTALL(_id, _ops)                                        \
-    extern void MR_HT_DRIVER_PROP(_id, wch_clken)(void);                       \
-    static uart_priv_t MR_CAT(__uart_priv_, _id) = {                           \
-        .instance = MR_HT_DRIVER_PROP(_id, wch_uartx),                         \
-        .clk_enable = MR_HT_DRIVER_PROP(_id, wch_clken),                       \
-        .pins = {                                                              \
-            [UART_PIN_RX] = MR_HT_GPIO_SPEC_OR(_id, rx, {0}),                  \
-            [UART_PIN_TX] = MR_HT_GPIO_SPEC_OR(_id, tx, {0}),                  \
-            [UART_PIN_RTS] = MR_HT_GPIO_SPEC_OR(_id, rts, {0}),                \
-            [UART_PIN_CTS] = MR_HT_GPIO_SPEC_OR(_id, cts, {0}),                \
-        },                                                                     \
-        .irqn = __CH32_HT_UART_IRQ_NUMBER(_id),                                \
-        .irq_priority = __CH32_HT_UART_IRQ_PRIORITY(_id),                      \
-        __CH32_HT_UART_STREAM_INIT(_id)                                        \
-    };                                                                         \
-    __CH32_HT_UART_IRQ(_id)                                                    \
-    MR_HT_UART_INSTALL(_id, &MR_CAT(__uart_priv_, _id), _ops)
+/* Instance install helpers */
 #define __CH32_HT_UART_IRQ(_id)                                                \
     MR_MACRO_IF(MR_HT_DRIVER_HAS_PROP(_id, wch_irq_handler),                   \
                 (MR_CH32_INTERRUPT void                                        \
@@ -1091,6 +1124,25 @@ MR_UNUSED static void uart_irq_handle(mr_driver_t *drv) {
 #else
 #define __CH32_HT_UART_STREAM_INIT(_id)
 #endif /* defined(UART_USE_STREAM) */
+
+/* Instance install */
+#define CH32_HT_UART_INSTALL(_id, _ops)                                        \
+    extern void MR_HT_DRIVER_PROP(_id, wch_clken)(void);                       \
+    static uart_priv_t MR_CAT(__uart_priv_, _id) = {                           \
+        .instance = MR_HT_DRIVER_PROP(_id, wch_uartx),                         \
+        .clk_enable = MR_HT_DRIVER_PROP(_id, wch_clken),                       \
+        .pins = {                                                              \
+            [UART_PIN_RX] = MR_HT_GPIO_SPEC_OR(_id, rx, {0}),                  \
+            [UART_PIN_TX] = MR_HT_GPIO_SPEC_OR(_id, tx, {0}),                  \
+            [UART_PIN_RTS] = MR_HT_GPIO_SPEC_OR(_id, rts, {0}),                \
+            [UART_PIN_CTS] = MR_HT_GPIO_SPEC_OR(_id, cts, {0}),                \
+        },                                                                     \
+        .irqn = __CH32_HT_UART_IRQ_NUMBER(_id),                                \
+        .irq_priority = __CH32_HT_UART_IRQ_PRIORITY(_id),                      \
+        __CH32_HT_UART_STREAM_INIT(_id)                                        \
+    };                                                                         \
+    __CH32_HT_UART_IRQ(_id)                                                    \
+    MR_HT_UART_INSTALL(_id, &MR_CAT(__uart_priv_, _id), _ops)
 MR_HT_DRIVER_FOREACH(CH32_HT_UART_INSTALL, &__uart_ops);
 
 #endif /* MR_HT_HAS_DRIVER() */

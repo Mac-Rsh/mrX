@@ -10,13 +10,16 @@
 #if defined(MR_USE_DRIVER_ADC)
 #include <mrX/drivers/adc/mr_adc.h>
 #include <mrX/drivers/gpio/mr_gpio.h>
-#if defined(MR_USE_DRIVER_ADC_STREAM)
+#if defined(MR_USE_DRIVER_ADC_STREAM) && defined(ADC_CR_ADSTART)               \
+    && defined(ADC_CR_ADSTP) && defined(ADC_FLAG_EOC) && defined(ADC_IT_EOC)   \
+    && defined(ADC_FLAG_EOS) && defined(ADC_IT_EOS) && defined(ADC_FLAG_OVR)   \
+    && defined(ADC_IT_OVR)
 #define ADC_USE_STREAM
 #if defined(MR_USE_DRIVER_DMA)
 #include <mrX/drivers/dma/mr_dma.h>
 #define ADC_USE_DMA
 #endif /* defined(MR_USE_DRIVER_DMA) */
-#endif /* defined(MR_USE_DRIVER_ADC_STREAM) */
+#endif /* ADC stream capability */
 
 /* HardTree compatible */
 #define MR_HT_COMPAT                    st_stm32_adc
@@ -57,15 +60,11 @@ MR_UNUSED static const mr_adc_ops_t __adc_ops = {
 #endif /* defined(ADC_USE_STREAM) */
 };
 
-/* ADC capability definition */
-#if defined(ADC_CR_ADSTART) && defined(ADC_CR_ADSTP) && defined(ADC_FLAG_EOC)  \
-    && defined(ADC_IT_EOC) && defined(ADC_FLAG_EOS) && defined(ADC_IT_EOS)     \
-    && defined(ADC_FLAG_OVR) && defined(ADC_IT_OVR)
-#define STM32_ADC_HAS_STREAM
-#endif /* ADC stream capability */
-#if defined(ADC_USE_STREAM) && !defined(STM32_ADC_HAS_STREAM)
-#error "STM32 ADC stream is not supported by this ADC IP"
-#endif /* defined(ADC_USE_STREAM) && !defined(STM32_ADC_HAS_STREAM) */
+/* ADC fixed sequencer capability */
+#if defined(ADC_RANK_CHANNEL_NUMBER) && !defined(ADC_REGULAR_RANK_1)           \
+    && defined(ADC_CHSELR_CHSEL0)
+#define STM32_ADC_FIXED_SEQUENCE
+#endif /* ADC fixed sequencer capability */
 
 /* ADC channel type */
 typedef struct adc_channel {
@@ -116,6 +115,7 @@ typedef struct adc_priv {
     mr_uint32_t channels_num;
     mr_uint32_t gpio_mask;
     uint32_t poll_resolution;
+    mr_uint32_t poll_sample_time;
     mr_uint8_t ref;
     mr_uint8_t poll_ready: 1;
 #if defined(ADC_USE_STREAM)
@@ -126,11 +126,18 @@ typedef struct adc_priv {
 /* ADC definition */
 #define ADC_POLL_TIMEOUT_MS             (100U)
 #define ADC_CHANNEL_BITS                (32U)
-#if defined(ADC_REGULAR_RANK_1)
+#if defined(STM32_ADC_FIXED_SEQUENCE)
+#define ADC_RANK_1                      ADC_RANK_CHANNEL_NUMBER
+#elif defined(ADC_REGULAR_RANK_1)
 #define ADC_RANK_1                      ADC_REGULAR_RANK_1
 #else
 #define ADC_RANK_1                      (1U)
-#endif /* defined(ADC_REGULAR_RANK_1) */
+#endif /* ADC polling rank */
+
+#if defined(ADC_USE_STREAM)
+/* ADC stream channel limit definition */
+#define ADC_STREAM_CHANNELS_MAX         (8U)
+#endif /* defined(ADC_USE_STREAM) */
 
 /* ADC trigger edge definition */
 #if defined(ADC_EXTERNALTRIGCONVEDGE_NONE)
@@ -145,6 +152,7 @@ typedef struct adc_priv {
     (MR_ADC_WAIT_STREAM_HALF | MR_ADC_WAIT_STREAM_FULL                         \
      | MR_ADC_WAIT_STREAM_ERROR)
 
+/* ADC stream trigger edge definition */
 #if defined(ADC_EXTERNALTRIGCONVEDGE_RISING)
 #define ADC_TRIGGER_EDGE_RISING         ADC_EXTERNALTRIGCONVEDGE_RISING
 #else
@@ -181,21 +189,93 @@ static const uint32_t __adc_sample_time[] = {
     ADC_SAMPLETIME_41CYCLES_5, ADC_SAMPLETIME_55CYCLES_5,
     ADC_SAMPLETIME_71CYCLES_5, ADC_SAMPLETIME_239CYCLES_5,
 };
+#elif defined(ADC_SAMPLETIME_601CYCLES_5)
+static const uint32_t __adc_sample_time[] = {
+    ADC_SAMPLETIME_1CYCLE_5,    ADC_SAMPLETIME_2CYCLES_5,
+    ADC_SAMPLETIME_4CYCLES_5,   ADC_SAMPLETIME_7CYCLES_5,
+    ADC_SAMPLETIME_19CYCLES_5,  ADC_SAMPLETIME_61CYCLES_5,
+    ADC_SAMPLETIME_181CYCLES_5, ADC_SAMPLETIME_601CYCLES_5,
+};
+#elif defined(ADC_SAMPLETIME_384CYCLES)
+static const uint32_t __adc_sample_time[] = {
+    ADC_SAMPLETIME_4CYCLES,   ADC_SAMPLETIME_9CYCLES,
+    ADC_SAMPLETIME_16CYCLES,  ADC_SAMPLETIME_24CYCLES,
+    ADC_SAMPLETIME_48CYCLES,  ADC_SAMPLETIME_96CYCLES,
+    ADC_SAMPLETIME_192CYCLES, ADC_SAMPLETIME_384CYCLES,
+};
+#elif defined(ADC_SAMPLETIME_810CYCLES_5)
+static const uint32_t __adc_sample_time[] = {
+    ADC_SAMPLETIME_1CYCLE_5,    ADC_SAMPLETIME_2CYCLES_5,
+    ADC_SAMPLETIME_8CYCLES_5,   ADC_SAMPLETIME_16CYCLES_5,
+    ADC_SAMPLETIME_32CYCLES_5,  ADC_SAMPLETIME_64CYCLES_5,
+    ADC_SAMPLETIME_387CYCLES_5, ADC_SAMPLETIME_810CYCLES_5,
+};
+#elif defined(ADC_SAMPLETIME_814CYCLES)
+static const uint32_t __adc_sample_time[] = {
+    ADC_SAMPLETIME_5CYCLES,   ADC_SAMPLETIME_6CYCLES,
+    ADC_SAMPLETIME_12CYCLES,  ADC_SAMPLETIME_20CYCLES,
+    ADC_SAMPLETIME_36CYCLES,  ADC_SAMPLETIME_68CYCLES,
+    ADC_SAMPLETIME_391CYCLES, ADC_SAMPLETIME_814CYCLES,
+};
 #else
 #error "Unsupported STM32 ADC sampling time layout"
 #endif /* ADC sample time layout */
 
-#if defined(ADC_USE_STREAM)
+static uint32_t adc_sample_time(const ADC_TypeDef *instance,
+                                mr_uint32_t index) {
+#if defined(ADC3) && defined(ADC3_SAMPLETIME_640CYCLES_5)
+    static const uint32_t adc3_sample_time[] = {
+        ADC3_SAMPLETIME_2CYCLES_5,   ADC3_SAMPLETIME_6CYCLES_5,
+        ADC3_SAMPLETIME_12CYCLES_5,  ADC3_SAMPLETIME_24CYCLES_5,
+        ADC3_SAMPLETIME_47CYCLES_5,  ADC3_SAMPLETIME_92CYCLES_5,
+        ADC3_SAMPLETIME_247CYCLES_5, ADC3_SAMPLETIME_640CYCLES_5,
+    };
+
+    if (instance == ADC3) {
+        return adc3_sample_time[index];
+    }
+#endif /* ADC3 sampling layout */
+#if defined(ADC4) && defined(ADC4_SAMPLETIME_814CYCLES_5)
+    static const uint32_t adc4_sample_time[] = {
+        ADC4_SAMPLETIME_1CYCLE_5,   ADC4_SAMPLETIME_3CYCLES_5,
+        ADC4_SAMPLETIME_7CYCLES_5,  ADC4_SAMPLETIME_12CYCLES_5,
+        ADC4_SAMPLETIME_19CYCLES_5, ADC4_SAMPLETIME_39CYCLES_5,
+        ADC4_SAMPLETIME_79CYCLES_5, ADC4_SAMPLETIME_814CYCLES_5,
+    };
+
+    if (instance == ADC4) {
+        return adc4_sample_time[index];
+    }
+#endif /* ADC4 sampling layout */
+    MR_IGNORE(instance);
+    return __adc_sample_time[index];
+}
+
+#if defined(ADC_USE_STREAM) && !defined(STM32_ADC_FIXED_SEQUENCE)
 /* ADC rank map */
 static const uint32_t __adc_regular_rank[] = {
     ADC_REGULAR_RANK_1, ADC_REGULAR_RANK_2, ADC_REGULAR_RANK_3,
     ADC_REGULAR_RANK_4, ADC_REGULAR_RANK_5, ADC_REGULAR_RANK_6,
     ADC_REGULAR_RANK_7, ADC_REGULAR_RANK_8,
 };
-#endif /* defined(ADC_USE_STREAM) */
+#endif /* defined(ADC_USE_STREAM) && !defined(STM32_ADC_FIXED_SEQUENCE) */
 
-static mr_err_t adc_resolution(mr_uint8_t resolution,
+static mr_err_t adc_resolution(const ADC_TypeDef *instance,
+                               mr_uint8_t resolution,
                                uint32_t *hal_resolution) {
+    /* Six-bit resolution is available only on the lower-resolution instance */
+#if defined(ADC4) && defined(ADC4_RESOLUTION_6B)
+    if ((resolution == 6U) && (instance != ADC4)) {
+        return -MR_EINVAL;
+    }
+#elif defined(ADC3) && defined(ADC_VER_V5_V90)
+    if ((resolution == 6U) && (instance != ADC3)) {
+        return -MR_EINVAL;
+    }
+#else
+    MR_IGNORE(instance);
+#endif /* ADC instance resolution restrictions */
+
     /* Translate resolution */
 #if defined(ADC_RESOLUTION_12B)
     switch (resolution) {
@@ -242,10 +322,13 @@ static void adc_sample_store(void *buf, mr_size_t offset, mr_size_t sample_size,
                              mr_uint16_t value) {
     mr_uint8_t *data = buf;
 
+    /* Store an 8-bit sample */
     if (sample_size == sizeof(mr_uint8_t)) {
         data[offset] = (mr_uint8_t)value;
         return;
     }
+
+    /* Store a 16-bit sample */
     *(mr_uint16_t *)(data + offset) = value;
 }
 
@@ -267,7 +350,9 @@ static mr_err_t adc_calibrate(ADC_HandleTypeDef *handle) {
 #endif /* defined(ADC_CR_ADCAL) || defined(ADC_CR2_CAL) */
 }
 
-static void adc_make_init(uint32_t resolution, FunctionalState continuous_conv,
+static void adc_make_init(const ADC_TypeDef *instance, uint32_t resolution,
+                          mr_uint32_t sample_time,
+                          FunctionalState continuous_conv,
                           FunctionalState dma_requests, uint32_t conversions,
                           uint32_t trigger, uint32_t trigger_edge,
                           ADC_InitTypeDef *init) {
@@ -275,14 +360,45 @@ static void adc_make_init(uint32_t resolution, FunctionalState continuous_conv,
     *init = (ADC_InitTypeDef){0};
 #if defined(ADC_CLOCK_SYNC_PCLK_DIV4)
     init->ClockPrescaler = ADC_CLOCK_SYNC_PCLK_DIV4;
-#endif /* defined(ADC_CLOCK_SYNC_PCLK_DIV4) */
+#elif defined(ADC_CLOCK_ASYNC_DIV4)
+    init->ClockPrescaler = ADC_CLOCK_ASYNC_DIV4;
+#endif /* ADC prescaler capability */
 #if defined(ADC_RESOLUTION_12B)
     init->Resolution = resolution;
 #else
     MR_IGNORE(resolution);
 #endif /* defined(ADC_RESOLUTION_12B) */
+#if defined(ADC_DATAALIGN_RIGHT)
     init->DataAlign = ADC_DATAALIGN_RIGHT;
+#endif /* defined(ADC_DATAALIGN_RIGHT) */
+#if defined(STM32_ADC_FIXED_SEQUENCE)
+    init->ScanConvMode = ADC_SCAN_DIRECTION_FORWARD;
+    MR_IGNORE(conversions);
+#else
+#if defined(ADC_SCAN_ENABLE) && defined(ADC_SCAN_DISABLE)
+    init->ScanConvMode
+        = (conversions > 1U) ? ADC_SCAN_ENABLE : ADC_SCAN_DISABLE;
+#else
     init->ScanConvMode = (conversions > 1U) ? ENABLE : DISABLE;
+#endif /* HAL ADC scan mode constants */
+    init->NbrOfConversion = conversions;
+#endif /* defined(STM32_ADC_FIXED_SEQUENCE) */
+#if defined(ADC4) && defined(ADC4_SAMPLINGTIME_COMMON_1)
+    if (instance == ADC4) {
+        init->ScanConvMode
+            = (conversions > 1U) ? ADC4_SCAN_ENABLE : ADC4_SCAN_DISABLE;
+        init->SamplingTimeCommon1 = adc_sample_time(instance, sample_time);
+        init->SamplingTimeCommon2 = init->SamplingTimeCommon1;
+    }
+#elif defined(ADC_SAMPLINGTIME_COMMON_1)
+    init->SamplingTimeCommon1 = adc_sample_time(instance, sample_time);
+    init->SamplingTimeCommon2 = init->SamplingTimeCommon1;
+#elif defined(STM32_ADC_FIXED_SEQUENCE) && defined(ADC_SAMPLETIME_239CYCLES_5)
+    init->SamplingTimeCommon = adc_sample_time(instance, sample_time);
+#else
+    MR_IGNORE(instance);
+    MR_IGNORE(sample_time);
+#endif /* ADC common sampling time */
 #if defined(ADC_EOC_SINGLE_CONV)
     init->EOCSelection = ADC_EOC_SINGLE_CONV;
 #endif /* defined(ADC_EOC_SINGLE_CONV) */
@@ -290,20 +406,24 @@ static void adc_make_init(uint32_t resolution, FunctionalState continuous_conv,
     init->LowPowerAutoWait = DISABLE;
 #endif /* defined(ADC_CFGR_AUTDLY) || defined(ADC_CFGR1_WAIT) */
     init->ContinuousConvMode = continuous_conv;
-    init->NbrOfConversion = conversions;
     init->DiscontinuousConvMode = DISABLE;
 #if defined(ADC_CR1_DISCNUM) || defined(ADC_CR1_DISCNUM_Msk)                   \
-    || defined(ADC_CFGR_DISCNUM) || defined(ADC_CFGR_DISCNUM_Msk)
+    || defined(ADC_CFGR_DISCNUM) || defined(ADC_CFGR_DISCNUM_Msk)              \
+    || defined(ADC_CFGR1_DMNGT)
     init->NbrOfDiscConversion = 1U;
 #endif /* ADC discontinuous conversion count */
     init->ExternalTrigConv = trigger;
 #if defined(ADC_EOC_SINGLE_CONV)
     init->ExternalTrigConvEdge = trigger_edge;
-    init->DMAContinuousRequests = dma_requests;
 #else
     MR_IGNORE(trigger_edge);
-    MR_IGNORE(dma_requests);
 #endif /* defined(ADC_EOC_SINGLE_CONV) */
+#if defined(ADC_EOC_SINGLE_CONV)                                               \
+    && (!defined(ADC_CFGR_DMNGT) || defined(ADC_VER_V5_V90))
+    init->DMAContinuousRequests = dma_requests;
+#else
+    MR_IGNORE(dma_requests);
+#endif /* ADC continuous DMA request field */
 #if defined(ADC_SAMPLING_MODE_NORMAL)
     init->SamplingMode = ADC_SAMPLING_MODE_NORMAL;
 #endif /* defined(ADC_SAMPLING_MODE_NORMAL) */
@@ -316,6 +436,7 @@ static void adc_make_init(uint32_t resolution, FunctionalState continuous_conv,
 }
 
 static mr_err_t adc_init_mode(adc_priv_t *priv, uint32_t resolution,
+                              mr_uint32_t sample_time,
                               FunctionalState continuous_conv,
                               FunctionalState dma_requests,
                               uint32_t conversions, uint32_t trigger,
@@ -329,8 +450,9 @@ static mr_err_t adc_init_mode(adc_priv_t *priv, uint32_t resolution,
     }
 
     /* Build ADC init */
-    adc_make_init(resolution, continuous_conv, dma_requests, conversions,
-                  trigger, trigger_edge, &init);
+    adc_make_init(priv->handle.Instance, resolution, sample_time,
+                  continuous_conv, dma_requests, conversions, trigger,
+                  trigger_edge, &init);
 
     /* Enable ADC clock */
     priv->clk_enable();
@@ -346,18 +468,33 @@ static mr_err_t adc_init_mode(adc_priv_t *priv, uint32_t resolution,
     return adc_calibrate(&priv->handle);
 }
 
-static mr_err_t adc_init(adc_priv_t *priv, uint32_t resolution) {
+static mr_err_t adc_init(adc_priv_t *priv, uint32_t resolution,
+                         mr_uint32_t sample_time) {
+    mr_uint32_t timing_key;
     mr_err_t ret;
 
-    /* Reuse active polling configuration when resolution matches */
-    if (priv->poll_ready && (priv->poll_resolution == resolution)) {
+    /* Only ADC-wide sampling times are part of the polling init cache */
+#if defined(ADC4) && defined(ADC4_SAMPLINGTIME_COMMON_1)
+    timing_key = (priv->handle.Instance == ADC4) ? sample_time : 0U;
+#elif defined(ADC_SAMPLINGTIME_COMMON_1)                                       \
+    || (defined(STM32_ADC_FIXED_SEQUENCE)                                      \
+        && defined(ADC_SAMPLETIME_239CYCLES_5))
+    timing_key = sample_time;
+#else
+    timing_key = 0U;
+#endif /* ADC common polling sampling time */
+
+    /* Reuse active polling configuration when resolution and timing match */
+    if (priv->poll_ready && (priv->poll_resolution == resolution)
+        && (priv->poll_sample_time == timing_key)) {
         return 0;
     }
 
-    ret = adc_init_mode(priv, resolution, DISABLE, DISABLE, 1U,
+    ret = adc_init_mode(priv, resolution, sample_time, DISABLE, DISABLE, 1U,
                         ADC_SOFTWARE_START, ADC_TRIGGER_EDGE_NONE);
     if (ret == 0) {
         priv->poll_resolution = resolution;
+        priv->poll_sample_time = timing_key;
         priv->poll_ready = 1U;
     } else {
         priv->poll_ready = 0U;
@@ -369,12 +506,13 @@ static mr_err_t adc_configure_hw_channel(adc_priv_t *priv,
                                          mr_uint32_t channel_idx,
                                          mr_uint32_t sample_time,
                                          uint32_t rank) {
-    const adc_channel_t *channel = &priv->channels[channel_idx];
     ADC_ChannelConfTypeDef adc_config;
+    const adc_channel_t *channel;
     mr_gpio_config_t gpio_config;
     mr_err_t ret;
 
     /* Check channel */
+    channel = &priv->channels[channel_idx];
     if ((channel->gpio.drv == MR_NULL)
         || (sample_time >= MR_ARRAY_SIZE(__adc_sample_time))) {
         return -MR_EINVAL;
@@ -397,10 +535,18 @@ static mr_err_t adc_configure_hw_channel(adc_priv_t *priv,
     adc_config = (ADC_ChannelConfTypeDef){0};
     adc_config.Channel = channel->channel;
     adc_config.Rank = rank;
-    adc_config.SamplingTime = __adc_sample_time[sample_time];
-#if defined(ADC_SINGLE_ENDED)
+    adc_config.SamplingTime
+        = adc_sample_time(priv->handle.Instance, sample_time);
+#if defined(ADC4) && defined(ADC4_SAMPLINGTIME_COMMON_1)
+    if (priv->handle.Instance == ADC4) {
+        adc_config.SamplingTime = ADC4_SAMPLINGTIME_COMMON_1;
+    }
+#elif defined(ADC_SAMPLINGTIME_COMMON_1)
+    adc_config.SamplingTime = ADC_SAMPLINGTIME_COMMON_1;
+#endif /* ADC common sampling time selector */
+#if defined(ADC_SINGLE_ENDED) && !defined(STM32_ADC_FIXED_SEQUENCE)
     adc_config.SingleDiff = ADC_SINGLE_ENDED;
-#endif /* defined(ADC_SINGLE_ENDED) */
+#endif /* ADC differential input field */
 #if defined(ADC_OFFSET_NONE)
     adc_config.OffsetNumber = ADC_OFFSET_NONE;
 #endif /* defined(ADC_OFFSET_NONE) */
@@ -412,13 +558,28 @@ static mr_err_t adc_configure_hw_channel(adc_priv_t *priv,
         HAL_ADC_ConfigChannel(&priv->handle, &adc_config));
 }
 
+static uint32_t adc_poll_rank(adc_priv_t *priv) {
+#if defined(STM32_ADC_FIXED_SEQUENCE)
+    /* HAL adds channels to CHSELR, so remove the previous polling selection */
+    WRITE_REG(priv->handle.Instance->CHSELR, 0U);
+#elif defined(ADC4) && defined(ADC4_REGULAR_RANK_1)
+    if (priv->handle.Instance == ADC4) {
+        return ADC4_REGULAR_RANK_1;
+    }
+#else
+    MR_IGNORE(priv);
+#endif /* ADC polling sequencer layout */
+    return ADC_RANK_1;
+}
+
 static mr_err_t adc_convert(adc_priv_t *priv, mr_uint32_t channel_idx,
                             mr_uint32_t sample_time, mr_uint16_t *value) {
     mr_uint16_t sample;
     mr_err_t ret;
 
     /* Configure channel */
-    ret = adc_configure_hw_channel(priv, channel_idx, sample_time, ADC_RANK_1);
+    ret = adc_configure_hw_channel(priv, channel_idx, sample_time,
+                                   adc_poll_rank(priv));
     if (ret != 0) {
         return ret;
     }
@@ -454,6 +615,7 @@ static mr_err_t adc_channel_configure(const mr_driver_t *drv,
                                       const mr_adc_config_t *config) {
     adc_priv_t *priv = MR_DRIVER_PRIV(drv);
     uint32_t resolution;
+    mr_uint32_t sample_time;
 #if defined(ADC_USE_STREAM)
     mr_bool_t busy;
 #endif /* defined(ADC_USE_STREAM) */
@@ -481,18 +643,20 @@ static mr_err_t adc_channel_configure(const mr_driver_t *drv,
         return -MR_EINVAL;
     }
 
+    /* Configure the channel with the longest sample time */
+    sample_time = MR_ARRAY_SIZE(__adc_sample_time) - 1U;
+
     /* Init ADC */
-    ret = adc_resolution(12U, &resolution);
+    ret = adc_resolution(priv->handle.Instance, 12U, &resolution);
     if (ret != 0) {
         return ret;
     }
-    ret = adc_init(priv, resolution);
+    ret = adc_init(priv, resolution, sample_time);
     if (ret != 0) {
         return ret;
     }
-    return adc_configure_hw_channel(priv, channel,
-                                    MR_ARRAY_SIZE(__adc_sample_time) - 1U,
-                                    ADC_RANK_1);
+    return adc_configure_hw_channel(priv, channel, sample_time,
+                                    adc_poll_rank(priv));
 }
 
 static mr_err_t adc_channel_configuration(const mr_driver_t *drv,
@@ -535,7 +699,7 @@ static mr_ssize_t adc_read(const mr_driver_t *drv, mr_adc_seq_t *seq) {
 #endif /* defined(ADC_USE_STREAM) */
 
     /* Check sequence */
-    ret = adc_resolution(seq->resolution, &resolution);
+    ret = adc_resolution(priv->handle.Instance, seq->resolution, &resolution);
     if (ret != 0) {
         return ret;
     }
@@ -554,7 +718,7 @@ static mr_ssize_t adc_read(const mr_driver_t *drv, mr_adc_seq_t *seq) {
     }
 
     /* Init ADC */
-    ret = adc_init(priv, resolution);
+    ret = adc_init(priv, resolution, seq->oversample);
     if (ret != 0) {
         return ret;
     }
@@ -585,6 +749,7 @@ static mr_ssize_t adc_read(const mr_driver_t *drv, mr_adc_seq_t *seq) {
 
 #if defined(ADC_USE_STREAM)
 static mr_err_t adc_init_stream(adc_priv_t *priv, uint32_t resolution,
+                                mr_uint32_t sample_time,
                                 mr_uint32_t conversions,
                                 const mr_adc_stream_config_t *config,
                                 mr_bool_t use_dma) {
@@ -608,8 +773,8 @@ static mr_err_t adc_init_stream(adc_priv_t *priv, uint32_t resolution,
     priv->poll_ready = 0U;
 
     /* Init ADC stream */
-    return adc_init_mode(priv, resolution, continuous_conv, dma_requests,
-                         conversions, trigger, trigger_edge);
+    return adc_init_mode(priv, resolution, sample_time, continuous_conv,
+                         dma_requests, conversions, trigger, trigger_edge);
 }
 
 static void adc_trigger_disable(adc_priv_t *priv) {
@@ -625,7 +790,32 @@ static void adc_trigger_disable(adc_priv_t *priv) {
 
 static mr_err_t adc_dma_control(adc_priv_t *priv, mr_bool_t enable) {
     /* Control DMA request */
-#if defined(ADC_CFGR_DMAEN)
+#if defined(ADC4) && defined(ADC4_CFGR1_DMAEN)
+    if (priv->handle.Instance == ADC4) {
+        MODIFY_REG(priv->handle.Instance->CFGR1, ADC4_CFGR1_DMAEN,
+                   enable ? ADC4_CFGR1_DMAEN : 0U);
+        return 0;
+    }
+#endif /* ADC4 DMA enable */
+#if defined(ADC3) && defined(ADC3_CFGR_DMAEN)
+    if (priv->handle.Instance == ADC3) {
+        MODIFY_REG(priv->handle.Instance->CFGR, ADC3_CFGR_DMAEN,
+                   enable ? ADC3_CFGR_DMAEN : 0U);
+        return 0;
+    }
+#endif /* ADC3 DMA enable */
+#if defined(ADC_CFGR_DMNGT)
+    /* Keep ADC requests active across scans; the DMA backend owns the length */
+    MODIFY_REG(priv->handle.Instance->CFGR, ADC_CFGR_DMNGT,
+               enable ? ADC_CONVERSIONDATA_DMA_CIRCULAR
+                      : ADC_CONVERSIONDATA_DR);
+    return 0;
+#elif defined(ADC_CFGR1_DMNGT)
+    MODIFY_REG(priv->handle.Instance->CFGR1, ADC_CFGR1_DMNGT,
+               enable ? ADC_CONVERSIONDATA_DMA_CIRCULAR
+                      : ADC_CONVERSIONDATA_DR);
+    return 0;
+#elif defined(ADC_CFGR_DMAEN)
     if (enable) {
         SET_BIT(priv->handle.Instance->CFGR, ADC_CFGR_DMAEN);
     } else {
@@ -642,7 +832,7 @@ static mr_err_t adc_dma_control(adc_priv_t *priv, mr_bool_t enable) {
 #else
     MR_IGNORE(priv);
     return enable ? -MR_ENOSYS : 0;
-#endif /* defined(ADC_CFGR_DMAEN) || defined(ADC_CFGR1_DMAEN) */
+#endif /* ADC DMA request register layout */
 }
 
 static void adc_conversion_stop(adc_priv_t *priv) {
@@ -653,6 +843,7 @@ static void adc_conversion_stop(adc_priv_t *priv) {
 }
 
 static void adc_stream_notify(adc_stream_t *stream, mr_wait_event_t events) {
+    /* Check stream event */
     if (events == 0U) {
         return;
     }
@@ -664,17 +855,8 @@ static void adc_stream_notify(adc_stream_t *stream, mr_wait_event_t events) {
     }
 }
 
-static void adc_stream_disable(adc_priv_t *priv) {
-    /* Disable stream requests */
-    adc_trigger_disable(priv);
-    if (priv->stream.use_dma) {
-        adc_dma_control(priv, MR_FALSE);
-    }
-}
-
 static void adc_stream_halt(adc_priv_t *priv) {
-    /* Disable stream */
-    adc_stream_disable(priv);
+    /* Request a non-blocking stop from the interrupt path */
     adc_conversion_stop(priv);
 
     /* Complete stream */
@@ -813,9 +995,16 @@ static mr_err_t adc_seq_ranks(const adc_priv_t *priv, mr_uint32_t channels,
         }
 
         /* Check rank */
-        if (rank >= MR_ARRAY_SIZE(__adc_regular_rank)) {
+        if (rank >= ADC_STREAM_CHANNELS_MAX) {
             return -MR_EINVAL;
         }
+#if defined(STM32_ADC_FIXED_SEQUENCE)
+        /* The fixed sequencer must preserve logical channel order */
+        if ((rank != 0U) && (priv->channels[channel].channel
+                            <= priv->channels[index[rank - 1U]].channel)) {
+            return -MR_EINVAL;
+        }
+#endif /* defined(STM32_ADC_FIXED_SEQUENCE) */
 
         /* Set rank channel */
         index[rank] = (mr_uint8_t)channel;
@@ -827,34 +1016,56 @@ static mr_err_t adc_seq_ranks(const adc_priv_t *priv, mr_uint32_t channels,
     return 0;
 }
 
+static uint32_t adc_stream_rank(const ADC_TypeDef *instance, mr_uint32_t rank) {
+#if defined(ADC4) && defined(ADC4_REGULAR_RANK_8)
+    static const uint32_t adc4_regular_rank[] = {
+        ADC4_REGULAR_RANK_1, ADC4_REGULAR_RANK_2, ADC4_REGULAR_RANK_3,
+        ADC4_REGULAR_RANK_4, ADC4_REGULAR_RANK_5, ADC4_REGULAR_RANK_6,
+        ADC4_REGULAR_RANK_7, ADC4_REGULAR_RANK_8,
+    };
+
+    if (instance == ADC4) {
+        return adc4_regular_rank[rank];
+    }
+#endif /* ADC4 rank layout */
+    MR_IGNORE(instance);
+#if defined(STM32_ADC_FIXED_SEQUENCE)
+    MR_IGNORE(rank);
+    return ADC_RANK_CHANNEL_NUMBER;
+#else
+    return __adc_regular_rank[rank];
+#endif /* defined(STM32_ADC_FIXED_SEQUENCE) */
+}
+
 static mr_err_t adc_stream_start(const mr_driver_t *drv, mr_adc_seq_t *seq,
                                  const mr_adc_stream_config_t *config) {
-    mr_uint8_t ranks[MR_ARRAY_SIZE(__adc_regular_rank)];
     mr_size_t sample_count, half_count, sample_size;
+    mr_uint8_t ranks[ADC_STREAM_CHANNELS_MAX];
     adc_priv_t *priv = MR_DRIVER_PRIV(drv);
-    adc_stream_t *stream = &priv->stream;
     mr_uint32_t channels_num, rank;
+    adc_stream_t *stream;
     mr_bool_t busy, use_dma;
     uint32_t resolution;
     mr_err_t ret;
 
     /* Check stream resources */
+    stream = &priv->stream;
     use_dma = MR_FALSE;
 #if defined(ADC_USE_DMA)
     if ((stream->dma != MR_NULL) && (stream->dma->dma.drv != MR_NULL)) {
         use_dma = MR_TRUE;
     }
 #endif /* defined(ADC_USE_DMA) */
-    if (!use_dma && !stream->irq_valid) {
+    if ((!use_dma) && (!stream->irq_valid)) {
         return -MR_ENODEV;
     }
     if ((config->source == MR_ADC_STREAM_SOURCE_EXTERNAL)
-        && !stream->trigger_valid) {
+        && (!stream->trigger_valid)) {
         return -MR_ENODEV;
     }
 
     /* Check sequence configuration */
-    ret = adc_resolution(seq->resolution, &resolution);
+    ret = adc_resolution(priv->handle.Instance, seq->resolution, &resolution);
     if (ret != 0) {
         return ret;
     }
@@ -893,15 +1104,21 @@ static mr_err_t adc_stream_start(const mr_driver_t *drv, mr_adc_seq_t *seq,
     }
 
     /* Init ADC stream */
-    ret = adc_init_stream(priv, resolution, channels_num, config, use_dma);
+    ret = adc_init_stream(priv, resolution, seq->oversample, channels_num,
+                          config, use_dma);
     if (ret != 0) {
         return ret;
     }
 
     /* Configure ADC channels */
+#if defined(STM32_ADC_FIXED_SEQUENCE)
+    /* Replace the previous fixed scan list before adding the new channels */
+    WRITE_REG(priv->handle.Instance->CHSELR, 0U);
+#endif /* defined(STM32_ADC_FIXED_SEQUENCE) */
     for (rank = 0U; rank < channels_num; rank++) {
         ret = adc_configure_hw_channel(priv, ranks[rank], seq->oversample,
-                                       __adc_regular_rank[rank]);
+                                       adc_stream_rank(priv->handle.Instance,
+                                                       rank));
         if (ret != 0) {
             return ret;
         }
@@ -944,6 +1161,7 @@ static mr_err_t adc_stream_start(const mr_driver_t *drv, mr_adc_seq_t *seq,
         ret = mr_stm32_hal_status(HAL_ADC_Start_IT(&priv->handle));
     }
     if (ret != 0) {
+        /* Roll back the started stream on failure */
         adc_stream_stop(drv);
     }
     return ret;
@@ -963,9 +1181,6 @@ static mr_err_t adc_stream_stop(const mr_driver_t *drv) {
         return 0;
     }
 
-    /* Disable stream */
-    adc_stream_disable(priv);
-
     /* Stop ADC */
     if (stream->adc_started) {
         if (stream->use_dma) {
@@ -977,6 +1192,12 @@ static mr_err_t adc_stream_stop(const mr_driver_t *drv) {
             return ret;
         }
         stream->adc_started = 0U;
+    }
+
+    /* Some ADCs only allow changing request mode after conversions stop */
+    adc_trigger_disable(priv);
+    if (stream->use_dma) {
+        adc_dma_control(priv, MR_FALSE);
     }
 
 #if defined(ADC_USE_DMA)
@@ -1086,10 +1307,10 @@ static mr_err_t adc_event_control(const mr_driver_t *drv, mr_uint32_t events,
     }
 
     /* Check event state */
-    if (!enable && (stream->driver != MR_NULL)) {
+    if ((!enable) && (stream->driver != MR_NULL)) {
         if (((events & MR_ADC_WAIT_STREAM_ERROR) != 0U)
             || (((events & MR_ADC_WAIT_STREAM_FULL) != 0U)
-                && !stream->circular)) {
+                && (!stream->circular))) {
             return -MR_EBUSY;
         }
     }
@@ -1167,27 +1388,7 @@ MR_UNUSED static void adc_irq(adc_priv_t *priv) {
 }
 #endif /* defined(ADC_USE_STREAM) */
 
-/* Instance install */
-#define ST_HT_ADC_INSTALL(_id, _ops)                                           \
-    static void MR_CAT(__adc_clk_enable_, _id)(void) {                         \
-        MR_HT_DRIVER_PROP(_id, st_clken)();                                    \
-    }                                                                          \
-    static const adc_channel_t MR_CAT(__adc_channel_, _id)[]                   \
-        = {MR_HT_DRIVER_PROP_ELEM_FOREACH(_id, st_channels,                    \
-                                          __ST_HT_ADC_CHANNEL_IMPL)};          \
-    __ST_HT_ADC_DMA_INSTALL(_id)                                               \
-    static adc_priv_t MR_CAT(__adc_priv_, _id) = {                             \
-        .handle = {                                                            \
-            .Instance = MR_HT_DRIVER_PROP(_id, st_adcx),                       \
-        },                                                                     \
-        .clk_enable = MR_CAT(__adc_clk_enable_, _id),                          \
-        .channels = MR_CAT(__adc_channel_, _id),                               \
-        .channels_num = MR_HT_DRIVER_PROP_ELEM_NUM(_id, st_channels),          \
-        .ref = MR_HT_DRIVER_PROP(_id, st_ref),                                 \
-        __ST_HT_ADC_STREAM(_id)                                                \
-    };                                                                         \
-    __ST_HT_ADC_IRQ(_id)                                                       \
-    MR_HT_ADC_INSTALL(_id, &MR_CAT(__adc_priv_, _id), _ops)
+/* Instance install helpers */
 #define __ST_HT_ADC_CHANNEL_IMPL(_elem, _node, _prop)                          \
     {                                                                          \
         .channel = MR_HT_NODE_PROP_ELEM(_node, _prop, _elem, 0),               \
@@ -1200,7 +1401,7 @@ MR_UNUSED static void adc_irq(adc_priv_t *priv) {
     }
 #if defined(ADC_USE_STREAM)
 #if defined(ADC_USE_DMA)
-#define __ST_HT_ADC_HAS_DMA(_id) MR_HT_DRIVER_HAS_PROP(_id, st_dma)
+#define __ST_HT_ADC_HAS_DMA(_id)        MR_HT_DRIVER_HAS_PROP(_id, st_dma)
 #define __ST_HT_ADC_DMA_INSTALL(_id)                                           \
     MR_MACRO_IF(__ST_HT_ADC_HAS_DMA(_id),                                      \
                 (static adc_dma_t MR_CAT(__adc_dma_, _id) = {                  \
@@ -1240,6 +1441,28 @@ MR_UNUSED static void adc_irq(adc_priv_t *priv) {
 #define __ST_HT_ADC_IRQ(_id)
 #define __ST_HT_ADC_STREAM(_id)
 #endif /* defined(ADC_USE_STREAM) */
+
+/* Instance install */
+#define ST_HT_ADC_INSTALL(_id, _ops)                                           \
+    static void MR_CAT(__adc_clk_enable_, _id)(void) {                         \
+        MR_HT_DRIVER_PROP(_id, st_clken)();                                    \
+    }                                                                          \
+    static const adc_channel_t MR_CAT(__adc_channel_, _id)[]                   \
+        = {MR_HT_DRIVER_PROP_ELEM_FOREACH(_id, st_channels,                    \
+                                          __ST_HT_ADC_CHANNEL_IMPL)};          \
+    __ST_HT_ADC_DMA_INSTALL(_id)                                               \
+    static adc_priv_t MR_CAT(__adc_priv_, _id) = {                             \
+        .handle = {                                                            \
+            .Instance = MR_HT_DRIVER_PROP(_id, st_adcx),                       \
+        },                                                                     \
+        .clk_enable = MR_CAT(__adc_clk_enable_, _id),                          \
+        .channels = MR_CAT(__adc_channel_, _id),                               \
+        .channels_num = MR_HT_DRIVER_PROP_ELEM_NUM(_id, st_channels),          \
+        .ref = MR_HT_DRIVER_PROP(_id, st_ref),                                 \
+        __ST_HT_ADC_STREAM(_id)                                                \
+    };                                                                         \
+    __ST_HT_ADC_IRQ(_id)                                                       \
+    MR_HT_ADC_INSTALL(_id, &MR_CAT(__adc_priv_, _id), _ops)
 MR_HT_DRIVER_FOREACH(ST_HT_ADC_INSTALL, &__adc_ops);
 #endif /* MR_HT_HAS_DRIVER() */
 #endif /* defined(MR_USE_DRIVER_ADC) */

@@ -170,6 +170,7 @@ static mr_uint16_t gpio_data_read(const volatile uint32_t *reg) {
 }
 
 static void gpio_data_write(volatile uint32_t *reg, mr_uint16_t value) {
+    /* WCH specifies halfword accesses for the port data registers */
     *(volatile gpio_halfword_t *)reg = value;
 }
 
@@ -309,7 +310,7 @@ static mr_err_t gpio_pin_configure(const mr_driver_t *drv, mr_uint32_t pin,
     }
 
     /* Init EXTI event */
-    if (irq_mode && !MR_OBJECT_IS_INITED(&line->waitable)) {
+    if (irq_mode && (!MR_OBJECT_IS_INITED(&line->waitable))) {
         ret = mr_waitable_init(&line->waitable);
         if (ret < 0) {
             goto _exit;
@@ -380,6 +381,7 @@ static mr_err_t gpio_pin_configuration(const mr_driver_t *drv, mr_uint32_t pin,
     shift = (pin & 7U) * 4U;
     mode = (*gpio_config_register(priv->port, pin) >> shift) & 0xfU;
     if (mode == CH32_GPIO_CFG_RESERVED) {
+
         /* Unlock */
         mr_spinlock_unlock_irqrestore(&__gpio_lock, mask);
         return -MR_ENOSYS;
@@ -433,10 +435,14 @@ static mr_err_t gpio_pin_write(const mr_driver_t *drv, mr_uint32_t pin,
         return -MR_EINVAL;
     }
 
-    /* Write pin value */
+    /* Lock */
     mask = mr_spinlock_lock_irqsave(&__gpio_lock);
+
+    /* Write pin value */
     gpio_clock_enable(priv->clock_mask);
     gpio_latch_write(priv->port, 1U << pin, value != 0U);
+
+    /* Unlock */
     mr_spinlock_unlock_irqrestore(&__gpio_lock, mask);
     return 0;
 }
@@ -451,10 +457,14 @@ static mr_err_t gpio_pin_read(const mr_driver_t *drv, mr_uint32_t pin,
         return -MR_EINVAL;
     }
 
-    /* Read pin value */
+    /* Lock */
     mask = mr_spinlock_lock_irqsave(&__gpio_lock);
+
+    /* Read pin value */
     gpio_clock_enable(priv->clock_mask);
     *value = (gpio_data_read(&priv->port->INDR) & (1U << pin)) != 0U;
+
+    /* Unlock */
     mr_spinlock_unlock_irqrestore(&__gpio_lock, mask);
     return 0;
 }
@@ -469,12 +479,16 @@ static mr_err_t gpio_port_write(const mr_driver_t *drv, mr_uint32_t values) {
     data = MR_DRIVER_DATA(drv);
     bits = data->exist_mask & CH32_GPIO_PIN_MASK;
 
-    /* Preserve latch bits for pins outside the declared port mask */
+    /* Lock */
     mask = mr_spinlock_lock_irqsave(&__gpio_lock);
+
+    /* Preserve latch bits outside the port mask */
     gpio_clock_enable(priv->clock_mask);
     latch = gpio_data_read(&priv->port->OUTDR);
     latch = (latch & ~bits) | (values & bits);
     gpio_data_write(&priv->port->OUTDR, (mr_uint16_t)latch);
+
+    /* Unlock */
     mr_spinlock_unlock_irqrestore(&__gpio_lock, mask);
     return 0;
 }
@@ -483,10 +497,14 @@ static mr_err_t gpio_port_read(const mr_driver_t *drv, mr_uint32_t *values) {
     const gpio_priv_t *priv = MR_DRIVER_PRIV(drv);
     int mask;
 
-    /* Read port value */
+    /* Lock */
     mask = mr_spinlock_lock_irqsave(&__gpio_lock);
+
+    /* Read port value */
     gpio_clock_enable(priv->clock_mask);
     *values = gpio_data_read(&priv->port->INDR) & CH32_GPIO_PIN_MASK;
+
+    /* Unlock */
     mr_spinlock_unlock_irqrestore(&__gpio_lock, mask);
     return 0;
 }
@@ -502,11 +520,15 @@ static mr_err_t gpio_event_attach(const mr_driver_t *drv, mr_uint32_t pin,
         return -MR_EINVAL;
     }
 
-    /* Attach EXTI event */
+    /* Lock */
     mask = mr_spinlock_lock_irqsave(&__gpio_lock);
+
+    /* Attach EXTI event */
     line = &__gpio_exti_lines[pin];
     ret = (line->owner == drv) ? mr_waiter_wait(entry, &line->waitable)
                               : -MR_EPERM;
+
+    /* Unlock */
     mr_spinlock_unlock_irqrestore(&__gpio_lock, mask);
     return ret;
 }
@@ -521,16 +543,24 @@ static mr_err_t gpio_event_control(const mr_driver_t *drv, mr_uint32_t pin,
         return -MR_EINVAL;
     }
 
-    /* Control EXTI interrupt */
+    /* Lock */
     mask = mr_spinlock_lock_irqsave(&__gpio_lock);
+
+    /* Check EXTI ownership */
     if (__gpio_exti_lines[pin].owner != drv) {
+
+        /* Unlock */
         mr_spinlock_unlock_irqrestore(&__gpio_lock, mask);
         return -MR_EPERM;
     }
+
+    /* Control EXTI interrupt */
     bit = 1U << pin;
     if (((EXTI->INTENR & bit) != 0U) != (enable != MR_FALSE)) {
         gpio_exti_enable(pin, enable);
     }
+
+    /* Unlock */
     mr_spinlock_unlock_irqrestore(&__gpio_lock, mask);
     return 0;
 }
@@ -574,7 +604,7 @@ mr_err_t mr_ch32_gpio_pin_alternate(const mr_ht_gpio_spec_t *spec,
     mask = mr_spinlock_lock_irqsave(&__gpio_lock);
 
     /* Check GPIO state */
-    if (!MR_DRIVER_IS_SETUP(drv) || MR_DRIVER_IS_DYING(drv)) {
+    if ((!MR_DRIVER_IS_SETUP(drv)) || MR_DRIVER_IS_DYING(drv)) {
         ret = -MR_ENODEV;
         goto _exit;
     }
@@ -631,18 +661,22 @@ static void gpio_exti_dispatch(mr_uint32_t group) {
             continue;
         }
         /* Keep each event bound to its owner through synchronous dispatch */
+        /* Disable interrupt */
         mask = mr_port_irq_disable();
+
         if ((EXTI->INTENR & EXTI->INTFR & bit) != 0U) {
             /* Acknowledge EXTI pending */
             EXTI->INTFR = bit;
             line = &__gpio_exti_lines[pin];
             if ((line->owner != MR_NULL) && MR_DRIVER_IS_SETUP(line->owner)
-                && !MR_DRIVER_IS_DYING(line->owner)) {
+                && (!MR_DRIVER_IS_DYING(line->owner))) {
                 /* Raise GPIO EXTI event */
                 data.pin = pin;
                 mr_waitable_raise(&line->waitable, MR_GPIO_WAIT_EXTI, &data);
             }
         }
+
+        /* Enable interrupt */
         mr_port_irq_enable(mask);
     }
 }

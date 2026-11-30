@@ -144,6 +144,7 @@ mrX 是一套可嵌入现有应用工程的轻量级嵌入式内核与组件集�
 | [XVM GDB 桩](modules/xvm/gdb.md)              | 基于 RSP 协议的远程 GDB 调试服务端               |
 | [密码算法 Crypto](modules/crypto/crypto.md)   | SHA-256、HMAC-SHA-256 与 ECDSA P-256 验签        |
 | [可扩展跟踪 XTrace](modules/xtrace/xtrace.md) | 可插拔协议编码（CTF / SystemView）与异步输出缓冲 |
+| [扩展事件总线 XBus](modules/xbus/xbus.md)     | 域隔离发布订阅事件总线（STATE/QUEUE 拉取订阅）   |
 
 ---
 

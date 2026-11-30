@@ -373,6 +373,7 @@ static mr_ssize_t flash_program(const mr_driver_t *drv, mr_uint64_t offset,
     }
 
     /* The array stalls instruction fetches during program and erase */
+    /* Disable interrupt */
     mask = mr_port_irq_disable();
 
     /* Unlock FLASH */
@@ -389,7 +390,7 @@ static mr_ssize_t flash_program(const mr_driver_t *drv, mr_uint64_t offset,
         __asm__ volatile ("fence.i" ::: "memory");
     }
 
-    /* Unlock */
+    /* Enable interrupt */
     mr_port_irq_enable(mask);
     return (ret == 0) ? (mr_ssize_t)size : ret;
 }
@@ -418,6 +419,7 @@ static mr_err_t flash_erase(const mr_driver_t *drv, mr_uint64_t offset,
     }
 
     /* The array stalls instruction fetches during program and erase */
+    /* Disable interrupt */
     mask = mr_port_irq_disable();
 
     /* Unlock FLASH */
@@ -434,7 +436,7 @@ static mr_err_t flash_erase(const mr_driver_t *drv, mr_uint64_t offset,
         __asm__ volatile ("fence.i" ::: "memory");
     }
 
-    /* Unlock */
+    /* Enable interrupt */
     mr_port_irq_enable(mask);
     return ret;
 }

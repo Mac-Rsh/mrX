@@ -141,7 +141,7 @@ void mr_ch32_platform_clock_init(mr_uint32_t per_second) {
         return;
     }
 
-    /* Lock */
+    /* Disable interrupt */
     mask = mr_port_irq_disable();
 
 #if defined(MR_USE_CLOCK_HIRES)
@@ -188,7 +188,7 @@ void mr_ch32_platform_clock_init(mr_uint32_t per_second) {
     SysTick->CTLR = CH32_STCLK | CH32_STIE | CH32_STE;
 #endif /* defined(MR_USE_CH32V10X) */
 
-    /* Unlock */
+    /* Enable interrupt */
     mr_port_irq_enable(mask);
 }
 
@@ -198,7 +198,7 @@ mr_uint64_t mr_port_clock_hires_tick(void) {
     mr_uint64_t tick;
     int mask;
 
-    /* Lock */
+    /* Disable interrupt */
     mask = mr_port_irq_disable();
 
     /* Check clock state */
@@ -214,7 +214,7 @@ mr_uint64_t mr_port_clock_hires_tick(void) {
         tick = __hires_tick;
     }
 
-    /* Unlock */
+    /* Enable interrupt */
     mr_port_irq_enable(mask);
     return tick;
 }
@@ -222,7 +222,7 @@ mr_uint64_t mr_port_clock_hires_tick(void) {
 void mr_port_clock_hires_tick_set(mr_uint64_t tick) {
     int mask;
 
-    /* Lock */
+    /* Disable interrupt */
     mask = mr_port_irq_disable();
 
     /* Set high resolution clock */
@@ -230,7 +230,7 @@ void mr_port_clock_hires_tick_set(mr_uint64_t tick) {
     __hires_sample = clock_count();
     __hires_fraction = 0U;
 
-    /* Unlock */
+    /* Enable interrupt */
     mr_port_irq_enable(mask);
 }
 #endif /* defined(MR_USE_CLOCK_HIRES) */

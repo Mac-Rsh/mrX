@@ -313,7 +313,7 @@ static void eth_rx_allocate(eth_priv_t *priv, uint8_t **buf) {
     *buf = MR_NULL;
     for (index = 0; index < MR_ARRAY_SIZE(priv->poll.rx_slots); index++) {
         slot = eth_rx_slot(priv, index);
-        if ((slot->buf != MR_NULL) && !slot->used) {
+        if ((slot->buf != MR_NULL) && (!slot->used)) {
             slot->used = MR_TRUE;
             *buf = slot->buf;
             return;
@@ -1053,7 +1053,7 @@ static mr_err_t eth_link_update(const mr_driver_t *drv, mr_bool_t force) {
     /* Invalidate DMA work before changing MAC mode */
     if ((priv->mac_state == ETH_MAC_STARTED)
         && ((ret != 0) || (mode.speed == MR_ETH_SPEED_OFF)
-            || !eth_link_matches(&mode, &priv->link_mode))) {
+            || (!eth_link_matches(&mode, &priv->link_mode)))) {
 #if defined(MR_USE_DRIVER_ETH_STREAM)
         if (priv->stream.active) {
             eth_stream_quiesce(drv, -MR_EIO, MR_TRUE);
@@ -1697,38 +1697,7 @@ static void eth_irq_handle(const mr_driver_t *drv) {
 }
 #endif /* defined(MR_USE_DRIVER_ETH_STREAM) */
 
-/* Instance install */
-#define ST_HT_ETH_INSTALL(_id, _ops)                                           \
-    static void MR_CAT(__eth_clk_enable_, _id)(void) {                         \
-        MR_HT_DRIVER_PROP(_id, st_clken)();                                    \
-    }                                                                          \
-    static const eth_pin_t MR_CAT(__eth_pins_, _id)[] = {                      \
-        MR_HT_DRIVER_PROP_ELEM_FOREACH(_id, st_pins, __ST_HT_ETH_PIN),         \
-    };                                                                         \
-    MR_ALIGN(ETH_DMA_ALIGN)                                                    \
-    __ST_HT_ETH_DMA_SECTION(_id)                                               \
-    static eth_dma_t MR_CAT(__eth_dma_, _id);                                  \
-    __ST_HT_ETH_CALLBACK_DECLARE(_id)                                          \
-    static eth_priv_t MR_CAT(__eth_priv_, _id) = {                             \
-        .rx_link = MR_CAT(__eth_rx_link_, _id),                                \
-        .rx_allocate = MR_CAT(__eth_rx_allocate_, _id),                        \
-        .clk_enable = MR_CAT(__eth_clk_enable_, _id),                          \
-        .pins = MR_CAT(__eth_pins_, _id),                                      \
-        .pin_count = MR_HT_DRIVER_PROP_ELEM_NUM(_id, st_pins),                 \
-        .instance = MR_HT_DRIVER_PROP(_id, st_ethx),                           \
-        .dma = &MR_CAT(__eth_dma_, _id),                                       \
-        .phy_addr =                                                            \
-            MR_HT_DRIVER_PROP_OR(_id, st_phy_address,                          \
-                                 MR_HT_DRIVER_PROP(_id, st_phy_addr)),         \
-        .media = MR_HT_DRIVER_PROP_OR(_id, st_media, HAL_ETH_RMII_MODE),       \
-        .tx_prefetch =                                                         \
-            (MR_HT_DRIVER_PROP_OR(_id, st_tx_prefetch, 0) == 1),               \
-        .lock = MR_SPINLOCK_INIT(),                                            \
-        __ST_HT_ETH_STREAM_INIT(_id)                                           \
-    };                                                                         \
-    __ST_HT_ETH_CALLBACK_DEFINE(_id)                                           \
-    __ST_HT_ETH_STREAM_IRQ(_id)                                                \
-    MR_HT_ETH_INSTALL(_id, &MR_CAT(__eth_priv_, _id), _ops)
+/* Instance install helpers */
 #define __ST_HT_ETH_DMA_SECTION(_id)                                           \
     MR_MACRO_IF(MR_HT_DRIVER_HAS_PROP(_id, st_dma_section),                    \
                 (MR_SECTION(MR_HT_DRIVER_PROP(_id, st_dma_section))), ())
@@ -1771,6 +1740,39 @@ static void eth_irq_handle(const mr_driver_t *drv) {
 #define __ST_HT_ETH_STREAM_INIT(_id)
 #define __ST_HT_ETH_STREAM_IRQ(_id)
 #endif /* defined(MR_USE_DRIVER_ETH_STREAM) */
+
+/* Instance install */
+#define ST_HT_ETH_INSTALL(_id, _ops)                                           \
+    static void MR_CAT(__eth_clk_enable_, _id)(void) {                         \
+        MR_HT_DRIVER_PROP(_id, st_clken)();                                    \
+    }                                                                          \
+    static const eth_pin_t MR_CAT(__eth_pins_, _id)[] = {                      \
+        MR_HT_DRIVER_PROP_ELEM_FOREACH(_id, st_pins, __ST_HT_ETH_PIN),         \
+    };                                                                         \
+    MR_ALIGN(ETH_DMA_ALIGN)                                                    \
+    __ST_HT_ETH_DMA_SECTION(_id)                                               \
+    static eth_dma_t MR_CAT(__eth_dma_, _id);                                  \
+    __ST_HT_ETH_CALLBACK_DECLARE(_id)                                          \
+    static eth_priv_t MR_CAT(__eth_priv_, _id) = {                             \
+        .rx_link = MR_CAT(__eth_rx_link_, _id),                                \
+        .rx_allocate = MR_CAT(__eth_rx_allocate_, _id),                        \
+        .clk_enable = MR_CAT(__eth_clk_enable_, _id),                          \
+        .pins = MR_CAT(__eth_pins_, _id),                                      \
+        .pin_count = MR_HT_DRIVER_PROP_ELEM_NUM(_id, st_pins),                 \
+        .instance = MR_HT_DRIVER_PROP(_id, st_ethx),                           \
+        .dma = &MR_CAT(__eth_dma_, _id),                                       \
+        .phy_addr =                                                            \
+            MR_HT_DRIVER_PROP_OR(_id, st_phy_address,                          \
+                                 MR_HT_DRIVER_PROP(_id, st_phy_addr)),         \
+        .media = MR_HT_DRIVER_PROP_OR(_id, st_media, HAL_ETH_RMII_MODE),       \
+        .tx_prefetch =                                                         \
+            (MR_HT_DRIVER_PROP_OR(_id, st_tx_prefetch, 0) == 1),               \
+        .lock = MR_SPINLOCK_INIT(),                                            \
+        __ST_HT_ETH_STREAM_INIT(_id)                                           \
+    };                                                                         \
+    __ST_HT_ETH_CALLBACK_DEFINE(_id)                                           \
+    __ST_HT_ETH_STREAM_IRQ(_id)                                                \
+    MR_HT_ETH_INSTALL(_id, &MR_CAT(__eth_priv_, _id), _ops)
 MR_HT_DRIVER_FOREACH(ST_HT_ETH_INSTALL, &__eth_ops);
 #endif /* MR_HT_HAS_DRIVER() */
 #endif /* defined(MR_USE_DRIVER_ETH) */

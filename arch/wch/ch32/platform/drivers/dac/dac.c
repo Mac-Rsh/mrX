@@ -20,6 +20,7 @@
 /* HardTree compatible */
 #define MR_HT_COMPAT                    wch_ch32_dac
 #if MR_HT_HAS_DRIVER()
+
 /* Driver DAC operations */
 static mr_err_t dac_channel_configure(const mr_driver_t *drv,
                                       mr_uint32_t channel,
@@ -113,12 +114,14 @@ static mr_err_t dac_channel_configure(const mr_driver_t *drv,
         return -MR_ENOSYS;
     }
 
-    /* Lock */
+    /* Disable interrupt */
     mask = mr_port_irq_disable();
 
     /* Check stream state */
 #if defined(DAC_USE_STREAM)
-    if (priv->stream.drv && !priv->stream.complete) {
+    if (priv->stream.drv && (!priv->stream.complete)) {
+
+        /* Enable interrupt */
         mr_port_irq_enable(mask);
         return -MR_EBUSY;
     }
@@ -140,7 +143,7 @@ static mr_err_t dac_channel_configure(const mr_driver_t *drv,
     /* Update DAC state */
     priv->configured |= 1U << channel;
 
-    /* Unlock */
+    /* Enable interrupt */
     mr_port_irq_enable(mask);
     return 0;
 }
@@ -196,12 +199,14 @@ static mr_ssize_t dac_write(const mr_driver_t *drv, mr_dac_seq_t *seq) {
         }
     }
 
-    /* Lock */
+    /* Disable interrupt */
     mask = mr_port_irq_disable();
 
     /* Check stream state */
 #if defined(DAC_USE_STREAM)
-    if (priv->stream.drv && !priv->stream.complete) {
+    if (priv->stream.drv && (!priv->stream.complete)) {
+
+        /* Enable interrupt */
         mr_port_irq_enable(mask);
         return -MR_EBUSY;
     }
@@ -209,6 +214,8 @@ static mr_ssize_t dac_write(const mr_driver_t *drv, mr_dac_seq_t *seq) {
 
     /* Check channel state */
     if ((seq->channels & ~priv->configured) != 0U) {
+
+        /* Enable interrupt */
         mr_port_irq_enable(mask);
         return -MR_ENODEV;
     }
@@ -228,7 +235,7 @@ static mr_ssize_t dac_write(const mr_driver_t *drv, mr_dac_seq_t *seq) {
         DAC->R12BDHR2 = sample;
     }
 
-    /* Unlock */
+    /* Enable interrupt */
     mr_port_irq_enable(mask);
     return (mr_ssize_t)seq->size;
 }
@@ -341,11 +348,13 @@ static void dac_dma_event(mr_waiter_t *waiter, void *param,
     MR_IGNORE(waiter);
     MR_IGNORE(data);
 
-    /* Lock */
+    /* Disable interrupt */
     mask = mr_port_irq_disable();
 
     /* Check stream state */
-    if (!priv->stream.drv || priv->stream.complete) {
+    if ((!priv->stream.drv) || priv->stream.complete) {
+
+        /* Enable interrupt */
         mr_port_irq_enable(mask);
         return;
     }
@@ -379,7 +388,7 @@ static void dac_dma_event(mr_waiter_t *waiter, void *param,
         mr_dac_event_raise(priv->stream.drv, events);
     }
 
-    /* Unlock */
+    /* Enable interrupt */
     mr_port_irq_enable(mask);
 }
 
@@ -406,7 +415,7 @@ static mr_err_t dac_stream_start(const mr_driver_t *drv, mr_dac_seq_t *seq,
     /* DAC-generated requests load the sample for the following trigger */
     if ((request == MR_NULL)
         && ((config->source != MR_DAC_STREAM_SOURCE_EXTERNAL)
-            || !config->circular || (priv->trigger >= 7U)
+            || (!config->circular) || (priv->trigger >= 7U)
             || (seq->channels == DAC_CHANNEL_MASK))) {
         return -MR_ENOSYS;
     }
@@ -431,7 +440,7 @@ static mr_err_t dac_stream_start(const mr_driver_t *drv, mr_dac_seq_t *seq,
         }
     }
 
-    /* Lock */
+    /* Disable interrupt */
     mask = mr_port_irq_disable();
 
     /* Check channel state */
@@ -441,7 +450,7 @@ static mr_err_t dac_stream_start(const mr_driver_t *drv, mr_dac_seq_t *seq,
     }
 
     /* Check stream state */
-    if (priv->stream.drv && !priv->stream.complete) {
+    if (priv->stream.drv && (!priv->stream.complete)) {
         ret = -MR_EBUSY;
         goto _exit;
     }
@@ -482,7 +491,7 @@ static mr_err_t dac_stream_start(const mr_driver_t *drv, mr_dac_seq_t *seq,
     }
 
 _exit:
-    /* Unlock */
+    /* Enable interrupt */
     mr_port_irq_enable(mask);
     return ret;
 }
@@ -492,11 +501,11 @@ static mr_err_t dac_stream_stop(const mr_driver_t *drv) {
     mr_err_t ret;
     int mask;
 
-    /* Lock */
+    /* Disable interrupt */
     mask = mr_port_irq_disable();
 
     /* Stop stream */
-    if (priv->stream.drv && !priv->stream.complete) {
+    if (priv->stream.drv && (!priv->stream.complete)) {
         dac_stream_quiesce(priv);
     }
     ret = dac_dma_stop(&priv->stream);
@@ -504,7 +513,7 @@ static mr_err_t dac_stream_stop(const mr_driver_t *drv) {
         priv->active_request = MR_NULL;
     }
 
-    /* Unlock */
+    /* Enable interrupt */
     mr_port_irq_enable(mask);
     return ret;
 }
@@ -513,9 +522,13 @@ static mr_err_t dac_stream_is_busy(const mr_driver_t *drv, mr_bool_t *busy) {
     dac_priv_t *priv = MR_DRIVER_PRIV(drv);
     int mask;
 
-    /* Get stream state */
+    /* Disable interrupt */
     mask = mr_port_irq_disable();
-    *busy = priv->stream.drv && !priv->stream.complete;
+
+    /* Get stream state */
+    *busy = priv->stream.drv && (!priv->stream.complete);
+
+    /* Enable interrupt */
     mr_port_irq_enable(mask);
     return 0;
 }
@@ -545,7 +558,7 @@ static mr_err_t dac_event_control(const mr_driver_t *drv, mr_uint32_t events,
         return -MR_ENOSYS;
     }
 
-    /* Lock */
+    /* Disable interrupt */
     mask = mr_port_irq_disable();
 
     /* Update event mask */
@@ -555,22 +568,13 @@ static mr_err_t dac_event_control(const mr_driver_t *drv, mr_uint32_t events,
         priv->stream.events &= ~events;
     }
 
-    /* Unlock */
+    /* Enable interrupt */
     mr_port_irq_enable(mask);
     return 0;
 }
 #endif /* defined(DAC_USE_STREAM) */
 
-/* Instance install */
-#define CH32_HT_DAC_INSTALL(_id, _ops)                                         \
-    extern void MR_HT_DRIVER_PROP(_id, wch_clken)(void);                       \
-    __CH32_HT_DAC_STREAM_DECL(_id)                                             \
-    static dac_priv_t MR_CAT(__dac_priv_, _id) = {                             \
-        .clk_enable = MR_HT_DRIVER_PROP(_id, wch_clken),                       \
-        .ref = MR_HT_DRIVER_PROP_OR(_id, wch_ref, MR_DAC_REF_VDD_1),           \
-        __CH32_HT_DAC_STREAM(_id)                                              \
-    };                                                                         \
-    MR_HT_DAC_INSTALL(_id, &MR_CAT(__dac_priv_, _id), _ops)
+/* Instance install helpers */
 #if defined(DAC_USE_STREAM)
 #define __CH32_HT_DAC_REQUEST_DECL(_id, _prop)                                 \
     extern void MR_HT_DRIVER_PROP(_id, _prop)(mr_bool_t enable);
@@ -591,6 +595,17 @@ static mr_err_t dac_event_control(const mr_driver_t *drv, mr_uint32_t events,
 #define __CH32_HT_DAC_STREAM(_id)
 #define __CH32_HT_DAC_STREAM_DECL(_id)
 #endif /* defined(DAC_USE_STREAM) */
+
+/* Instance install */
+#define CH32_HT_DAC_INSTALL(_id, _ops)                                         \
+    extern void MR_HT_DRIVER_PROP(_id, wch_clken)(void);                       \
+    __CH32_HT_DAC_STREAM_DECL(_id)                                             \
+    static dac_priv_t MR_CAT(__dac_priv_, _id) = {                             \
+        .clk_enable = MR_HT_DRIVER_PROP(_id, wch_clken),                       \
+        .ref = MR_HT_DRIVER_PROP_OR(_id, wch_ref, MR_DAC_REF_VDD_1),           \
+        __CH32_HT_DAC_STREAM(_id)                                              \
+    };                                                                         \
+    MR_HT_DAC_INSTALL(_id, &MR_CAT(__dac_priv_, _id), _ops)
 MR_HT_DRIVER_FOREACH(CH32_HT_DAC_INSTALL, &__dac_ops);
 #endif /* MR_HT_HAS_DRIVER() */
 #endif /* defined(MR_USE_DRIVER_DAC) */

@@ -380,7 +380,7 @@ static mr_err_t win_uart_backend_start(const mr_driver_t *drv,
 }
 
 static void win_uart_backend_stop(mr_sim_uart_t *sim) {
-    if (!sim || !sim->started) {
+    if ((!sim) || (!sim->started)) {
         return;
     }
 
@@ -884,7 +884,7 @@ mr_bool_t mr_sim_uart_tcp_connected(mr_driver_t *drv) {
         return MR_FALSE;
     }
     sim = (mr_sim_uart_t *)MR_DRIVER_PRIV(drv);
-    if (!sim || !sim->started) {
+    if ((!sim) || (!sim->started)) {
         return MR_FALSE;
     }
 
@@ -923,7 +923,6 @@ mr_bool_t mr_sim_uart_tcp_connected(mr_driver_t *drv) {
         .lock = MR_SPINLOCK_INIT(),                                            \
     };                                                                         \
     MR_HT_UART_INSTALL(_id, &MR_CAT(__win_uart_priv_, _id), _ops)
-
 MR_HT_DRIVER_FOREACH(WIN_HT_UART_INSTALL, &__win_uart_ops);
 #endif /* MR_HT_HAS_DRIVER() */
 #endif /* defined(MR_USE_DRIVER_UART) */

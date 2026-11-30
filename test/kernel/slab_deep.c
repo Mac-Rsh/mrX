@@ -12,27 +12,28 @@
 
 MR_TEST(slab, full_word_boundary) {
     mr_atomic_t map[1];
-    mr_uint8_t buf[64 * 8];
+    mr_uint8_t buf[MR_SLAB_MAP_BITS * 8U];
     mr_slab_t slab;
     void *p;
     void *last;
     mr_uint32_t i;
 
-    MR_TEST_ASSERT_EQ_UINT(mr_slab_init(&slab, map, sizeof(map), buf, 8, 64),
-                           64);
+    MR_TEST_ASSERT_EQ_UINT(
+        mr_slab_init(&slab, map, sizeof(map), buf, 8, MR_SLAB_MAP_BITS),
+        MR_SLAB_MAP_BITS);
 
-    for (i = 0; i < 64; i++) {
+    for (i = 0; i < MR_SLAB_MAP_BITS; i++) {
         p = mr_slab_alloc(&slab);
         if (p == MR_NULL) {
             break;
         }
         MR_TEST_EXPECT_EQ_INT(mr_slab_ptr2index(&slab, p), (int)i);
     }
-    MR_TEST_EXPECT_EQ_UINT(i, 64);
+    MR_TEST_EXPECT_EQ_UINT(i, MR_SLAB_MAP_BITS);
     MR_TEST_EXPECT_EQ_PTR(mr_slab_alloc(&slab), MR_NULL);
 
     /* The last object must be reusable after a free */
-    last = mr_slab_index2ptr(&slab, 63);
+    last = mr_slab_index2ptr(&slab, (int)(MR_SLAB_MAP_BITS - 1U));
     mr_slab_free(&slab, last);
     p = mr_slab_alloc(&slab);
     MR_TEST_EXPECT_EQ_PTR(p, last);
@@ -40,57 +41,63 @@ MR_TEST(slab, full_word_boundary) {
 }
 
 MR_TEST(slab, multi_word_map) {
+    const mr_uint32_t obj_num = MR_SLAB_MAP_BITS + 6U;
     mr_atomic_t map[2];
-    mr_uint8_t buf[70 * 16];
+    mr_uint8_t buf[(MR_SLAB_MAP_BITS + 6U) * 16U];
     mr_slab_t slab;
     void *p;
     void *q;
     mr_uint32_t i;
 
-    MR_TEST_ASSERT_EQ_UINT(mr_slab_init(&slab, map, sizeof(map), buf, 16, 70),
-                           70);
+    MR_TEST_ASSERT_EQ_UINT(
+        mr_slab_init(&slab, map, sizeof(map), buf, 16, obj_num), obj_num);
 
-    for (i = 0; i < 70; i++) {
+    for (i = 0; i < obj_num; i++) {
         p = mr_slab_alloc(&slab);
         if (p == MR_NULL) {
             break;
         }
         MR_TEST_EXPECT_EQ_INT(mr_slab_ptr2index(&slab, p), (int)i);
     }
-    MR_TEST_EXPECT_EQ_UINT(i, 70);
+    MR_TEST_EXPECT_EQ_UINT(i, obj_num);
     MR_TEST_EXPECT_EQ_PTR(mr_slab_alloc(&slab), MR_NULL);
 
     /* Free objects on both sides of the bitmap word boundary */
-    mr_slab_free(&slab, mr_slab_index2ptr(&slab, 63));
-    mr_slab_free(&slab, mr_slab_index2ptr(&slab, 64));
+    mr_slab_free(&slab,
+                 mr_slab_index2ptr(&slab, (int)(MR_SLAB_MAP_BITS - 1U)));
+    mr_slab_free(&slab, mr_slab_index2ptr(&slab, (int)MR_SLAB_MAP_BITS));
     p = mr_slab_alloc(&slab);
     q = mr_slab_alloc(&slab);
-    MR_TEST_EXPECT_EQ_INT(mr_slab_ptr2index(&slab, p), 63);
-    MR_TEST_EXPECT_EQ_INT(mr_slab_ptr2index(&slab, q), 64);
+    MR_TEST_EXPECT_EQ_INT(mr_slab_ptr2index(&slab, p),
+                          (int)(MR_SLAB_MAP_BITS - 1U));
+    MR_TEST_EXPECT_EQ_INT(mr_slab_ptr2index(&slab, q), (int)MR_SLAB_MAP_BITS);
 }
 
 MR_TEST(slab, init_clamp_num) {
     mr_atomic_t map[1];
-    mr_uint8_t buf[64 * 8];
+    mr_uint8_t buf[MR_SLAB_MAP_BITS * 8U];
     mr_slab_t slab;
     void *p;
     mr_uint32_t num;
     mr_uint32_t i;
 
-    num = mr_slab_init(&slab, map, sizeof(map), buf, 8, 100);
-    MR_TEST_EXPECT_EQ_UINT(num, 64);
-    MR_TEST_EXPECT_EQ_UINT(slab.num, 64);
-    MR_TEST_EXPECT_EQ_PTR(mr_slab_index2ptr(&slab, 64), MR_NULL);
+    num = mr_slab_init(&slab, map, sizeof(map), buf, 8,
+                       MR_SLAB_MAP_BITS + 36U);
+    MR_TEST_EXPECT_EQ_UINT(num, MR_SLAB_MAP_BITS);
+    MR_TEST_EXPECT_EQ_UINT(slab.num, MR_SLAB_MAP_BITS);
+    MR_TEST_EXPECT_EQ_PTR(mr_slab_index2ptr(&slab, (int)MR_SLAB_MAP_BITS),
+                          MR_NULL);
 
-    for (i = 0; i < 64; i++) {
+    for (i = 0; i < MR_SLAB_MAP_BITS; i++) {
         p = mr_slab_alloc(&slab);
         if (p == MR_NULL) {
             break;
         }
     }
-    MR_TEST_EXPECT_EQ_UINT(i, 64);
+    MR_TEST_EXPECT_EQ_UINT(i, MR_SLAB_MAP_BITS);
     MR_TEST_EXPECT_EQ_PTR(mr_slab_alloc(&slab), MR_NULL);
-    MR_TEST_EXPECT_EQ_INT(mr_slab_ptr2index(&slab, buf + (64 * 8)), -1);
+    MR_TEST_EXPECT_EQ_INT(
+        mr_slab_ptr2index(&slab, buf + (MR_SLAB_MAP_BITS * 8U)), -1);
 }
 
 MR_TEST(slab, init_extra_map_words) {
