@@ -3,7 +3,7 @@
 ## 用途
 
 `sections`（`scripts/plugins/sections/sections.py`）用于为 GNU ld 风格链接脚本（
-`.ld`）自动注入或刷新 mrX 的托管段收集规则（如 `mr_initcall.*`、`mr_rpc.*` 等），确保启用
+`.ld`）自动注入或刷新 mrX 的托管段收集规则（如 `mr_initcall.*`、`mr_xrpc.*` 等），确保启用
 `--gc-sections` 时注册条目不被裁剪且按段名排序聚合。Keil MDK 工程由 armlink
 默认按段名连续放置同类只读段， **不要对 MDK 工程使用此命令**。
 

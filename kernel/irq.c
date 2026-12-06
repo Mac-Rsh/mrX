@@ -19,6 +19,12 @@
 static void irq_dynamic_release(mr_object_t *obj);
 static void irq_statik_release(mr_object_t *obj);
 MR_CLAZZES_DEFINE(irq, irq_statik_release, irq_dynamic_release, MR_NULL);
+#if defined(MR_USE_IRQ_DEFER)
+/* Irq defer work clazz */
+static void irq_defer_work_release(mr_object_t *obj);
+static const mr_clazz_t __irq_defer_work_clazz = MR_CLAZZ_INIT(
+    "irq_defer_work", irq_defer_work_release, MR_CLAZZES_STATIK(work));
+#endif /* defined(MR_USE_IRQ_DEFER) */
 
 #if defined(MR_USE_IRQ_DEFER_HOOK)
 static const mr_irq_defer_hook_t *__irq_hook = MR_NULL;
@@ -67,10 +73,10 @@ static void irq_action_free(mr_irq_action_t *action) {
 #if defined(MR_USE_IRQ_DEFER)
     /* Delete irq action defer work */
     mr_work_del(&action->defer);
-#endif /* defined(MR_USE_IRQ_DEFER) */
-
+#else
     /* Free irq action */
     mr_free(action);
+#endif /* defined(MR_USE_IRQ_DEFER) */
 }
 
 static void irq_depth_disable(mr_uint32_t irq, mr_irq_desc_t *desc) {
@@ -287,7 +293,9 @@ static mr_irq_action_t *irq_action_alloc(mr_uint32_t irq, mr_irq_entry_t *entry,
                                          mr_ptr_t owner,
                                          mr_irq_entry_t *defer_entry) {
     mr_irq_action_t *action;
+#if defined(MR_USE_IRQ_DEFER)
     mr_err_t ret;
+#endif /* defined(MR_USE_IRQ_DEFER) */
 
     /* Create irq action */
     action = mr_malloc(sizeof(mr_irq_action_t));
@@ -297,7 +305,8 @@ static mr_irq_action_t *irq_action_alloc(mr_uint32_t irq, mr_irq_entry_t *entry,
 
 #if defined(MR_USE_IRQ_DEFER)
     /* Init irq action defer work */
-    ret = mr_work_init(&action->defer, irq_action_defer_entry, action);
+    ret = mr_work_derive_init(&action->defer, &__irq_defer_work_clazz,
+                              irq_action_defer_entry, action);
     if (ret != 0) {
         mr_free(action);
         return MR_NULL;
@@ -305,7 +314,6 @@ static mr_irq_action_t *irq_action_alloc(mr_uint32_t irq, mr_irq_entry_t *entry,
     action->defer_entry = defer_entry;
 #else
     MR_IGNORE(defer_entry);
-    MR_IGNORE(ret);
 #endif /* defined(MR_USE_IRQ_DEFER) */
 
     /* Init irq action */
@@ -917,6 +925,20 @@ static void irq_dynamic_release(mr_object_t *obj) {
     /* Free irq */
     mr_free(irq);
 }
+
+#if defined(MR_USE_IRQ_DEFER)
+static void irq_defer_work_release(mr_object_t *obj) {
+    mr_irq_action_t *action;
+    mr_work_t *work;
+
+    /* Get irq action from deferred work */
+    work = MR_CONTAINER_OF(obj, mr_work_t, parent);
+    action = MR_CONTAINER_OF(work, mr_irq_action_t, defer);
+
+    /* Free irq action */
+    mr_free(action);
+}
+#endif /* defined(MR_USE_IRQ_DEFER) */
 
 void mr_kernel_irq_init(void) {
 #if defined(MR_USE_IRQ_DEFER_HOOK)

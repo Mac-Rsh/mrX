@@ -34,7 +34,7 @@ mr_err_t ram_rw_example(const char *name) {
 
     mr_ram_info(ram, &info);
     if (info.size < sizeof(tx)) {
-        return -MR_ENOSPC;
+        return -MR_EINVAL;
     }
 
     if (mr_ram_write(ram, 0ULL, tx, sizeof(tx)) != (mr_ssize_t)sizeof(tx)) {

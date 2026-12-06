@@ -22,6 +22,15 @@ extern "C" {
  */
 
 /**
+ * @brief This macro function gets the offset of a member.
+ *
+ * @param _type The container type.
+ * @param _member The member.
+ * @return The member offset in bytes.
+ */
+#define MR_OFFSET_OF(_type, _member)    offsetof(_type, _member)
+
+/**
  * @brief This macro function gets the container of a member.
  *
  * @param _ptr The member pointer.
@@ -30,7 +39,7 @@ extern "C" {
  * @return The member container.
  */
 #define MR_CONTAINER_OF(_ptr, _type, _member)                                  \
-    ((void *)((char *)(_ptr) - (char *)((void *)&(((_type *)0)->_member))))
+    ((void *)((char *)(_ptr) - MR_OFFSET_OF(_type, _member)))
 
 /**
  * @brief This macro function gets the size of an array.

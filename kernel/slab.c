@@ -35,11 +35,11 @@ void *mr_slab_alloc(mr_slab_t *slab) {
                 break;
             }
 
-            /* Try to mark a bit as allocated */
+            /* Allocate bit */
             desired = last | (mr_atomic_t)(1ULL << (bit - 1U));
         } while (!mr_atomic_compare_exchange(&slab->map[i], &last, desired));
 
-        /* Check whether memory is allocated */
+        /* Check allocation */
         if (bit == 0) {
             continue;
         }
@@ -48,32 +48,64 @@ void *mr_slab_alloc(mr_slab_t *slab) {
         off = (i * MR_SLAB_MAP_BITS) + (bit - 1U);
 
         /* Return memory */
-        return slab->buf + (off * slab->size);
+        return slab->buf + ((mr_uintptr_t)off * slab->size);
     }
     return MR_NULL;
 }
 
-void mr_slab_free(mr_slab_t *slab, void *mem) {
-    mr_uint32_t off, i, bit;
+static mr_uint32_t __mr_slab_ptr2index(mr_slab_t *slab, void *mem) {
+    mr_uintptr_t base, addr, off, index;
 
-    /* Check parameter */
-    if ((mem >= (void *)(slab->buf + (slab->num * slab->size)))
-        || (mem < (void *)slab->buf)) {
-        return;
+    /* Get memory address */
+    base = (mr_uintptr_t)slab->buf;
+    addr = (mr_uintptr_t)mem;
+    if ((!mem) || (slab->size == 0U) || (addr < base)) {
+        return MR_UINT32_MAX;
     }
 
-    /* Get memory offset */
-    off = (mr_uint32_t)((mr_uint8_t *)mem - slab->buf);
-    if ((off % slab->size) != 0U) {
-        /* Memory is not an object start */
+    /* Check memory offset without end-address overflow */
+    off = addr - base;
+    index = off / slab->size;
+    if ((index >= slab->num) || ((off % slab->size) != 0U)) {
+        return MR_UINT32_MAX;
+    }
+    return (mr_uint32_t)index;
+}
+
+void mr_slab_free(mr_slab_t *slab, void *mem) {
+    mr_uint32_t index, i, bit;
+
+    /* Get memory index */
+    index = __mr_slab_ptr2index(slab, mem);
+    if (index == MR_UINT32_MAX) {
         return;
     }
 
     /* Get bit index */
-    off /= slab->size;
-    bit = off % MR_SLAB_MAP_BITS;
-    i = off / MR_SLAB_MAP_BITS;
+    bit = index % MR_SLAB_MAP_BITS;
+    i = index / MR_SLAB_MAP_BITS;
 
-    /* Mark a bit as free */
+    /* Free bit */
     mr_atomic_fetch_and(&slab->map[i], ~(mr_atomic_t)(1ULL << bit));
+}
+
+int mr_slab_ptr2index(mr_slab_t *slab, void *mem) {
+    mr_uint32_t index;
+
+    /* Get memory index */
+    index = __mr_slab_ptr2index(slab, mem);
+    if (index > (mr_uint32_t)MR_INT32_MAX) {
+        return -1;
+    }
+    return (int)index;
+}
+
+void *mr_slab_index2ptr(mr_slab_t *slab, int index) {
+    /* Check parameter */
+    if ((index < 0) || ((mr_uint32_t)index >= slab->num)) {
+        return MR_NULL;
+    }
+
+    /* Return memory */
+    return slab->buf + ((mr_uintptr_t)index * slab->size);
 }

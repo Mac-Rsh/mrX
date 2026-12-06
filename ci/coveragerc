@@ -1,0 +1,9 @@
+[run]
+source =
+    scripts
+    ci
+omit = scripts/tests/*
+
+[report]
+include_namespace_packages = true
+fail_under = 60

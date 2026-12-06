@@ -36,12 +36,14 @@ MR_TEST(fs, dentry) {
 MR_TEST(fs, dentry_name_and_empty) {
     mr_dentry_t *dentry;
 
+    /* Create dentry */
     dentry = mr_dentry_create(MR_NULL, "file%d", 3);
     MR_TEST_ASSERT_NE_PTR(dentry, MR_NULL);
     if (dentry == MR_NULL) {
         return;
     }
 
+    /* Delete dentry */
     MR_TEST_EXPECT_EQ_INT(mr_strcmp(MR_DENTRY_NAME(dentry), "file3"), 0);
     MR_TEST_EXPECT_EQ_UINT(MR_DENTRY_NAME_LEN(dentry), 5);
     MR_TEST_EXPECT_EQ_INT(mr_dentry_is_empty(dentry), MR_TRUE);
@@ -59,12 +61,12 @@ static void dentry_lookup_expect(volatile mr_uint32_t *__test_status,
 }
 
 MR_TEST(fs, dentry_lookup_api) {
+    mr_dentry_t *result;
     mr_dentry_t *root;
+    mr_dentry_t *leaf;
+    mr_inode_t *inode;
     mr_dentry_t *a;
     mr_dentry_t *b;
-    mr_dentry_t *leaf;
-    mr_dentry_t *result;
-    mr_inode_t *inode;
 
     /* Build root/a/b/leaf */
     root = mr_dentry_create(MR_NULL, "%s", "root");
@@ -191,12 +193,12 @@ static void dentry_ops_expect(volatile mr_uint32_t *__test_status,
 }
 
 MR_TEST(fs, dentry_ops) {
-    mr_dentry_t *root;
     mr_dentry_t *parent;
     mr_dentry_t *child;
     mr_dentry_t *other;
-    mr_dentry_t *got;
+    mr_dentry_t *root;
     mr_inode_t *inode;
+    mr_dentry_t *got;
     mr_err_t ret;
 
     /* Anchor root so parents can be added into a real tree */
@@ -217,6 +219,7 @@ MR_TEST(fs, dentry_ops) {
     dentry_ops_expect(__test_status, "add parent", mr_dentry_add(parent, root),
                       0);
 
+    /* Create dentry */
     child = mr_dentry_create(MR_NULL, "%s", "c");
     dentry_ops_expect(__test_status, "create child", child != MR_NULL, MR_TRUE);
     if (!child) {
@@ -338,6 +341,7 @@ MR_TEST(fs, dentry_ops) {
                           0);
     }
 
+    /* Delete dentry */
     dentry_ops_expect(__test_status, "del child", mr_dentry_del(child), 0);
     dentry_ops_expect(__test_status, "remove parent", mr_dentry_remove(parent),
                       0);
@@ -388,18 +392,19 @@ static void fsops_expect(volatile mr_uint32_t *__test_status, const char *name,
 }
 
 MR_TEST(fs, dentry_rename_api) {
+    mr_dentry_t *child2;
+    mr_dentry_t *childq;
+    mr_dentry_t *child;
     mr_dentry_t *root;
+    mr_inode_t *dir1;
+    mr_inode_t *dir2;
+    mr_inode_t *file;
     mr_dentry_t *p1;
     mr_dentry_t *p2;
     mr_dentry_t *q1;
     mr_dentry_t *q2;
-    mr_dentry_t *child;
-    mr_dentry_t *child2;
-    mr_dentry_t *childq;
-    mr_inode_t *dir1;
-    mr_inode_t *dir2;
-    mr_inode_t *file;
 
+    /* Prepare test data */
     __fsops_rename_calls = 0;
     __fsops_rename_fail = MR_FALSE;
 
@@ -458,6 +463,7 @@ MR_TEST(fs, dentry_rename_api) {
     fsops_expect(__test_status, "bind dir2", mr_dentry_instantiate(p2, dir2),
                  0);
 
+    /* Create dentry */
     child = mr_dentry_create(MR_NULL, "%s", "c");
     child2 = mr_dentry_create(MR_NULL, "%s", "c2");
     childq = mr_dentry_create(MR_NULL, "%s", "cq");
@@ -554,22 +560,23 @@ MR_TEST(fs, dentry_rename_api) {
 }
 
 MR_TEST(fs, dentry_unlink_api) {
-    mr_dentry_t *root;
-    mr_dentry_t *p;
-    mr_dentry_t *p2;
-    mr_dentry_t *pr;
-    mr_dentry_t *ghost;
-    mr_dentry_t *inreg;
-    mr_dentry_t *sub;
-    mr_dentry_t *leaf;
-    mr_dentry_t *child;
-    mr_inode_t *dir;
-    mr_inode_t *dir2;
-    mr_inode_t *reg;
-    mr_inode_t *sub_dir;
     mr_inode_t *leaf_reg;
     mr_inode_t *data_reg;
+    mr_inode_t *sub_dir;
+    mr_dentry_t *ghost;
+    mr_dentry_t *inreg;
+    mr_dentry_t *child;
+    mr_dentry_t *root;
+    mr_dentry_t *leaf;
+    mr_dentry_t *sub;
+    mr_inode_t *dir2;
+    mr_dentry_t *p2;
+    mr_dentry_t *pr;
+    mr_inode_t *dir;
+    mr_inode_t *reg;
+    mr_dentry_t *p;
 
+    /* Prepare test data */
     __fsops_unlink_calls = 0;
     __fsops_unlink_fail = MR_FALSE;
     __fsops_unlink_name = MR_NULL;
@@ -740,5 +747,4 @@ MR_TEST(fs, dentry_unlink_api) {
     mr_inode_put(data_reg);
     return;
 }
-
 #endif /* defined(MR_USE_TEST) && defined(MR_USE_FS) */

@@ -7,7 +7,7 @@
 | 功能宏 | `MR_USE_SSCANF`（内置封装）；`MR_USE_SSCANF_STD`（转发标准库）；`MR_USE_SSCANF_3RD`（Kconfig 预留项，当前无实现） |
 | 头文件 | `<mrX/libc/mr_sscanf.h>`                                                                                          |
 | 依赖   | 工具链 C 库 `vsscanf`（`<stdio.h>`）                                                                              |
-| 测试   | `test/libc/sscanf.c`、`test/libc/sscanf_matrix.c`                                                                 |
+| 测试   | `test/libc/sscanf.c`                                                                                             |
 
 ## 配置
 

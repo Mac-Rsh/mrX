@@ -70,18 +70,11 @@ static const mr_i2c_ops_t i2c_ops = {
     .event_control = i2c_event_control,
 };
 
-static mr_driver_t *i2c_create(const mr_i2c_ops_t *ops) {
-    mr_i2c_data_t *data = mr_malloc(sizeof(*data));
-
-    if (data == MR_NULL) {
-        return MR_NULL;
-    }
-    return mr_i2c_create(data, MR_NULL, (mr_i2c_ops_t *)ops);
-}
-
 static void i2c_waiter_entry(mr_waiter_t *waiter, void *param,
                              mr_wait_event_t event, const void *data) {
-    int *count = (int *)param;
+    int *count;
+
+    count = (int *)param;
 
     MR_IGNORE(waiter);
     MR_IGNORE(event);
@@ -89,25 +82,42 @@ static void i2c_waiter_entry(mr_waiter_t *waiter, void *param,
     (*count)++;
 }
 
+static mr_driver_t *i2c_create(const mr_i2c_ops_t *ops) {
+    mr_i2c_data_t *data;
+
+    data = mr_malloc(sizeof(*data));
+
+    if (data == MR_NULL) {
+        return MR_NULL;
+    }
+    return mr_i2c_create(data, MR_NULL, (mr_i2c_ops_t *)ops);
+}
+
 MR_TEST(i2c, configuration_and_transfer_paths) {
+    mr_i2c_config_t config;
+    mr_i2c_config_t saved;
     mr_driver_t *drv;
-    mr_i2c_config_t config = {
-        .clock_rate = 400000U,
-        .own_addr = 0x42U,
-        .addr10 = 0U,
-        .role = MR_I2C_ROLE_MASTER,
-    };
-    mr_i2c_config_t saved = {0};
-    mr_uint8_t tx = 0x11U;
-    mr_uint8_t rx = 0U;
+    mr_uint8_t tx, rx;
     mr_i2c_msg_t msgs[] = {
-        {.addr = 0x50U,.flags = MR_I2C_MSG_WRITE,.buf = &tx,.len = 1U        },
+        {.addr = 0x50U, .flags = MR_I2C_MSG_WRITE, .buf = &tx, .len = 1U},
         {.addr = 0x50U,
          .flags = MR_I2C_MSG_READ | MR_I2C_MSG_STOP,
          .buf = &rx,
          .len = 1U},
     };
 
+    /* Init test transfer */
+    tx = 0x11U;
+    rx = 0U;
+    config = (mr_i2c_config_t){
+        .clock_rate = 400000U,
+        .own_addr = 0x42U,
+        .addr10 = 0U,
+        .role = MR_I2C_ROLE_MASTER,
+    };
+    saved = (mr_i2c_config_t){0};
+
+    /* Create I2C */
     i2c_msg_count = 99U;
     drv = i2c_create(&i2c_ops);
     MR_TEST_ASSERT_NE_PTR(drv, MR_NULL);
@@ -124,17 +134,26 @@ MR_TEST(i2c, configuration_and_transfer_paths) {
     MR_TEST_ASSERT_EQ_INT(rx, 0x5aU);
     MR_TEST_ASSERT_EQ_INT(mr_i2c_slave_write(drv, &tx, 1U), 1);
     MR_TEST_ASSERT_EQ_INT(mr_i2c_slave_read(drv, MR_NULL, 0U), 0);
+
+    /* Delete I2C driver */
     mr_i2c_del(drv);
 }
 
 MR_TEST(i2c, optional_operations_and_events) {
-    mr_i2c_ops_t optional_ops = i2c_ops;
-    mr_i2c_data_t data = {0};
-    mr_driver_t drv;
+    mr_i2c_ops_t optional_ops;
+    mr_i2c_data_t data;
     mr_waiter_t waiter;
-    mr_uint8_t value = 0U;
-    int event_count = 0;
+    mr_uint8_t value;
+    mr_driver_t drv;
+    int event_count;
 
+    /* Prepare test data */
+    optional_ops = i2c_ops;
+    data = (mr_i2c_data_t){0};
+    value = 0U;
+    event_count = 0;
+
+    /* Init I2C */
     MR_TEST_ASSERT_EQ_INT(mr_i2c_init(&drv, &data, MR_NULL, &optional_ops), 0);
     MR_TEST_ASSERT_EQ_INT(mr_driver_setup(&drv), 0);
     MR_TEST_ASSERT_EQ_INT(mr_waiter_init(&waiter, i2c_waiter_entry,
@@ -150,6 +169,7 @@ MR_TEST(i2c, optional_operations_and_events) {
     MR_TEST_ASSERT_EQ_INT(event_count, 1);
     MR_TEST_ASSERT_EQ_INT(mr_waiter_del(&waiter), 0);
 
+    /* Transfer I2C */
     optional_ops.transfer = MR_NULL;
     optional_ops.slave_read = MR_NULL;
     optional_ops.slave_write = MR_NULL;
@@ -160,8 +180,9 @@ MR_TEST(i2c, optional_operations_and_events) {
     MR_TEST_ASSERT_EQ_INT(mr_i2c_event_enable(&drv, MR_I2C_WAIT_STOP),
                           -MR_ENOSYS);
     MR_TEST_ASSERT_EQ_PTR(mr_i2c_get(&drv), &drv);
+
+    /* Delete I2C driver */
     MR_TEST_EXPECT_EQ_INT(mr_i2c_del(&drv), 0);
     MR_TEST_EXPECT_EQ_INT(mr_i2c_put(&drv), MR_TRUE);
 }
-
 #endif /* defined(MR_USE_TEST) && defined(MR_USE_DRIVER_I2C) */

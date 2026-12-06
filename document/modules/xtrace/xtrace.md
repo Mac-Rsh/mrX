@@ -87,6 +87,40 @@ void register_uart_trace(void) {
 }
 ```
 
+### 3. 接入 RTOS 任务与中断跟踪
+
+在 RTOS 调度钩子与中断入口中调用任务/中断事件接口，即可在 CTF 或 SEGGER SystemView 时间轴上看到任务切换与中断抢占：
+
+```c
+#include <mrX/modules/xtrace/mr_xtrace.h>
+
+void rtos_on_task_create(void *tcb, const char *name, mr_uint32_t prio) {
+    mr_xtrace_task_info_t info = {
+        .id = (mr_uintptr_t)tcb,
+        .name = name,
+        .prio = prio,
+    };
+
+    mr_xtrace_task_info(&info);
+}
+
+void rtos_on_task_switch(void *next_tcb) {
+    mr_xtrace_task_switch((mr_uintptr_t)next_tcb);
+}
+
+void rtos_on_idle(void) {
+    mr_xtrace_idle();
+}
+
+void TIM2_IRQHandler(void) {
+    mr_xtrace_isr_enter(TIM2_IRQn);
+    /* 处理中断 */
+    mr_xtrace_isr_exit();
+}
+```
+
+> 若使用 SEGGER SystemView 且以 TCB 地址作为任务 `id`，建议在 `mr_xtrace_sysinfo_set()` 中配置芯片的 `ram_base`（如 STM32 设为 `0x20000000U`），以压缩数据包体积。
+
 ## 核心机制与约束
 
 ```text
@@ -124,16 +158,9 @@ void register_uart_trace(void) {
   ，否则为 `MR_CFG_TICK_PER_SECOND`；`cpu_freq` 为 `0` 时默认等于 `ts_freq`；
   `anchor_addr` 为 `0` 时默认取 `(mr_uintptr_t)&mr_xtrace_init`，用于主机端校准重定位或
   ASLR 地址偏移。
-- **内置 CTF 1.8 协议**：支持通过 `mr_xtrace_ctf_metadata()` 生成标准 TSDL
-  metadata 文本，定义 4 类事件 ID（0=`trace_begin`、1=`trace_end`、2=`trace_event`
-  、3=`trace_counter`）。每个包头 `packet.context` 除标准字段（`timestamp_begin`、
-  `timestamp_end`、`content_size`、`packet_size`、`events_discarded`）外，还附带
-  `seq`、`anchor_addr`、`ts_freq`、`cpu_freq`、`ptr_bits`，便于串口或 TCP
-  实时接入时自描述解包与时间换算。
-- **内置 SEGGER SystemView 协议**：首次发送事件时自动写入 10 字节全零同步头、
-  `TRACE_START`、`INIT` 与 `SYSDESC` 包；时间戳按差值（delta）做 32 位截断编码；
-  `BEGIN`/`END` marker 名称通过静态表动态分配 ID（上限由 `MR_CFG_SYSVIEW_MARKERS`
-  控制，超出则回落为打印/丢弃）。
+- **内置 CTF 1.8 协议**：支持通过 `mr_xtrace_ctf_metadata()` 生成标准 TSDL metadata 文本，定义 9 类事件 ID（0=`trace_begin`、1=`trace_end`、2=`trace_event`、3=`trace_counter`、4=`task_info`、5=`task_switch`、6=`isr_enter`、7=`isr_exit`、8=`idle`）。每个包头 `packet.context` 除标准字段（`timestamp_begin`、`timestamp_end`、`content_size`、`packet_size`、`events_discarded`）外，还附带 `seq`、`anchor_addr`、`ts_freq`、`cpu_freq`、`ptr_bits`，便于串口或 TCP 实时接入时自描述解包与时间换算。
+- **内置 SEGGER SystemView 协议**：首次发送事件时自动写入 10 字节全零同步头、`TRACE_START`、`INIT` 与 `SYSDESC` 包；时间戳按差值（delta）做 32 位截断编码；`BEGIN`/`END` marker 名称通过静态表动态分配 ID（上限由 `MR_CFG_SYSVIEW_MARKERS` 控制，超出则回落为打印/丢弃）；任务与中断接口直接映射为标准 `TASK_INFO`(9)、`TASK_START_EXEC`(4)、`ISR_ENTER`(2)、`ISR_EXIT`(3)、`IDLE`(17) 协议包。
+- **任务与中断事件约定**：`mr_xtrace_task_info()` 仅在运行态下生效；若任务先于 `mr_xtrace_start()` 创建，建议在启动采集后为现存任务补发一次 `mr_xtrace_task_info()`。
 
 ## API 速查
 
@@ -144,8 +171,13 @@ void register_uart_trace(void) {
 | `void mr_xtrace_start(void)`                         | 开启跟踪记录，并触发当前协议的 `start()` 回调                |
 | `void mr_xtrace_stop(void)`                          | 停止跟踪记录，并触发当前协议的 `stop()` 回调                 |
 | `mr_bool_t mr_xtrace_is_running(void)`               | 查询当前是否处于运行状态                                     |
-| `void mr_xtrace_emit(const mr_trace_event_t *event)` | 投递一条跟踪事件到当前协议编码器（未运行或未注册协议时忽略） |
-| `mr_err_t mr_xtrace_flush(void)`                     | 请求当前协议编码器将缓存中的未提交数据刷入 FIFO              |
+| `void mr_xtrace_emit(const mr_trace_event_t *event)`       | 投递一条跟踪事件到当前协议编码器（未运行或未注册协议时忽略） |
+| `void mr_xtrace_task_info(const mr_xtrace_task_info_t *info)` | 发射任务元数据事件（ID、优先级、名称）                      |
+| `void mr_xtrace_task_switch(mr_uintptr_t id)`              | 发射任务切换（开始执行）事件                                 |
+| `void mr_xtrace_isr_enter(mr_uint32_t irqn)`               | 发射进入中断事件                                             |
+| `void mr_xtrace_isr_exit(void)`                            | 发射退出中断事件                                             |
+| `void mr_xtrace_idle(void)`                                | 发射进入空闲态事件                                           |
+| `mr_err_t mr_xtrace_flush(void)`                           | 请求当前协议编码器将缓存中的未提交数据刷入 FIFO              |
 
 ### 协议编码器管理
 

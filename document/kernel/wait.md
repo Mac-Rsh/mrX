@@ -8,13 +8,14 @@
 | 功能宏 | `MR_USE_WAIT`                                   |
 | 头文件 | `<mrX/kernel/mr_wait.h>`                        |
 | 依赖   | [对象系统](object.md)                           |
-| 测试   | `test/kernel/wait.c`、`test/kernel/wait_deep.c` |
+| 测试   | `test/kernel/wait.c`                          |
 
 ## 配置
 
-| 配置项        | 类型 | 默认值 | 说明             |
-|---------------|------|--------|------------------|
-| `MR_USE_WAIT` | bool | y      | 启用等待队列模块 |
+| 配置项              | 类型 | 默认值 | 说明                                            |
+|---------------------|------|--------|-------------------------------------------------|
+| `MR_USE_WAIT`       | bool | y      | 启用等待队列模块                                |
+| `MR_USE_WAIT_TRACE` | bool | n      | 启用等待队列内核跟踪事件（依赖 `MR_USE_TRACE`） |
 
 ## 快速上手
 
@@ -53,7 +54,8 @@ void wait_demo(void) {
   或 `mr_waitable_cancel_all()`。
 - **事件位图与电平/边沿触发**：`mr_wait_event_t` 为 32 位掩码：`MR_WAIT_IN`
   (`1U<<28`)、`MR_WAIT_OUT` (`1U<<29`)、`MR_WAIT_ERR` (`1U<<30`)、`MR_WAIT_EDGE`
-  (`1U<<31`)，低 28 位（`MR_WAIT_EVENT_MASK`）供用户自定义。`raise` 入口会先清除
+  (`1U<<31`)，低 28 位（`MR_WAIT_EVENT_MASK`）供用户自定义（`MR_WAIT_TYPE_MASK` 为高
+  4 位标志掩码）。`raise` 入口会先清除
   `MR_WAIT_EDGE`：
     - **电平触发**（未设 `MR_WAIT_EDGE`）：只要 `waiter->event & event != 0` 即触发。
     - **边沿触发**（设置 `MR_WAIT_EDGE`）：仅当 `event & (~waiter->last)` 与

@@ -279,7 +279,7 @@ MR_INLINE void mr_driver_clazz_init(mr_driver_clazz_t *dclazz, const char *name,
 #define MR_DRIVER_INSTALL(_name, _dclazz, _type, _data, _priv, _ops, _level)   \
     MR_DRIVER_DEFINE(_name, _dclazz, _type, _data, _priv, _ops);               \
     MR_USED const mr_driver_entry_t MR_CAT(__mr_driver_entry_, _name)          \
-        MR_SECTION_ALIGN("mr_driver." _level)                                  \
+        MR_SECTION_SORT("mr_driver", _level)                                   \
         = {.name = MR_STR(_name), .drv = MR_DRIVER_FIND(_name)}
 
 /**

@@ -17,6 +17,10 @@ backend 实现。
 |---------------------|------|--------|-------------------------------------------|
 | `MR_USE_DRIVER_I2C` | bool | n      | 启用 I2C 控制器驱动，依赖 `MR_USE_DRIVER` |
 
+> 内置软件模拟后端：`compatible = "i2c_gpio"`（需同时启用 `MR_USE_DRIVER_GPIO`），在
+> HardTree 节点提供 `scl`、`sda` 引脚与可选 `stretch_timeout_us` 属性即可实例化为标准
+> I2C Master。
+
 ## 快速上手
 
 配置为主机模式并执行一次“写寄存器地址 + 读数据”复合传输：

@@ -55,7 +55,8 @@ static int rootfs_demo(void) {
   `mr_fs_mknod(path, type, priv)` 支持创建 `MR_INODE_REG`/`DIR`/`CHR`/`BLK`/
   `FIFO` 任意类型节点并原样保存 `priv` 指针。RootFS 仅借用 `priv`
   而不负责其释放或并发保护，指针生命周期由调用者管理。
-- **不支持普通文件自动创建**：当目标不存在时，`mr_fs_open(..., MR_O_CREAT)` 会调用后端
+- **不支持普通文件自动创建**：当目标不存在时，
+  `mr_fs_open(&file, path, MR_O_CREAT | ...)` 会调用后端
   `create(..., MR_INODE_REG, ...)`，因 RootFS 的 `create` 仅允许目录而返回
   `-MR_ENOSYS`。
 - **无数据回调**：RootFS 不实现 `fops` 与 `truncate`。在通过 VFS

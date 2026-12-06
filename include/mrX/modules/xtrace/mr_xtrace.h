@@ -25,6 +25,13 @@ extern "C" {
  */
 
 #if defined(MR_USE_MODULE_XTRACE)
+/* XTrace task information type */
+typedef struct mr_xtrace_task_info {
+    mr_uintptr_t id;
+    const char *name;
+    mr_uint32_t prio;
+} mr_xtrace_task_info_t;
+
 /* XTrace operations type */
 typedef struct mr_xtrace_ops {
     void (*emit)(void *priv, const mr_trace_event_t *event);
@@ -33,6 +40,12 @@ typedef struct mr_xtrace_ops {
     void (*start)(void *priv);
     void (*stop)(void *priv);
     void (*flush)(void *priv);
+    void (*task_info)(void *priv, mr_uint64_t timestamp,
+                      const mr_xtrace_task_info_t *info);
+    void (*task_switch)(void *priv, mr_uint64_t timestamp, mr_uintptr_t id);
+    void (*isr_enter)(void *priv, mr_uint64_t timestamp, mr_uint32_t irqn);
+    void (*isr_exit)(void *priv, mr_uint64_t timestamp);
+    void (*idle)(void *priv, mr_uint64_t timestamp);
 } mr_xtrace_ops_t;
 
 /* XTrace object type */
@@ -120,6 +133,39 @@ mr_bool_t mr_xtrace_is_running(void);
  * @param event The trace event.
  */
 void mr_xtrace_emit(const mr_trace_event_t *event);
+
+/**
+ * @brief This function emits task metadata information.
+ *
+ * @param info The task information.
+ * @note Ignored when xtrace is not running; re-emit existing tasks after
+ * mr_xtrace_start() for late-attached traces.
+ */
+void mr_xtrace_task_info(const mr_xtrace_task_info_t *info);
+
+/**
+ * @brief This function emits a task switch-in event.
+ *
+ * @param id The task identifier (e.g. task handle or TCB address).
+ */
+void mr_xtrace_task_switch(mr_uintptr_t id);
+
+/**
+ * @brief This function emits an interrupt entry event.
+ *
+ * @param irqn The interrupt number.
+ */
+void mr_xtrace_isr_enter(mr_uint32_t irqn);
+
+/**
+ * @brief This function emits an interrupt exit event.
+ */
+void mr_xtrace_isr_exit(void);
+
+/**
+ * @brief This function emits an idle state event.
+ */
+void mr_xtrace_idle(void);
 
 /**
  * @brief This function flushes pending xtrace data into the FIFO.

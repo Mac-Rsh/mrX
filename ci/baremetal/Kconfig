@@ -1,0 +1,13 @@
+# CI-only platform capabilities for the freestanding stub.
+rsource "../../Kconfig"
+
+config MR_USE_PLATFORM
+    def_bool n
+
+config MR_USE_DCACHE
+    bool "Compile data-cache interface against CI stub"
+    default n
+
+config MR_USE_ICACHE
+    bool "Compile instruction-cache interface against CI stub"
+    default n

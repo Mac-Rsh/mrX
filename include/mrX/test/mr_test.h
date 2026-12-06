@@ -189,7 +189,7 @@ typedef struct mr_testcase {
                        _name)(MR_UNUSED volatile mr_uint32_t * __test_status)
 #define __MR_TEST_EXPORT(_suite, _name, _entry, _level)                        \
     MR_USED const mr_testcase_t MR_CAT(__mr_testcase_, _suite, _, _name)       \
-        MR_SECTION_ALIGN("mr_testcase." _level)                                \
+        MR_SECTION_SORT("mr_testcase", _level)                                 \
         = {.suite = MR_STR(_suite), .name = MR_STR(_name), .entry = (_entry)}
 
 /**

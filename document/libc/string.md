@@ -47,9 +47,10 @@ void example(void) {
 - **无符号比较与边界语义**：`mr_memcmp`、`mr_strcmp` 与 `mr_strncmp` 均按无符号字节序比较（
   `0x80 > 0x7F`）。`mr_strncpy` 最多拷贝 `size` 字节，源串较短时剩余空间补 `\0`
   ，源串达到或超过 `size` 时 **不追加 `\0`**。`mr_strchr` 的搜索范围包含结尾 `\0`。
-- **`mr_strerror` 取值**：内置错误表仅识别 `0` 及正的 `MR_E*` 常量（如 `MR_ENOMEM`
-  ），未知码返回 `"Unknown error"`；若某 API 返回 `-MR_ENOMEM`
-  ，传入前需取反。返回指针指向静态只读字符串，无需释放。
+- **`mr_strerror` 取值**：内置错误表识别 `0` 及正/负 `MR_E*`
+  常量（内部会自动对负数取反，因此可直接传入
+  `-MR_ENOMEM`），未知码返回 `"Unknown error"`；若启用 `MR_USE_STRING_STD` 使用标准库
+  `strerror()`，则需传入正数错误码。返回指针指向静态只读字符串，无需释放。
 - **`MR_USE_STRING_SAFE` 空指针保护**：仅对 `MR_USE_STRING` 生效。开启后传入
   `MR_NULL` 不会解引用崩溃：拷贝/查找类（`memcpy`/`memmove`/`memset`/`memccpy`/
   `memchr`/`strcpy`/`strchr`）返回 `MR_NULL`（`strncpy` 原样返回 `dst`），长度类（

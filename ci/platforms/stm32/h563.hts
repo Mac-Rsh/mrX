@@ -1,0 +1,68 @@
+/dts-v1/;
+/ {
+    gpio_a: gpio-a {
+        compatible = "st,stm32-gpio";
+        st,gpiox = GPIOA;
+        st,clken = board_gpioa_clock_enable;
+    };
+    gpio_b: gpio-b {
+        compatible = "st,stm32-gpio";
+        st,gpiox = GPIOB;
+        st,clken = board_gpiob_clock_enable;
+    };
+    gpio_c: gpio-c {
+        compatible = "st,stm32-gpio";
+        st,gpiox = GPIOC;
+        st,clken = board_gpioc_clock_enable;
+    };
+    dma1: dma-1 {
+        compatible = "st,stm32-dma";
+        st,gpdmax = GPDMA1;
+        st,clken = board_dma1_clock_enable;
+        st,requests = <GPDMA1_REQUEST_USART2_RX>, <GPDMA1_REQUEST_USART2_TX>;
+        st,irq-handler-0 = GPDMA1_Channel0_IRQHandler;
+        st,irq-handler-1 = GPDMA1_Channel1_IRQHandler;
+    };
+    uart-2 {
+        compatible = "st,stm32-uart";
+        st,uartx = USART2;
+        st,clken = board_usart2_clock_enable;
+        st,tx = <&gpio_a 2>;
+        st,rx = <&gpio_a 3>;
+        st,tx-af = <7>;
+        st,rx-af = <7>;
+        st,rx-dma = <&dma1 0>;
+        st,tx-dma = <&dma1 1>;
+        st,irqn = USART2_IRQn;
+        st,irq-handler = USART2_IRQHandler;
+    };
+    spi-1 {
+        compatible = "st,stm32-spi";
+        st,spix = SPI1;
+        st,clken = board_spi1_clock_enable;
+        st,sck = <&gpio_a 5>;
+        st,mosi = <&gpio_a 7>;
+        st,miso = <&gpio_a 6>;
+        st,sck-af = <5>;
+        st,mosi-af = <5>;
+        st,miso-af = <5>;
+        st,cs = <&gpio_a 4>;
+        st,irqn = SPI1_IRQn;
+        st,irq-handler = SPI1_IRQHandler;
+    };
+    flash {
+        compatible = "st,stm32-flash";
+    };
+    ethernet {
+        compatible = "st,stm32-eth";
+        mac = [02 00 00 00 00 01];
+        st,ethx = ETH;
+        st,clken = board_eth_clock_enable;
+        st,phy-address = <0>;
+        st,pins = <&gpio_a 1 11>, <&gpio_b 11 11>, <&gpio_c 1 11>;
+        st,irqn = ETH_IRQn;
+        st,irq-handler = ETH_IRQHandler;
+        st,irq-priority = <5>;
+        st,dma-region = <0x20000000 0x4000>;
+    };
+};

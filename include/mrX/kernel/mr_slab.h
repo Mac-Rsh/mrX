@@ -114,27 +114,9 @@ void mr_slab_free(mr_slab_t *slab, void *mem);
  *
  * @param slab The slab.
  * @param mem The memory.
- * @return The memory index.
+ * @return The memory index, or -1 if invalid or not representable as int.
  */
-MR_INLINE int mr_slab_ptr2index(mr_slab_t *slab, void *mem) {
-    mr_uint32_t off;
-
-    /* Check parameter */
-    if ((mem >= (void *)(slab->buf + (slab->num * slab->size)))
-        || (mem < (void *)slab->buf)) {
-        return -1;
-    }
-
-    /* Get memory offset */
-    off = (mr_uint32_t)((mr_uint8_t *)mem - slab->buf);
-    if ((off % slab->size) != 0U) {
-        /* Memory is not an object start */
-        return -1;
-    }
-
-    /* Return memory index */
-    return (int)(off / slab->size);
-}
+int mr_slab_ptr2index(mr_slab_t *slab, void *mem);
 
 /**
  * @brief This function converts a memory index to a memory pointer.
@@ -143,15 +125,7 @@ MR_INLINE int mr_slab_ptr2index(mr_slab_t *slab, void *mem) {
  * @param index The memory index.
  * @return The memory pointer.
  */
-MR_INLINE void *mr_slab_index2ptr(mr_slab_t *slab, int index) {
-    /* Check parameter */
-    if ((index < 0) || (index >= (int)slab->num)) {
-        return MR_NULL;
-    }
-
-    /* Return memory */
-    return slab->buf + ((mr_uint32_t)index * slab->size);
-}
+void *mr_slab_index2ptr(mr_slab_t *slab, int index);
 
 /** @} */
 

@@ -26,7 +26,9 @@ typedef struct test_spi_context {
 
 static mr_err_t test_spi_configure(const mr_driver_t *drv, mr_uint32_t cs,
                                    const mr_spi_config_t *config) {
-    test_spi_context_t *ctx = MR_DRIVER_PRIV(drv);
+    test_spi_context_t *ctx;
+
+    ctx = MR_DRIVER_PRIV(drv);
 
     ctx->cs = cs;
     if (ctx->error == 0) {
@@ -37,7 +39,9 @@ static mr_err_t test_spi_configure(const mr_driver_t *drv, mr_uint32_t cs,
 
 static mr_err_t test_spi_configuration(const mr_driver_t *drv, mr_uint32_t cs,
                                        mr_spi_config_t *config) {
-    test_spi_context_t *ctx = MR_DRIVER_PRIV(drv);
+    test_spi_context_t *ctx;
+
+    ctx = MR_DRIVER_PRIV(drv);
 
     ctx->cs = cs;
     *config = ctx->config;
@@ -46,7 +50,9 @@ static mr_err_t test_spi_configuration(const mr_driver_t *drv, mr_uint32_t cs,
 
 static mr_ssize_t test_spi_transfer(const mr_driver_t *drv, mr_uint32_t cs,
                                     const mr_spi_msg_t *msgs, mr_size_t num) {
-    test_spi_context_t *ctx = MR_DRIVER_PRIV(drv);
+    test_spi_context_t *ctx;
+
+    ctx = MR_DRIVER_PRIV(drv);
 
     ctx->cs = cs;
     ctx->msgs = msgs;
@@ -58,7 +64,9 @@ static mr_ssize_t test_spi_transfer(const mr_driver_t *drv, mr_uint32_t cs,
 static mr_err_t test_spi_stream_start(const mr_driver_t *drv, mr_uint32_t cs,
                                       const mr_spi_msg_t *msg,
                                       const mr_spi_stream_config_t *config) {
-    test_spi_context_t *ctx = MR_DRIVER_PRIV(drv);
+    test_spi_context_t *ctx;
+
+    ctx = MR_DRIVER_PRIV(drv);
 
     ctx->cs = cs;
     ctx->msgs = msg;
@@ -68,7 +76,9 @@ static mr_err_t test_spi_stream_start(const mr_driver_t *drv, mr_uint32_t cs,
 }
 
 static mr_err_t test_spi_stream_stop(const mr_driver_t *drv) {
-    test_spi_context_t *ctx = MR_DRIVER_PRIV(drv);
+    test_spi_context_t *ctx;
+
+    ctx = MR_DRIVER_PRIV(drv);
 
     if (ctx->error == 0) {
         ctx->busy = MR_FALSE;
@@ -78,7 +88,9 @@ static mr_err_t test_spi_stream_stop(const mr_driver_t *drv) {
 
 static mr_err_t test_spi_stream_is_busy(const mr_driver_t *drv,
                                         mr_bool_t *busy) {
-    test_spi_context_t *ctx = MR_DRIVER_PRIV(drv);
+    test_spi_context_t *ctx;
+
+    ctx = MR_DRIVER_PRIV(drv);
 
     *busy = ctx->busy;
     return 0;
@@ -101,7 +113,9 @@ static mr_err_t test_spi_tx_stream_offset(const mr_driver_t *drv,
 
 static mr_ssize_t test_spi_slave_read(const mr_driver_t *drv, mr_uint32_t cs,
                                       void *buf, mr_size_t size) {
-    test_spi_context_t *ctx = MR_DRIVER_PRIV(drv);
+    test_spi_context_t *ctx;
+
+    ctx = MR_DRIVER_PRIV(drv);
 
     ctx->cs = cs;
     ctx->count = size;
@@ -111,7 +125,9 @@ static mr_ssize_t test_spi_slave_read(const mr_driver_t *drv, mr_uint32_t cs,
 
 static mr_ssize_t test_spi_slave_write(const mr_driver_t *drv, mr_uint32_t cs,
                                        const void *buf, mr_size_t size) {
-    test_spi_context_t *ctx = MR_DRIVER_PRIV(drv);
+    test_spi_context_t *ctx;
+
+    ctx = MR_DRIVER_PRIV(drv);
 
     ctx->cs = cs;
     ctx->buf = buf;
@@ -121,7 +137,9 @@ static mr_ssize_t test_spi_slave_write(const mr_driver_t *drv, mr_uint32_t cs,
 
 static mr_err_t test_spi_event_control(const mr_driver_t *drv, mr_uint32_t cs,
                                        mr_uint32_t events, mr_bool_t enable) {
-    test_spi_context_t *ctx = MR_DRIVER_PRIV(drv);
+    test_spi_context_t *ctx;
+
+    ctx = MR_DRIVER_PRIV(drv);
 
     ctx->cs = cs;
     ctx->events = events;
@@ -131,8 +149,11 @@ static mr_err_t test_spi_event_control(const mr_driver_t *drv, mr_uint32_t cs,
 
 static void test_spi_waiter(mr_waiter_t *waiter, void *param,
                             mr_wait_event_t event, const void *data) {
-    const mr_spi_event_data_t *payload = data;
-    test_spi_context_t *ctx = param;
+    const mr_spi_event_data_t *payload;
+    test_spi_context_t *ctx;
+
+    payload = data;
+    ctx = param;
 
     MR_IGNORE(waiter);
     ctx->count++;
@@ -171,6 +192,7 @@ MR_TEST(spi, configuration_and_transfer) {
     mr_spi_data_t data;
     mr_driver_t drv;
 
+    /* Init test data */
     ctx = (test_spi_context_t){0};
     msgs[0] = (mr_spi_msg_t){.tx_buf = "ab", .tx_len = 2U};
     msgs[1] = (mr_spi_msg_t){.tx_buf = "c", .tx_len = 1U};
@@ -184,8 +206,11 @@ MR_TEST(spi, configuration_and_transfer) {
     saved = (mr_spi_config_t){0};
     MR_TEST_ASSERT_EQ_INT(
         mr_spi_init(&drv, &data, &ctx, (mr_spi_ops_t *)&__test_spi_ops), 0);
+
+    /* Setup driver */
     MR_TEST_ASSERT_EQ_INT(mr_driver_setup(&drv), 0);
 
+    /* Configure SPI */
     MR_TEST_EXPECT_EQ_INT(mr_spi_configure(&drv, 3U, &config), 0);
     MR_TEST_EXPECT_EQ_UINT(ctx.cs, 3U);
     MR_TEST_EXPECT_EQ_INT(mr_spi_configuration(&drv, 7U, &saved), 0);
@@ -196,6 +221,7 @@ MR_TEST(spi, configuration_and_transfer) {
     MR_TEST_EXPECT_EQ_UINT(saved.bit_order, MR_SPI_BIT_ORDER_LSB);
     MR_TEST_EXPECT_EQ_UINT(saved.role, MR_SPI_ROLE_MASTER);
 
+    /* Transfer SPI */
     MR_TEST_EXPECT_EQ_INT(mr_spi_transfer(&drv, 3U, msgs, 2U), 1);
     MR_TEST_EXPECT_EQ_PTR(ctx.msgs, msgs);
     MR_TEST_EXPECT_EQ_UINT(ctx.count, 2U);
@@ -203,9 +229,12 @@ MR_TEST(spi, configuration_and_transfer) {
     MR_TEST_EXPECT_EQ_INT(mr_spi_transfer(&drv, 7U, MR_NULL, 0U), 0);
     MR_TEST_EXPECT_EQ_UINT(ctx.cs, 3U);
     ctx.error = -MR_EIO;
+
+    /* Transfer SPI data */
     MR_TEST_EXPECT_EQ_INT(mr_spi_transfer(&drv, 3U, msgs, 2U), -MR_EIO);
     MR_TEST_EXPECT_EQ_INT(mr_spi_configure(&drv, 3U, &config), -MR_EIO);
 
+    /* Delete SPI */
     MR_TEST_EXPECT_EQ_INT(mr_spi_del(&drv), 0);
 }
 
@@ -219,6 +248,7 @@ MR_TEST(spi, slave_events_and_references) {
     mr_driver_t *drv;
     mr_err_t ret;
 
+    /* Init test data */
     ctx = (test_spi_context_t){0};
     bytes[0] = 0;
     bytes[1] = 0;
@@ -230,6 +260,8 @@ MR_TEST(spi, slave_events_and_references) {
         mr_free(data);
         MR_TEST_ASSERT_NE_PTR(drv, MR_NULL);
     }
+
+    /* Setup driver */
     ret = mr_driver_setup(drv);
     MR_TEST_EXPECT_EQ_INT(ret, 0);
     if (ret != 0) {
@@ -237,6 +269,7 @@ MR_TEST(spi, slave_events_and_references) {
     }
     spec = (mr_ht_spi_spec_t){.drv = drv, .cs = 5U};
 
+    /* Read SPI slave */
     MR_TEST_EXPECT_EQ_INT(mr_ht_spi_slave_read(&spec, bytes, sizeof(bytes)), 1);
     MR_TEST_EXPECT_EQ_UINT(bytes[0], 0xa5U);
     MR_TEST_EXPECT_EQ_UINT(ctx.cs, 5U);
@@ -247,10 +280,13 @@ MR_TEST(spi, slave_events_and_references) {
                           2);
     MR_TEST_EXPECT_EQ_PTR(ctx.buf, bytes);
     ctx.error = -MR_EBUSY;
+
+    /* Write SPI slave */
     MR_TEST_EXPECT_EQ_INT(mr_spi_slave_write(drv, 6U, MR_NULL, 0U), 0);
     MR_TEST_EXPECT_EQ_INT(mr_spi_slave_write(drv, 6U, bytes, 1U), -MR_EBUSY);
     ctx.error = 0;
 
+    /* Init waiter */
     ctx.count = 0;
     ret = mr_waiter_init(&waiter, test_spi_waiter, &ctx, MR_SPI_WAIT_RX_READY);
     MR_TEST_EXPECT_EQ_INT(ret, 0);
@@ -277,10 +313,11 @@ MR_TEST(spi, slave_events_and_references) {
     MR_TEST_EXPECT_EQ_INT(ctx.event_enabled, MR_FALSE);
     MR_TEST_EXPECT_EQ_INT(mr_waiter_del(&waiter), 0);
 
+    /* Check slave events and references */
     MR_TEST_EXPECT_EQ_PTR(mr_spi_get(drv), drv);
     MR_TEST_EXPECT_EQ_INT(mr_spi_put(drv), MR_FALSE);
-
 _exit:
+    /* Delete SPI */
     MR_TEST_EXPECT_EQ_INT(mr_spi_del(drv), 0);
 }
 
@@ -293,6 +330,7 @@ MR_TEST(spi, optional_operations) {
 #endif /* defined(MR_USE_DRIVER_SPI_STREAM) */
     mr_driver_t *drv, *registered;
 
+    /* Find driver */
     drv = MR_DRIVER_FIND(test_spi_defined);
     MR_TEST_EXPECT_EQ_PTR(mr_driver_find("test_spi_defined"), MR_NULL);
     registered = mr_driver_find("test_spi_installed");
@@ -301,6 +339,7 @@ MR_TEST(spi, optional_operations) {
     MR_TEST_EXPECT_EQ_INT(mr_driver_is_ready(registered), MR_FALSE);
     MR_TEST_EXPECT_EQ_INT(mr_spi_put(registered), MR_FALSE);
 
+    /* Setup driver */
     MR_TEST_ASSERT_EQ_INT(mr_driver_setup(drv), 0);
     MR_TEST_EXPECT_EQ_INT(mr_spi_transfer(drv, 0U, MR_NULL, 0U), -MR_ENOSYS);
     MR_TEST_EXPECT_EQ_INT(mr_spi_slave_read(drv, 0U, MR_NULL, 0U), -MR_ENOSYS);
@@ -310,6 +349,7 @@ MR_TEST(spi, optional_operations) {
     MR_TEST_EXPECT_EQ_INT(mr_spi_event_disable(drv, 0U, MR_SPI_WAIT_SELECT),
                           -MR_ENOSYS);
 #if defined(MR_USE_DRIVER_SPI_STREAM)
+    /* Init test data */
     config = (mr_spi_stream_config_t){0};
     msg = (mr_spi_msg_t){0};
     MR_TEST_EXPECT_EQ_INT(mr_spi_stream_start(drv, 0U, &msg, &config),
@@ -333,6 +373,7 @@ MR_TEST(spi, stream_dispatch) {
     mr_driver_t drv;
     mr_bool_t busy;
 
+    /* Init test data */
     ctx = (test_spi_context_t){0};
     config = (mr_spi_stream_config_t){.circular = MR_TRUE};
     msg = (mr_spi_msg_t){.tx_buf = "ab", .tx_len = 2U};
@@ -340,6 +381,8 @@ MR_TEST(spi, stream_dispatch) {
     offset = 0U;
     MR_TEST_ASSERT_EQ_INT(
         mr_spi_init(&drv, &data, &ctx, (mr_spi_ops_t *)&__test_spi_ops), 0);
+
+    /* Setup driver */
     MR_TEST_ASSERT_EQ_INT(mr_driver_setup(&drv), 0);
     spec = (mr_ht_spi_spec_t){.drv = &drv, .cs = 5U};
     MR_TEST_EXPECT_EQ_INT(mr_ht_spi_stream_start(&spec, &msg, &config), 0);
@@ -359,11 +402,13 @@ MR_TEST(spi, stream_dispatch) {
     MR_TEST_EXPECT_EQ_INT(mr_ht_spi_stream_stop(&spec), 0);
     MR_TEST_EXPECT_EQ_INT(mr_ht_spi_stream_is_busy(&spec, &busy), 0);
     MR_TEST_EXPECT_EQ_INT(busy, MR_FALSE);
+
+    /* Delete SPI driver */
     MR_TEST_EXPECT_EQ_INT(mr_spi_del(&drv), 0);
 }
 #endif /* defined(MR_USE_DRIVER_SPI_STREAM) */
 
-#define MR_HT_COMPAT test_driver_spi
+#define MR_HT_COMPAT                    test_driver_spi
 #if MR_HT_HAS_DRIVER()
 static test_spi_context_t __test_spi_hardtree_ctx;
 
@@ -379,6 +424,7 @@ MR_TEST(spi, hardtree_specifications) {
     mr_ht_spi_spec_t spec;
     mr_spi_msg_t msgs[2];
 
+    /* Init test data */
     __test_spi_hardtree_ctx = (test_spi_context_t){0};
     spec = (mr_ht_spi_spec_t)MR_HT_SPI_SPEC(0, specs);
     config = (mr_spi_config_t){.clock_rate = 1000000U, .data_bits = 8U};
@@ -391,6 +437,8 @@ MR_TEST(spi, hardtree_specifications) {
     MR_TEST_EXPECT_EQ_UINT(spec.cs, 3U);
     MR_TEST_EXPECT_EQ_UINT(__test_spi_specs[0].cs, 3U);
     MR_TEST_EXPECT_EQ_UINT(__test_spi_specs[1].cs, 7U);
+
+    /* Setup driver */
     MR_TEST_ASSERT_EQ_INT(mr_driver_setup(spec.drv), 0);
     MR_TEST_EXPECT_EQ_INT(mr_ht_spi_configure(&spec, &config), 0);
     MR_TEST_EXPECT_EQ_UINT(__test_spi_hardtree_ctx.cs, 3U);
@@ -401,9 +449,10 @@ MR_TEST(spi, hardtree_specifications) {
     MR_TEST_EXPECT_EQ_INT(mr_ht_spi_transfer(&spec, msgs, MR_ARRAY_SIZE(msgs)),
                           1);
     MR_TEST_EXPECT_EQ_UINT(__test_spi_hardtree_ctx.cs, 3U);
+
+    /* Shut down driver */
     MR_TEST_EXPECT_EQ_INT(mr_driver_shutdown(spec.drv), 0);
 }
 #endif /* MR_HT_HAS_DRIVER() */
 #undef MR_HT_COMPAT
-
 #endif /* defined(MR_USE_TEST) && defined(MR_USE_DRIVER_SPI) */

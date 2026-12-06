@@ -14,7 +14,7 @@ Git 等版本控制下。
   `include/` 加入工程文件组**，也不要加入 `arch/` 和 `scripts/`。
 - 头文件搜索路径在 MDK 的 **Options for Target → C/C++ → Include Paths** 中手动配置为
   `mrX/include`（不是 `mrX/include/mrX`，因为源码使用 `#include <mrX/...>`）。
-- 注册段（`initcall`、`driver`、`rpc`、`testcase`）在 MDK 下无需配置 scatter 文件或
+- 注册段（`initcall`、`driver`、`xrpc`、`testcase`）在 MDK 下无需配置 scatter 文件或
   `--keep`：注册条目带 `used` 属性，armlink 默认按段名字典序连续放置同类只读段，
   `initcall.c` 自身通过首尾哨兵符号定界。 **不要对 MDK 工程执行 `sections`
   命令**。
@@ -66,12 +66,12 @@ python ./scripts/cli.py mdk rename -p app.uvprojx -n demo
 当工程发生实际变更时，命令以 UTF-8 格式写回 XML 并输出 `Build: <project>`
 ；若请求未引起任何变化，工程文件不会被重写。
 
-| 常见现象                       | 排查方式                                                                       |
-|--------------------------------|--------------------------------------------------------------------------------|
-| `Unsupported MDK project file` | 确认工程文件后缀为 `.uvprojx` 或 `.uvproj`，且 XML 中包含 `Targets/Target`     |
-| `Multiple targets found`       | 多 Target 工程必须通过 `-t <TargetName>` 指定目标                              |
-| `Missing source path`          | `add`、`del`、`sync` 动作均需提供 `-s`                                         |
-| 自动分组漏掉顶层文件           | 自动分组只扫描首层可见子目录；含顶层文件时请传入 `-g`                          |
-| 出现 `Skip` 提示               | 目标路径已在工程中（`add`）或未在工程中登记（`del`），属于正常去重/保护        |
-| 删除后分组消失                 | 默认自动清理空组，如需保留请加上 `--keep-empty-groups`                         |
-| `rename` 失败                  | 检查新 Target 名是否与其他 Target 冲突，或目标 `.uvprojx`/`.uvoptx` 是否已存在 |
+| 常见现象                                    | 排查方式                                                                       |
+|---------------------------------------------|--------------------------------------------------------------------------------|
+| `Unsupported MDK project file`              | 确认工程文件后缀为 `.uvprojx` 或 `.uvproj`，且 XML 中包含 `Targets/Target`     |
+| `Multiple targets found`                    | 多 Target 工程必须通过 `-t <TargetName>` 指定目标                              |
+| `` `--source` is required for `...` mode `` | `add`、`del`、`sync` 动作均需提供 `-s` / `--source`                            |
+| 自动分组漏掉顶层文件                        | 自动分组只扫描首层可见子目录；含顶层文件时请传入 `-g`                          |
+| 出现 `Skip` 提示                            | 目标路径已在工程中（`add`）或未在工程中登记（`del`），属于正常去重/保护        |
+| 删除后分组消失                              | 默认自动清理空组，如需保留请加上 `--keep-empty-groups`                         |
+| `rename` 失败                               | 检查新 Target 名是否与其他 Target 冲突，或目标 `.uvprojx`/`.uvoptx` 是否已存在 |

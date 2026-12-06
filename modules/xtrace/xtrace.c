@@ -79,98 +79,7 @@ static mr_xtrace_sysinfo_t __xtrace_sysinfo = {
     .anchor_addr = 0U,
 };
 
-void mr_xtrace_sysinfo_set(const mr_xtrace_sysinfo_t *info) {
-    int mask;
-
-    /* Check parameter */
-    if (!info) {
-        return;
-    }
-
-    /* Lock */
-    mask = mr_spinlock_lock_irqsave(&__xtrace_lock);
-
-    /* Merge supplied fields */
-    if (info->app_name && (info->app_name[0] != '\0')) {
-        __xtrace_sysinfo.app_name = info->app_name;
-    }
-    if (info->os_name && (info->os_name[0] != '\0')) {
-        __xtrace_sysinfo.os_name = info->os_name;
-    }
-    if (info->device_name && (info->device_name[0] != '\0')) {
-        __xtrace_sysinfo.device_name = info->device_name;
-    }
-    if (info->core_name && (info->core_name[0] != '\0')) {
-        __xtrace_sysinfo.core_name = info->core_name;
-    }
-    if (info->ts_freq != 0U) {
-        __xtrace_sysinfo.ts_freq = info->ts_freq;
-    }
-    if (info->cpu_freq != 0U) {
-        __xtrace_sysinfo.cpu_freq = info->cpu_freq;
-    }
-    if (info->ram_base != 0U) {
-        __xtrace_sysinfo.ram_base = info->ram_base;
-    }
-    if (info->anchor_addr != 0U) {
-        __xtrace_sysinfo.anchor_addr = info->anchor_addr;
-    }
-
-    /* Unlock */
-    mr_spinlock_unlock_irqrestore(&__xtrace_lock, mask);
-}
-
-void mr_xtrace_sysinfo_get(mr_xtrace_sysinfo_t *info) {
-    int mask;
-
-    /* Check parameter */
-    if (!info) {
-        return;
-    }
-
-    /* Lock */
-    mask = mr_spinlock_lock_irqsave(&__xtrace_lock);
-
-    /* Snapshot system information */
-    *info = __xtrace_sysinfo;
-
-    /* Unlock */
-    mr_spinlock_unlock_irqrestore(&__xtrace_lock, mask);
-
-    /* Fill in derived defaults */
-    if (info->cpu_freq == 0U) {
-        info->cpu_freq = info->ts_freq;
-    }
-    if (info->anchor_addr == 0U) {
-        info->anchor_addr = (mr_uintptr_t)&mr_xtrace_init;
-    }
-}
-
-mr_uint32_t mr_xtrace_timestamp_freq(void) {
-    mr_uint32_t freq;
-    int mask;
-
-    /* Lock */
-    mask = mr_spinlock_lock_irqsave(&__xtrace_lock);
-
-    /* Get timestamp frequency */
-    freq = __xtrace_sysinfo.ts_freq;
-
-    /* Unlock */
-    mr_spinlock_unlock_irqrestore(&__xtrace_lock, mask);
-    return freq;
-}
-
-mr_uint32_t mr_xtrace_dropped_count(void) {
-    /* Get dropped count */
-    return (mr_uint32_t)mr_atomic_load(&__xtrace_dropped);
-}
-
-void mr_xtrace_dropped_inc(void) {
-    mr_atomic_fetch_add(&__xtrace_dropped, 1);
-}
-
-static mr_xtrace_t *xtrace_get_locked(void) {
+static mr_xtrace_t *xtrace_proto_get(void) {
     mr_xtrace_t *xtrace;
 
     /* Get active protocol reference */
@@ -181,7 +90,7 @@ static mr_xtrace_t *xtrace_get_locked(void) {
     return MR_NULL;
 }
 
-static mr_xtrace_output_t *xtrace_output_get_locked(void) {
+static mr_xtrace_output_t *xtrace_output_get(void) {
     mr_xtrace_output_t *output;
 
     /* Get active output reference */
@@ -200,7 +109,7 @@ static void xtrace_notify(void) {
     mask = mr_spinlock_lock_irqsave(&__xtrace_lock);
 
     /* Get active output reference */
-    output = xtrace_output_get_locked();
+    output = xtrace_output_get();
 
     /* Unlock */
     mr_spinlock_unlock_irqrestore(&__xtrace_lock, mask);
@@ -226,6 +135,285 @@ static void xtrace_dispatch_notify(void) {
     if (mr_atomic_compare_exchange(&__xtrace_notify_pending, &expected, 0)) {
         xtrace_notify();
     }
+}
+
+void mr_xtrace_start(void) {
+    mr_xtrace_t *proto;
+    int mask;
+
+    /* Lock */
+    mask = mr_spinlock_lock_irqsave(&__xtrace_lock);
+
+    /* Check whether xtrace is already running */
+    if (__xtrace_running) {
+        /* Unlock */
+        mr_spinlock_unlock_irqrestore(&__xtrace_lock, mask);
+        return;
+    }
+
+    /* Set running and get protocol reference */
+    __xtrace_running = MR_TRUE;
+    proto = xtrace_proto_get();
+
+    /* Unlock */
+    mr_spinlock_unlock_irqrestore(&__xtrace_lock, mask);
+
+    /* Call protocol start */
+    if (proto) {
+        if (proto->ops->start) {
+            proto->ops->start(proto->priv);
+        }
+        mr_object_put(&proto->parent);
+    }
+
+    /* Dispatch deferred notification outside locks */
+    xtrace_dispatch_notify();
+}
+
+void mr_xtrace_stop(void) {
+    mr_xtrace_t *proto;
+    int mask;
+
+    /* Lock */
+    mask = mr_spinlock_lock_irqsave(&__xtrace_lock);
+
+    /* Check whether xtrace is already stopped */
+    if (!__xtrace_running) {
+        /* Unlock */
+        mr_spinlock_unlock_irqrestore(&__xtrace_lock, mask);
+        return;
+    }
+
+    /* Clear running and get protocol reference */
+    __xtrace_running = MR_FALSE;
+    proto = xtrace_proto_get();
+
+    /* Unlock */
+    mr_spinlock_unlock_irqrestore(&__xtrace_lock, mask);
+
+    /* Stop protocol and flush staging data into FIFO (non-blocking) */
+    if (proto) {
+        if (proto->ops->stop) {
+            proto->ops->stop(proto->priv);
+        }
+        mr_object_put(&proto->parent);
+    }
+
+    /* Notify output if any bytes remain in FIFO */
+    if (!mr_fifo_is_empty(&__xtrace_fifo)) {
+        mr_atomic_store(&__xtrace_notify_armed, 0);
+        mr_atomic_store(&__xtrace_notify_pending, 0);
+        xtrace_notify();
+    }
+}
+
+mr_bool_t mr_xtrace_is_running(void) {
+    mr_bool_t running;
+    int mask;
+
+    /* Lock */
+    mask = mr_spinlock_lock_irqsave(&__xtrace_lock);
+
+    /* Get running state */
+    running = __xtrace_running;
+
+    /* Unlock */
+    mr_spinlock_unlock_irqrestore(&__xtrace_lock, mask);
+    return running;
+}
+
+static mr_uint64_t xtrace_timestamp(void) {
+#if defined(MR_USE_CLOCK_HIRES)
+    return (mr_uint64_t)mr_clock_hires_tick();
+#else
+    return (mr_uint64_t)mr_clock_tick();
+#endif /* defined(MR_USE_CLOCK_HIRES) */
+}
+
+static mr_xtrace_t *xtrace_acquire_active_proto(void) {
+    mr_xtrace_t *proto;
+    int mask;
+
+    /* Lock */
+    mask = mr_spinlock_lock_irqsave(&__xtrace_lock);
+
+    /* Check running state and notify reentry guard */
+    if ((!__xtrace_running) || (mr_atomic_load(&__xtrace_in_notify) != 0)) {
+        /* Unlock */
+        mr_spinlock_unlock_irqrestore(&__xtrace_lock, mask);
+        return MR_NULL;
+    }
+
+    /* Get active protocol reference */
+    proto = xtrace_proto_get();
+
+    /* Unlock */
+    mr_spinlock_unlock_irqrestore(&__xtrace_lock, mask);
+    return proto;
+}
+
+void mr_xtrace_emit(const mr_trace_event_t *event) {
+    mr_xtrace_t *proto;
+
+    /* Check parameter */
+    if (!event) {
+        return;
+    }
+
+    /* Acquire active protocol */
+    proto = xtrace_acquire_active_proto();
+    if (!proto) {
+        return;
+    }
+
+    /* Call protocol emit (non-blocking, encodes into FIFO) */
+    if (proto->ops->emit) {
+        proto->ops->emit(proto->priv, event);
+    }
+    mr_object_put(&proto->parent);
+
+    /* Dispatch deferred notification outside all protocol locks */
+    xtrace_dispatch_notify();
+}
+
+void mr_xtrace_task_info(const mr_xtrace_task_info_t *info) {
+    mr_uint64_t timestamp;
+    mr_xtrace_t *proto;
+
+    /* Check parameter */
+    if (!info) {
+        return;
+    }
+
+    /* Acquire active protocol */
+    proto = xtrace_acquire_active_proto();
+    if (!proto) {
+        return;
+    }
+
+    /* Emit task info */
+    if (proto->ops->task_info) {
+        timestamp = xtrace_timestamp();
+        proto->ops->task_info(proto->priv, timestamp, info);
+    }
+    mr_object_put(&proto->parent);
+
+    /* Dispatch deferred notification outside all protocol locks */
+    xtrace_dispatch_notify();
+}
+
+void mr_xtrace_task_switch(mr_uintptr_t id) {
+    mr_uint64_t timestamp;
+    mr_xtrace_t *proto;
+
+    /* Acquire active protocol */
+    proto = xtrace_acquire_active_proto();
+    if (!proto) {
+        return;
+    }
+
+    /* Emit task switch */
+    if (proto->ops->task_switch) {
+        timestamp = xtrace_timestamp();
+        proto->ops->task_switch(proto->priv, timestamp, id);
+    }
+    mr_object_put(&proto->parent);
+
+    /* Dispatch deferred notification outside all protocol locks */
+    xtrace_dispatch_notify();
+}
+
+void mr_xtrace_isr_enter(mr_uint32_t irqn) {
+    mr_uint64_t timestamp;
+    mr_xtrace_t *proto;
+
+    /* Acquire active protocol */
+    proto = xtrace_acquire_active_proto();
+    if (!proto) {
+        return;
+    }
+
+    /* Emit ISR enter */
+    if (proto->ops->isr_enter) {
+        timestamp = xtrace_timestamp();
+        proto->ops->isr_enter(proto->priv, timestamp, irqn);
+    }
+    mr_object_put(&proto->parent);
+
+    /* Dispatch deferred notification outside all protocol locks */
+    xtrace_dispatch_notify();
+}
+
+void mr_xtrace_isr_exit(void) {
+    mr_uint64_t timestamp;
+    mr_xtrace_t *proto;
+
+    /* Acquire active protocol */
+    proto = xtrace_acquire_active_proto();
+    if (!proto) {
+        return;
+    }
+
+    /* Emit ISR exit */
+    if (proto->ops->isr_exit) {
+        timestamp = xtrace_timestamp();
+        proto->ops->isr_exit(proto->priv, timestamp);
+    }
+    mr_object_put(&proto->parent);
+
+    /* Dispatch deferred notification outside all protocol locks */
+    xtrace_dispatch_notify();
+}
+
+void mr_xtrace_idle(void) {
+    mr_uint64_t timestamp;
+    mr_xtrace_t *proto;
+
+    /* Acquire active protocol */
+    proto = xtrace_acquire_active_proto();
+    if (!proto) {
+        return;
+    }
+
+    /* Emit idle */
+    if (proto->ops->idle) {
+        timestamp = xtrace_timestamp();
+        proto->ops->idle(proto->priv, timestamp);
+    }
+    mr_object_put(&proto->parent);
+
+    /* Dispatch deferred notification outside all protocol locks */
+    xtrace_dispatch_notify();
+}
+
+mr_err_t mr_xtrace_flush(void) {
+    mr_xtrace_t *proto;
+    int mask;
+
+    /* Lock */
+    mask = mr_spinlock_lock_irqsave(&__xtrace_lock);
+
+    /* Get active protocol reference */
+    proto = xtrace_proto_get();
+
+    /* Unlock */
+    mr_spinlock_unlock_irqrestore(&__xtrace_lock, mask);
+
+    /* Flush protocol staging data into FIFO (non-blocking) */
+    if (proto) {
+        if (proto->ops->flush) {
+            proto->ops->flush(proto->priv);
+        }
+        mr_object_put(&proto->parent);
+    }
+
+    /* Notify output if any bytes are pending in FIFO */
+    if (!mr_fifo_is_empty(&__xtrace_fifo)) {
+        mr_atomic_store(&__xtrace_notify_armed, 0);
+        mr_atomic_store(&__xtrace_notify_pending, 0);
+        xtrace_notify();
+    }
+    return 0;
 }
 
 mr_err_t mr_xtrace_init(mr_xtrace_t *xtrace, const mr_xtrace_ops_t *ops,
@@ -347,6 +535,7 @@ mr_err_t mr_xtrace_unregister(void) {
     /* Unlock */
     mr_spinlock_unlock_irqrestore(&__xtrace_lock, mask);
 
+    /* Check whether protocol was already detached */
     if (!old_xtrace) {
         return 0;
     }
@@ -589,6 +778,7 @@ mr_size_t mr_xtrace_read_claim(void **buf, mr_size_t want) {
         }
     }
 
+    /* Record claimed byte length */
     __xtrace_claimed = n;
     return n;
 }
@@ -624,45 +814,19 @@ mr_err_t mr_xtrace_clear(void) {
         return -MR_EBUSY;
     }
 
-    /* Lock write side and reset FIFO */
+    /* Lock */
     mask = mr_spinlock_lock_irqsave(&__xtrace_write_lock);
+
+    /* Reset write FIFO and re-arm notification */
     mr_fifo_reset(&__xtrace_fifo);
     mr_atomic_store(&__xtrace_notify_pending, 0);
     mr_atomic_store(&__xtrace_notify_armed, 1);
+
+    /* Unlock */
     mr_spinlock_unlock_irqrestore(&__xtrace_write_lock, mask);
 
     /* Release read ownership */
     xtrace_read_release();
-    return 0;
-}
-
-mr_err_t mr_xtrace_flush(void) {
-    mr_xtrace_t *proto;
-    int mask;
-
-    /* Lock */
-    mask = mr_spinlock_lock_irqsave(&__xtrace_lock);
-
-    /* Get active protocol reference */
-    proto = xtrace_get_locked();
-
-    /* Unlock */
-    mr_spinlock_unlock_irqrestore(&__xtrace_lock, mask);
-
-    /* Flush protocol staging data into FIFO (non-blocking) */
-    if (proto) {
-        if (proto->ops->flush) {
-            proto->ops->flush(proto->priv);
-        }
-        mr_object_put(&proto->parent);
-    }
-
-    /* Notify output if any bytes are pending in FIFO */
-    if (!mr_fifo_is_empty(&__xtrace_fifo)) {
-        mr_atomic_store(&__xtrace_notify_armed, 0);
-        mr_atomic_store(&__xtrace_notify_pending, 0);
-        xtrace_notify();
-    }
     return 0;
 }
 
@@ -680,7 +844,7 @@ mr_ssize_t mr_xtrace_output_read(void *buf, mr_size_t size) {
     mask = mr_spinlock_lock_irqsave(&__xtrace_lock);
 
     /* Get active output reference */
-    output = xtrace_output_get_locked();
+    output = xtrace_output_get();
 
     /* Unlock */
     mr_spinlock_unlock_irqrestore(&__xtrace_lock, mask);
@@ -696,126 +860,95 @@ mr_ssize_t mr_xtrace_output_read(void *buf, mr_size_t size) {
     return ret;
 }
 
-void mr_xtrace_start(void) {
-    mr_xtrace_t *proto;
-    int mask;
-
-    /* Lock */
-    mask = mr_spinlock_lock_irqsave(&__xtrace_lock);
-
-    /* Check whether xtrace is already running */
-    if (__xtrace_running) {
-        /* Unlock */
-        mr_spinlock_unlock_irqrestore(&__xtrace_lock, mask);
-        return;
-    }
-
-    /* Set running and get protocol reference */
-    __xtrace_running = MR_TRUE;
-    proto = xtrace_get_locked();
-
-    /* Unlock */
-    mr_spinlock_unlock_irqrestore(&__xtrace_lock, mask);
-
-    /* Call protocol start */
-    if (proto) {
-        if (proto->ops->start) {
-            proto->ops->start(proto->priv);
-        }
-        mr_object_put(&proto->parent);
-    }
-
-    /* Dispatch deferred notification outside locks */
-    xtrace_dispatch_notify();
-}
-
-void mr_xtrace_stop(void) {
-    mr_xtrace_t *proto;
-    int mask;
-
-    /* Lock */
-    mask = mr_spinlock_lock_irqsave(&__xtrace_lock);
-
-    /* Check whether xtrace is already stopped */
-    if (!__xtrace_running) {
-        /* Unlock */
-        mr_spinlock_unlock_irqrestore(&__xtrace_lock, mask);
-        return;
-    }
-
-    /* Clear running and get protocol reference */
-    __xtrace_running = MR_FALSE;
-    proto = xtrace_get_locked();
-
-    /* Unlock */
-    mr_spinlock_unlock_irqrestore(&__xtrace_lock, mask);
-
-    /* Stop protocol and flush staging data into FIFO (non-blocking) */
-    if (proto) {
-        if (proto->ops->stop) {
-            proto->ops->stop(proto->priv);
-        }
-        mr_object_put(&proto->parent);
-    }
-
-    /* Notify output if any bytes remain in FIFO */
-    if (!mr_fifo_is_empty(&__xtrace_fifo)) {
-        mr_atomic_store(&__xtrace_notify_armed, 0);
-        mr_atomic_store(&__xtrace_notify_pending, 0);
-        xtrace_notify();
-    }
-}
-
-mr_bool_t mr_xtrace_is_running(void) {
-    mr_bool_t running;
-    int mask;
-
-    /* Lock */
-    mask = mr_spinlock_lock_irqsave(&__xtrace_lock);
-
-    /* Get running state */
-    running = __xtrace_running;
-
-    /* Unlock */
-    mr_spinlock_unlock_irqrestore(&__xtrace_lock, mask);
-    return running;
-}
-
-void mr_xtrace_emit(const mr_trace_event_t *event) {
-    mr_xtrace_t *proto;
+void mr_xtrace_sysinfo_set(const mr_xtrace_sysinfo_t *info) {
     int mask;
 
     /* Check parameter */
-    if (!event) {
+    if (!info) {
         return;
     }
 
     /* Lock */
     mask = mr_spinlock_lock_irqsave(&__xtrace_lock);
 
-    /* Check running state and notify reentry guard */
-    if ((!__xtrace_running) || (mr_atomic_load(&__xtrace_in_notify) != 0)) {
-        /* Unlock */
-        mr_spinlock_unlock_irqrestore(&__xtrace_lock, mask);
+    /* Merge supplied fields */
+    if (info->app_name && (info->app_name[0] != '\0')) {
+        __xtrace_sysinfo.app_name = info->app_name;
+    }
+    if (info->os_name && (info->os_name[0] != '\0')) {
+        __xtrace_sysinfo.os_name = info->os_name;
+    }
+    if (info->device_name && (info->device_name[0] != '\0')) {
+        __xtrace_sysinfo.device_name = info->device_name;
+    }
+    if (info->core_name && (info->core_name[0] != '\0')) {
+        __xtrace_sysinfo.core_name = info->core_name;
+    }
+    if (info->ts_freq != 0U) {
+        __xtrace_sysinfo.ts_freq = info->ts_freq;
+    }
+    if (info->cpu_freq != 0U) {
+        __xtrace_sysinfo.cpu_freq = info->cpu_freq;
+    }
+    if (info->ram_base != 0U) {
+        __xtrace_sysinfo.ram_base = info->ram_base;
+    }
+    if (info->anchor_addr != 0U) {
+        __xtrace_sysinfo.anchor_addr = info->anchor_addr;
+    }
+
+    /* Unlock */
+    mr_spinlock_unlock_irqrestore(&__xtrace_lock, mask);
+}
+
+void mr_xtrace_sysinfo_get(mr_xtrace_sysinfo_t *info) {
+    int mask;
+
+    /* Check parameter */
+    if (!info) {
         return;
     }
 
-    /* Get active protocol reference */
-    proto = xtrace_get_locked();
+    /* Lock */
+    mask = mr_spinlock_lock_irqsave(&__xtrace_lock);
+
+    /* Snapshot system information */
+    *info = __xtrace_sysinfo;
 
     /* Unlock */
     mr_spinlock_unlock_irqrestore(&__xtrace_lock, mask);
 
-    /* Call protocol emit (non-blocking, encodes into FIFO) */
-    if (proto) {
-        if (proto->ops->emit) {
-            proto->ops->emit(proto->priv, event);
-        }
-        mr_object_put(&proto->parent);
+    /* Fill in derived defaults */
+    if (info->cpu_freq == 0U) {
+        info->cpu_freq = info->ts_freq;
     }
+    if (info->anchor_addr == 0U) {
+        info->anchor_addr = (mr_uintptr_t)&mr_xtrace_init;
+    }
+}
 
-    /* Dispatch deferred notification outside all protocol locks */
-    xtrace_dispatch_notify();
+mr_uint32_t mr_xtrace_timestamp_freq(void) {
+    mr_uint32_t freq;
+    int mask;
+
+    /* Lock */
+    mask = mr_spinlock_lock_irqsave(&__xtrace_lock);
+
+    /* Get timestamp frequency */
+    freq = __xtrace_sysinfo.ts_freq;
+
+    /* Unlock */
+    mr_spinlock_unlock_irqrestore(&__xtrace_lock, mask);
+    return freq;
+}
+
+mr_uint32_t mr_xtrace_dropped_count(void) {
+    /* Get dropped count */
+    return (mr_uint32_t)mr_atomic_load(&__xtrace_dropped);
+}
+
+void mr_xtrace_dropped_inc(void) {
+    mr_atomic_fetch_add(&__xtrace_dropped, 1);
 }
 
 static void xtrace_release(mr_object_t *obj) {
@@ -855,8 +988,9 @@ static void xtrace_module_init(void) {
         /* Unlock */
         mr_spinlock_unlock_irqrestore(&__xtrace_lock, mask);
         return;
+    } else {
+        __xtrace_inited = MR_TRUE;
     }
-    __xtrace_inited = MR_TRUE;
 
     /* Unlock */
     mr_spinlock_unlock_irqrestore(&__xtrace_lock, mask);

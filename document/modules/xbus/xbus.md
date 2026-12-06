@@ -35,7 +35,7 @@ static mr_xbus_domain_t sensor_dom;
 static mr_xbus_topic_t temp_topic;
 
 void xbus_pub_demo(void) {
-    mr_xbus_topic_cfg_t tcfg = {
+    mr_xbus_topic_config_t topic_config = {
         .read_mask = MR_XBUS_ACL_ALL,
         .write_mask = MR_XBUS_ACL_NONE,
         .max_size = sizeof(mr_int32_t),
@@ -51,8 +51,8 @@ void xbus_pub_demo(void) {
     prev = mr_xbus_domain_switch(&sensor_dom);
 
     /* 相对路径 "temp" 自动解析为 "/sensor/temp" */
-    tcfg.write_mask = MR_XBUS_ACL_DOMAIN(&sensor_dom);
-    mr_xbus_topic_init(&temp_topic, "temp", &tcfg);
+    topic_config.write_mask = MR_XBUS_ACL_DOMAIN(&sensor_dom);
+    mr_xbus_topic_init(&temp_topic, "temp", &topic_config);
 
     /* 发布状态 */
     mr_xbus_publish(&temp_topic, &temp, sizeof(temp));
@@ -75,7 +75,7 @@ static void on_bus_notify(mr_xbus_sub_t *sub, void *param) {
 }
 
 void xbus_sub_demo(void) {
-    mr_xbus_sub_cfg_t qcfg = {
+    mr_xbus_sub_config_t queue_config = {
         .notify = on_bus_notify,
         .param = MR_NULL,
         .queue_depth = 8,
@@ -88,7 +88,7 @@ void xbus_sub_demo(void) {
     mr_xbus_sub_t *sub;
 
     /* 在当前域订阅 "/sensor/#" 下所有具备读权限的主题 */
-    sub = mr_xbus_sub_create("/sensor/#", &qcfg);
+    sub = mr_xbus_sub_create("/sensor/#", &queue_config);
     if (sub) {
         while (mr_xbus_sub_read(sub, &val, sizeof(val), &meta) >= 0) {
             /* 处理消息与 meta.stamp / meta.seq / meta.flags */
@@ -171,8 +171,8 @@ void xbus_sub_demo(void) {
 
 | API                                                                                                                    | 说明                                   |
 |------------------------------------------------------------------------------------------------------------------------|----------------------------------------|
-| `mr_err_t mr_xbus_topic_init(mr_xbus_topic_t *topic, const char *path, const mr_xbus_topic_cfg_t *cfg)`                | 在当前域初始化并注册静态主题           |
-| `mr_xbus_topic_t *mr_xbus_topic_create(const char *path, const mr_xbus_topic_cfg_t *cfg)`                              | 在当前域动态创建并注册主题             |
+| `mr_err_t mr_xbus_topic_init(mr_xbus_topic_t *topic, const char *path, const mr_xbus_topic_config_t *config)`          | 在当前域初始化并注册静态主题           |
+| `mr_xbus_topic_t *mr_xbus_topic_create(const char *path, const mr_xbus_topic_config_t *config)`                        | 在当前域动态创建并注册主题             |
 | `mr_err_t mr_xbus_topic_del(mr_xbus_topic_t *topic)`                                                                   | 注销并删除主题                         |
 | `mr_xbus_topic_t *mr_xbus_topic_find(const char *path)`                                                                | 在当前域按路径查找主题（需配对 `put`） |
 | `mr_err_t mr_xbus_topic_acl_set(mr_xbus_topic_t *topic, mr_xbus_acl_t read_mask, mr_xbus_acl_t write_mask)`            | 整体设置主题读写 ACL 位图              |
@@ -188,14 +188,14 @@ void xbus_sub_demo(void) {
 
 ### 订阅管理与数据拉取
 
-| API                                                                                                | 说明                         |
-|----------------------------------------------------------------------------------------------------|------------------------------|
-| `mr_err_t mr_xbus_sub_init(mr_xbus_sub_t *sub, const char *pattern, const mr_xbus_sub_cfg_t *cfg)` | 在当前域初始化静态订阅       |
-| `mr_xbus_sub_t *mr_xbus_sub_create(const char *pattern, const mr_xbus_sub_cfg_t *cfg)`             | 在当前域动态创建订阅         |
-| `mr_err_t mr_xbus_sub_del(mr_xbus_sub_t *sub)`                                                     | 退订并删除订阅               |
-| `mr_ssize_t mr_xbus_sub_read(mr_xbus_sub_t *sub, void *buf, mr_size_t size, mr_xbus_meta_t *meta)` | 拉取并消费下一条未读消息     |
-| `mr_ssize_t mr_xbus_sub_peek(mr_xbus_sub_t *sub, void *buf, mr_size_t size, mr_xbus_meta_t *meta)` | 查看下一条未读消息（不消费） |
-| `mr_uint32_t mr_xbus_sub_pending(mr_xbus_sub_t *sub)`                                              | 查询待读取消息数             |
-| `mr_err_t mr_xbus_sub_clear(mr_xbus_sub_t *sub)`                                                   | 清空未读消息                 |
-| `MR_XBUS_SUB_PATTERN(_sub)`                                                                        | 获取规范化后的订阅模式字符串 |
-| `mr_xbus_sub_get(sub)` / `mr_xbus_sub_put(sub)`                                                    | 获取 / 释放订阅对象引用      |
+| API                                                                                                      | 说明                         |
+|----------------------------------------------------------------------------------------------------------|------------------------------|
+| `mr_err_t mr_xbus_sub_init(mr_xbus_sub_t *sub, const char *pattern, const mr_xbus_sub_config_t *config)` | 在当前域初始化静态订阅       |
+| `mr_xbus_sub_t *mr_xbus_sub_create(const char *pattern, const mr_xbus_sub_config_t *config)`             | 在当前域动态创建订阅         |
+| `mr_err_t mr_xbus_sub_del(mr_xbus_sub_t *sub)`                                                           | 退订并删除订阅               |
+| `mr_ssize_t mr_xbus_sub_read(mr_xbus_sub_t *sub, void *buf, mr_size_t size, mr_xbus_meta_t *meta)`       | 拉取并消费下一条未读消息     |
+| `mr_ssize_t mr_xbus_sub_peek(mr_xbus_sub_t *sub, void *buf, mr_size_t size, mr_xbus_meta_t *meta)`       | 查看下一条未读消息（不消费） |
+| `mr_uint32_t mr_xbus_sub_pending(mr_xbus_sub_t *sub)`                                                    | 查询待读取消息数             |
+| `mr_err_t mr_xbus_sub_clear(mr_xbus_sub_t *sub)`                                                         | 清空未读消息                 |
+| `MR_XBUS_SUB_PATTERN(_sub)`                                                                              | 获取规范化后的订阅模式字符串 |
+| `mr_xbus_sub_get(sub)` / `mr_xbus_sub_put(sub)`                                                          | 获取 / 释放订阅对象引用      |

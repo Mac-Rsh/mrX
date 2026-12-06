@@ -890,6 +890,7 @@ static mr_err_t topic_sync_subs(mr_xbus_topic_t *topic) {
     /* Init free binding list */
     mr_list_init(&free_list);
 
+    /* Drain all matching subscriptions */
     while (1) {
         target_sub = MR_NULL;
 
@@ -998,6 +999,7 @@ static mr_err_t sub_sync_topics(mr_xbus_sub_t *sub) {
         hash = 0U;
     }
 
+    /* Drain all matching topics */
     while (1) {
         target_topic = MR_NULL;
 
@@ -1180,6 +1182,7 @@ static mr_err_t domain_reset(mr_xbus_domain_t *domain,
     }
 
     /* Detach and drain domain subscriptions */
+    /* Drain all matching subscriptions */
     while (1) {
         target_sub = MR_NULL;
 
@@ -1243,6 +1246,7 @@ static mr_err_t domain_reset(mr_xbus_domain_t *domain,
         /* Count bindings to notify */
         for (b = 0U; b < MR_CFG_XBUS_TOPIC_BUCKETS; b++) {
             MR_LIST_FOR_EACH(pos, &__xbus_topic_buckets[b]) {
+                /* Skip topics not published by domain */
                 topic = MR_LIST_ENTRY(pos, mr_xbus_topic_t, hash_node);
                 if (((topic->flags & XBUS_TOPIC_F_REGISTERED) == 0U)
                     || (topic->seq == 0U) || (topic->owner != domain->id)) {
@@ -1263,7 +1267,10 @@ static mr_err_t domain_reset(mr_xbus_domain_t *domain,
 
         /* Reserve larger collector; fall back to current capacity on OOM */
         if (xbus_notify_list_reserve(&nlist, need) != 0) {
+            /* Lock */
             mask = mr_spinlock_lock_irqsave(&__xbus_lock);
+
+            /* Re-validate registration */
             if ((domain->flags & valid_mask) == 0U) {
                 goto _exit;
             }
@@ -1274,11 +1281,13 @@ static mr_err_t domain_reset(mr_xbus_domain_t *domain,
     /* Mark topics published by this domain stale */
     for (b = 0U; b < MR_CFG_XBUS_TOPIC_BUCKETS; b++) {
         MR_LIST_FOR_EACH(pos, &__xbus_topic_buckets[b]) {
+            /* Skip topics not published by domain */
             topic = MR_LIST_ENTRY(pos, mr_xbus_topic_t, hash_node);
             if (((topic->flags & XBUS_TOPIC_F_REGISTERED) == 0U)
                 || (topic->seq == 0U) || (topic->owner != domain->id)) {
                 continue;
             }
+
             /* Mark the topic stale for pullers */
             topic->flags |= XBUS_TOPIC_F_STALE;
 
@@ -1349,11 +1358,12 @@ static void topic_default_acl(const mr_xbus_name_t *name,
 }
 
 static mr_err_t topic_init(mr_xbus_topic_t *topic, const mr_clazz_t *clazz,
-                           const char *path, const mr_xbus_topic_cfg_t *cfg) {
+                           const char *path,
+                           const mr_xbus_topic_config_t *config) {
     mr_xbus_acl_t read_mask, write_mask;
     mr_uint16_t max_size, type_id;
     mr_xbus_domain_t *domain;
-    mr_uint8_t cfg_flags;
+    mr_uint8_t config_flags;
     mr_uint8_t *pre_buf;
     mr_err_t ret;
     int mask;
@@ -1364,18 +1374,18 @@ static mr_err_t topic_init(mr_xbus_topic_t *topic, const mr_clazz_t *clazz,
     MR_ASSERT(MR_OBJECT_IS_CLAZZES(domain, xbus_domain));
 
     /* Load topic configuration */
+    write_mask = MR_XBUS_ACL_NONE;
+    read_mask = MR_XBUS_ACL_NONE;
+    config_flags = 0U;
+    pre_buf = MR_NULL;
     max_size = 0U;
     type_id = 0U;
-    cfg_flags = 0U;
-    read_mask = MR_XBUS_ACL_NONE;
-    write_mask = MR_XBUS_ACL_NONE;
-    pre_buf = MR_NULL;
-    if (cfg) {
-        max_size = cfg->max_size;
-        type_id = cfg->type_id;
-        cfg_flags = (mr_uint8_t)(cfg->flags & XBUS_TOPIC_F_FIXED);
-        read_mask = cfg->read_mask;
-        write_mask = cfg->write_mask;
+    if (config) {
+        config_flags = (mr_uint8_t)(config->flags & XBUS_TOPIC_F_FIXED);
+        write_mask = config->write_mask;
+        read_mask = config->read_mask;
+        max_size = config->max_size;
+        type_id = config->type_id;
     }
 
     /* Pre-allocate payload buffer outside lock */
@@ -1409,7 +1419,7 @@ static mr_err_t topic_init(mr_xbus_topic_t *topic, const mr_clazz_t *clazz,
     topic->max_size = max_size;
     topic->type_id = type_id;
     topic->owner = domain->id;
-    topic->flags = cfg_flags;
+    topic->flags = config_flags;
 
     /* Lock */
     mask = mr_spinlock_lock_irqsave(&__xbus_lock);
@@ -1559,7 +1569,8 @@ static void sub_queue_enqueue(mr_xbus_sub_t *sub, mr_xbus_topic_t *topic,
 }
 
 static mr_err_t sub_init(mr_xbus_sub_t *sub, const mr_clazz_t *clazz,
-                         const char *pattern, const mr_xbus_sub_cfg_t *cfg) {
+                         const char *pattern,
+                         const mr_xbus_sub_config_t *config) {
     mr_uint16_t q_depth, q_msg_size;
     mr_xbus_topic_t *existing;
     mr_xbus_domain_t *domain;
@@ -1577,20 +1588,20 @@ static mr_err_t sub_init(mr_xbus_sub_t *sub, const mr_clazz_t *clazz,
     MR_ASSERT(MR_OBJECT_IS_CLAZZES(domain, xbus_domain));
 
     /* Load subscription configuration */
-    mode = MR_XBUS_SUB_STATE;
     flags = MR_XBUS_SUB_RETAIN;
-    q_depth = 0U;
-    q_msg_size = 0U;
+    mode = MR_XBUS_SUB_STATE;
     notify = MR_NULL;
     param = MR_NULL;
     slots = MR_NULL;
-    if (cfg) {
-        mode = cfg->mode;
-        flags = (mr_uint8_t)(cfg->flags & XBUS_SUB_F_PUBLIC_MASK);
-        q_depth = cfg->queue_depth;
-        q_msg_size = cfg->msg_size;
-        notify = cfg->notify;
-        param = cfg->param;
+    q_msg_size = 0U;
+    q_depth = 0U;
+    if (config) {
+        flags = (mr_uint8_t)(config->flags & XBUS_SUB_F_PUBLIC_MASK);
+        q_depth = config->queue_depth;
+        q_msg_size = config->msg_size;
+        notify = config->notify;
+        param = config->param;
+        mode = config->mode;
     }
 
     /* Validate subscription mode and queue depth */
@@ -2116,7 +2127,7 @@ mr_err_t mr_xbus_topic_del(mr_xbus_topic_t *topic) {
 }
 
 mr_err_t mr_xbus_topic_init(mr_xbus_topic_t *topic, const char *path,
-                            const mr_xbus_topic_cfg_t *cfg) {
+                            const mr_xbus_topic_config_t *config) {
     const mr_clazz_t *clazz = MR_CLAZZES_STATIK(xbus_topic);
     mr_err_t ret;
 
@@ -2125,7 +2136,7 @@ mr_err_t mr_xbus_topic_init(mr_xbus_topic_t *topic, const char *path,
     MR_ASSERT(path != MR_NULL);
 
     /* Init topic */
-    ret = topic_init(topic, clazz, path, cfg);
+    ret = topic_init(topic, clazz, path, config);
     if (ret != 0) {
         return ret;
     }
@@ -2140,7 +2151,7 @@ mr_err_t mr_xbus_topic_init(mr_xbus_topic_t *topic, const char *path,
 }
 
 mr_xbus_topic_t *mr_xbus_topic_create(const char *path,
-                                      const mr_xbus_topic_cfg_t *cfg) {
+                                      const mr_xbus_topic_config_t *config) {
     const mr_clazz_t *clazz = MR_CLAZZES_DYNAMIC(xbus_topic);
     mr_xbus_topic_t *topic;
     mr_err_t ret;
@@ -2155,7 +2166,7 @@ mr_xbus_topic_t *mr_xbus_topic_create(const char *path,
     }
 
     /* Init topic */
-    ret = topic_init(topic, clazz, path, cfg);
+    ret = topic_init(topic, clazz, path, config);
     if (ret != 0) {
         mr_free(topic);
         return MR_NULL;
@@ -2396,6 +2407,7 @@ mr_err_t mr_xbus_publish(mr_xbus_topic_t *topic, const void *data,
             /* Unlock */
             mr_spinlock_unlock_irqrestore(&__xbus_lock, mask);
 
+            /* Reserve notification list capacity */
             ret = xbus_notify_list_reserve(&nlist, need_cap);
             if (ret != 0) {
                 goto _err_free;
@@ -2424,6 +2436,7 @@ mr_err_t mr_xbus_publish(mr_xbus_topic_t *topic, const void *data,
             /* Unlock */
             mr_spinlock_unlock_irqrestore(&__xbus_lock, mask);
 
+            /* Allocate new topic buffer */
             new_buf = mr_malloc(len16);
             if (!new_buf) {
                 ret = -MR_ENOMEM;
@@ -2433,11 +2446,13 @@ mr_err_t mr_xbus_publish(mr_xbus_topic_t *topic, const void *data,
             /* Lock */
             mask = mr_spinlock_lock_irqsave(&__xbus_lock);
 
+            /* Install topic buffer */
             xbus_buf_install(&topic->buf, new_buf, len16, &old_buf);
 
             /* Unlock */
             mr_spinlock_unlock_irqrestore(&__xbus_lock, mask);
 
+            /* Free replaced topic buffer */
             if (old_buf) {
                 mr_free(old_buf);
                 old_buf = MR_NULL;
@@ -2452,6 +2467,7 @@ mr_err_t mr_xbus_publish(mr_xbus_topic_t *topic, const void *data,
                 /* Unlock */
                 mr_spinlock_unlock_irqrestore(&__xbus_lock, mask);
 
+                /* Allocate larger subscriber slot buffer */
                 new_buf = mr_malloc(len16);
                 if (!new_buf) {
                     mr_xbus_sub_put(grow_sub);
@@ -2480,6 +2496,7 @@ mr_err_t mr_xbus_publish(mr_xbus_topic_t *topic, const void *data,
                 /* Unlock */
                 mr_spinlock_unlock_irqrestore(&__xbus_lock, mask);
 
+                /* Free replaced slot buffer */
                 if (old_buf) {
                     mr_free(old_buf);
                     old_buf = MR_NULL;
@@ -2788,7 +2805,7 @@ mr_err_t mr_xbus_sub_del(mr_xbus_sub_t *sub) {
 }
 
 mr_err_t mr_xbus_sub_init(mr_xbus_sub_t *sub, const char *pattern,
-                          const mr_xbus_sub_cfg_t *cfg) {
+                          const mr_xbus_sub_config_t *config) {
     const mr_clazz_t *clazz = MR_CLAZZES_STATIK(xbus_sub);
     mr_err_t ret;
 
@@ -2797,7 +2814,7 @@ mr_err_t mr_xbus_sub_init(mr_xbus_sub_t *sub, const char *pattern,
     MR_ASSERT(pattern != MR_NULL);
 
     /* Init subscription */
-    ret = sub_init(sub, clazz, pattern, cfg);
+    ret = sub_init(sub, clazz, pattern, config);
     if (ret != 0) {
         return ret;
     }
@@ -2807,7 +2824,7 @@ mr_err_t mr_xbus_sub_init(mr_xbus_sub_t *sub, const char *pattern,
 }
 
 mr_xbus_sub_t *mr_xbus_sub_create(const char *pattern,
-                                  const mr_xbus_sub_cfg_t *cfg) {
+                                  const mr_xbus_sub_config_t *config) {
     const mr_clazz_t *clazz = MR_CLAZZES_DYNAMIC(xbus_sub);
     mr_xbus_sub_t *sub;
     mr_err_t ret;
@@ -2822,7 +2839,7 @@ mr_xbus_sub_t *mr_xbus_sub_create(const char *pattern,
     }
 
     /* Init subscription */
-    ret = sub_init(sub, clazz, pattern, cfg);
+    ret = sub_init(sub, clazz, pattern, config);
     if (ret != 0) {
         mr_free(sub);
         return MR_NULL;

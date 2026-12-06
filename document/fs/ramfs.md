@@ -9,7 +9,7 @@
 | 功能宏 | `MR_USE_FS_RAMFS`（依赖 `MR_USE_FS`）                                                                                                                 |
 | 头文件 | `<mrX/fs/mr_fs_file.h>`（无独立公共头，通过 VFS 接口访问）                                                                                            |
 | 依赖   | [文件系统 VFS](fs.md)、[FIFO](../kernel/fifo.md)（`MR_USE_FS_RAMFS_FIFO`）、[内存分配 Malloc](../libc/malloc.md)、[内核初始化](../kernel/initcall.md) |
-| 测试   | `test/fs/ramfs.c`、`test/fs/ramfs_matrix.c`、`test/fs/ramfs_rootfs_deep.c`                                                                            |
+| 测试   | `test/fs/ramfs.c`                                                                                                                                   |
 
 ## 配置
 
@@ -69,17 +69,17 @@ static int ramfs_demo(void) {
 
 RamFS 不导出独立 API，全部通过 [文件系统 VFS](fs.md) 接口访问，各操作行为如下：
 
-| VFS 接口                             | 作用于 RamFS 的行为                                                    |
-|--------------------------------------|------------------------------------------------------------------------|
-| `mr_fs_open` + `MR_O_CREAT`          | 创建普通文件（`MR_INODE_REG`），初始无堆缓冲区                         |
-| `mr_fs_mkdir` / `mr_fs_readdir`      | 创建目录 / 按 VFS dentry 树枚举目录项                                  |
-| `mr_fs_mkfifo` / `mr_fs_mknod(FIFO)` | 创建 FIFO 节点；关闭 `MR_USE_FS_RAMFS_FIFO` 时返回 `-MR_ENOSYS`        |
-| `mr_fs_read` / `mr_fs_write`         | 普通文件按偏移读写；FIFO 非阻塞出队/入队                               |
-| `mr_fs_lseek`                        | 普通文件正常定位；FIFO 返回 `-MR_ESPIPE`                               |
-| `mr_fs_ftruncate`                    | 调整普通文件长度；FIFO 返回 `-MR_EINVAL`                               |
-| `mr_fs_fstat`                        | 返回通用字段（`type`、`size`，`mode` 恒为 `0`）                        |
-| `mr_fs_fsync` / `mr_fs_ioctl`        | 未实现，返回 `-MR_ENOSYS`                                              |
-| `mr_fs_mount` / `mr_fs_umount`       | 挂载名字为 `"ramfs"`，忽略 `source`/`flags`/`data`；卸载后释放实例数据 |
+| VFS 接口                                                     | 作用于 RamFS 的行为                                                    |
+|--------------------------------------------------------------|------------------------------------------------------------------------|
+| `mr_fs_open` + `MR_O_CREAT`                                  | 创建普通文件（`MR_INODE_REG`），初始无堆缓冲区                         |
+| `mr_fs_mkdir` / `mr_fs_readdir`                              | 创建目录 / 按 VFS dentry 树枚举目录项                                  |
+| `mr_fs_mkfifo` / `mr_fs_mknod(path, MR_INODE_FIFO, MR_NULL)` | 创建 FIFO 节点；关闭 `MR_USE_FS_RAMFS_FIFO` 时返回 `-MR_ENOSYS`        |
+| `mr_fs_read` / `mr_fs_write`                                 | 普通文件按偏移读写；FIFO 非阻塞出队/入队                               |
+| `mr_fs_lseek`                                                | 普通文件正常定位；FIFO 返回 `-MR_ESPIPE`                               |
+| `mr_fs_ftruncate`                                            | 调整普通文件长度；FIFO 返回 `-MR_EINVAL`                               |
+| `mr_fs_fstat`                                                | 返回通用字段（`type`、`size`，`mode` 恒为 `0`）                        |
+| `mr_fs_fsync` / `mr_fs_ioctl`                                | 未实现，返回 `-MR_ENOSYS`                                              |
+| `mr_fs_mount` / `mr_fs_umount`                               | 挂载名字为 `"ramfs"`，忽略 `source`/`flags`/`data`；卸载后释放实例数据 |
 
 ## 内部实现
 

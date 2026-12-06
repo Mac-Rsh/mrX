@@ -3,7 +3,7 @@
  *
  * @license SPDX-License-Identifier: Apache-2.0
  *
- * @date 2026-09-20        MacRsh        First version
+ * @date 2024-09-06        MacRsh        First version
  */
 
 #include <mrX/modules/crypto/sha/mr_sha256.h>
@@ -137,10 +137,12 @@ void mr_sha256_update(mr_sha256_t *sha256, const void *data, mr_size_t size) {
     MR_ASSERT(sha256 != MR_NULL);
     MR_ASSERT((data != MR_NULL) || (size == 0U));
 
+    /* Ignore empty input */
     if (size == 0U) {
         return;
     }
 
+    /* Update total byte count */
     sha256->total_size += (mr_uint64_t)size;
     bytes = data;
 

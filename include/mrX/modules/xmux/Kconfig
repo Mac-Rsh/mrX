@@ -1,0 +1,33 @@
+menu "XMux: Lightweight framing and channel multiplexer"
+
+# ==================================
+# XMUX
+# ==================================
+config MR_USE_MODULE_XMUX
+    depends on MR_USE_MODULE
+    bool "Use XMux"
+    default n
+    help
+        Enable the carrier-agnostic lightweight framing and logical channel
+        multiplexer module (XMux). Multiplexes independent streams (Xrpc, XTrace,
+        Log, GDB, etc.) over a single byte stream with COBS framing, optional
+        CRC16/CRC32 integrity checks, and static zero-heap buffering.
+
+config MR_USE_MODULE_XMUX_CRC16
+    depends on MR_USE_MODULE_XMUX
+    bool "Use XMux CRC-16/CCITT-FALSE"
+    default y
+    help
+        Enable CRC-16/CCITT-FALSE frame integrity checking in XMux. When
+        enabled, CRC-16 is the default for MR_XMUX_CONFIG_DEFAULT.
+
+config MR_USE_MODULE_XMUX_CRC32
+    depends on MR_USE_MODULE_XMUX
+    bool "Use XMux CRC-32 (IEEE 802.3)"
+    default y
+    help
+        Enable CRC-32 (IEEE 802.3) frame integrity checking in XMux. When
+        CRC-16 is disabled, the default is CRC-32 if enabled, or no CRC if
+        both options are disabled.
+
+endmenu

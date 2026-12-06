@@ -31,11 +31,16 @@ extern "C" {
 
 /* XTrace SystemView event ID definition */
 #define MR_SYSVIEW_ID_OVERFLOW          (1U)
+#define MR_SYSVIEW_ID_ISR_ENTER         (2U)
+#define MR_SYSVIEW_ID_ISR_EXIT          (3U)
+#define MR_SYSVIEW_ID_TASK_START_EXEC   (4U)
+#define MR_SYSVIEW_ID_TASK_INFO         (9U)
 #define MR_SYSVIEW_ID_START             (10U)
 #define MR_SYSVIEW_ID_STOP              (11U)
 #define MR_SYSVIEW_ID_SYSDESC           (14U)
 #define MR_SYSVIEW_ID_MARK_START        (15U)
 #define MR_SYSVIEW_ID_MARK_STOP         (16U)
+#define MR_SYSVIEW_ID_IDLE              (17U)
 #define MR_SYSVIEW_ID_INIT              (24U)
 #define MR_SYSVIEW_ID_PRINT             (26U)
 #define MR_SYSVIEW_ID_EX                (31U)

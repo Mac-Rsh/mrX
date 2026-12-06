@@ -164,7 +164,7 @@ MR_INLINE mr_atomic_t mr_atomic_fetch_add(volatile mr_atomic_t *atomic,
 
     /* Fetch and '+' atomic */
     tmp = *atomic;
-    *atomic += val;
+    *atomic = (mr_atomic_t)((mr_uintptr_t)tmp + (mr_uintptr_t)val);
 
     /* Enable interrupt */
     mr_port_irq_enable(mask);
@@ -188,7 +188,7 @@ MR_INLINE mr_atomic_t mr_atomic_fetch_sub(volatile mr_atomic_t *atomic,
 
     /* Fetch and '-' atomic */
     tmp = *atomic;
-    *atomic -= val;
+    *atomic = (mr_atomic_t)((mr_uintptr_t)tmp - (mr_uintptr_t)val);
 
     /* Enable interrupt */
     mr_port_irq_enable(mask);

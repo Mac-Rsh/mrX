@@ -18,6 +18,13 @@ static void ctf_emit(void *priv, const mr_trace_event_t *event);
 static void ctf_start(void *priv);
 static void ctf_stop(void *priv);
 static void ctf_flush(void *priv);
+static void ctf_task_info(void *priv, mr_uint64_t timestamp,
+                          const mr_xtrace_task_info_t *info);
+static void ctf_task_switch(void *priv, mr_uint64_t timestamp,
+                            mr_uintptr_t id);
+static void ctf_isr_enter(void *priv, mr_uint64_t timestamp, mr_uint32_t irqn);
+static void ctf_isr_exit(void *priv, mr_uint64_t timestamp);
+static void ctf_idle(void *priv, mr_uint64_t timestamp);
 static const mr_xtrace_ops_t __ctf_ops = {
     .emit = ctf_emit,
     .init = MR_NULL,
@@ -25,6 +32,11 @@ static const mr_xtrace_ops_t __ctf_ops = {
     .start = ctf_start,
     .stop = ctf_stop,
     .flush = ctf_flush,
+    .task_info = ctf_task_info,
+    .task_switch = ctf_task_switch,
+    .isr_enter = ctf_isr_enter,
+    .isr_exit = ctf_isr_exit,
+    .idle = ctf_idle,
 };
 static mr_xtrace_t __ctf_proto = MR_XTRACE_INIT(&__ctf_ops, MR_NULL);
 
@@ -56,7 +68,7 @@ static mr_size_t ctf_strnlen(const char *str, mr_size_t max) {
     return len;
 }
 
-static void ctf_begin_packet_locked(void) {
+static void ctf_begin_packet(void) {
     mr_ctf_packet_prefix_t *prefix;
     mr_xtrace_sysinfo_t info;
 
@@ -81,7 +93,7 @@ static void ctf_begin_packet_locked(void) {
     __ctf_has_events = MR_FALSE;
 }
 
-static void ctf_commit_packet_locked(void) {
+static void ctf_commit_packet(void) {
     mr_ctf_packet_prefix_t *prefix;
     mr_uint32_t size_bits;
     mr_ssize_t written;
@@ -107,7 +119,7 @@ static void ctf_commit_packet_locked(void) {
     __ctf_has_events = MR_FALSE;
 }
 
-static void ctf_write_str_locked(const char *str, mr_size_t len) {
+static void ctf_write_str(const char *str, mr_size_t len) {
     /* Write NUL-terminated string */
     if ((len > 0U) && str) {
         mr_memcpy(&__ctf_pkt[__ctf_pos], str, len);
@@ -126,7 +138,7 @@ static void ctf_start(void *priv) {
 
     /* Begin packet */
     if (__ctf_pos == 0U) {
-        ctf_begin_packet_locked();
+        ctf_begin_packet();
     }
 
     /* Unlock */
@@ -142,7 +154,7 @@ static void ctf_flush(void *priv) {
     mask = mr_spinlock_lock_irqsave(&__ctf_lock);
 
     /* Commit packet */
-    ctf_commit_packet_locked();
+    ctf_commit_packet();
 
     /* Unlock */
     mr_spinlock_unlock_irqrestore(&__ctf_lock, mask);
@@ -152,9 +164,38 @@ static void ctf_stop(void *priv) {
     ctf_flush(priv);
 }
 
+static void ctf_prepare_record(mr_uint64_t timestamp, mr_size_t record_size) {
+    mr_ctf_packet_prefix_t *prefix;
+
+    /* Begin packet */
+    if (__ctf_pos == 0U) {
+        ctf_begin_packet();
+    }
+
+    /* Commit packet to make room */
+    if ((__ctf_pos + record_size) > MR_CFG_XTRACE_CTF_PACKET_SIZE) {
+        ctf_commit_packet();
+        ctf_begin_packet();
+    }
+
+    /* Track packet timestamp range */
+    prefix = (mr_ctf_packet_prefix_t *)__ctf_pkt;
+    if (!__ctf_has_events) {
+        prefix->ctx.timestamp_begin = timestamp;
+        prefix->ctx.timestamp_end = timestamp;
+        __ctf_has_events = MR_TRUE;
+    } else {
+        if (timestamp < prefix->ctx.timestamp_begin) {
+            prefix->ctx.timestamp_begin = timestamp;
+        }
+        if (timestamp > prefix->ctx.timestamp_end) {
+            prefix->ctx.timestamp_end = timestamp;
+        }
+    }
+}
+
 static void ctf_emit(void *priv, const mr_trace_event_t *event) {
     mr_size_t tag_len, name_len, argc, args_size, record_size;
-    mr_ctf_packet_prefix_t *prefix;
     mr_ctf_event_hdr_t hdr;
     int mask;
 
@@ -198,37 +239,14 @@ static void ctf_emit(void *priv, const mr_trace_event_t *event) {
     /* Lock */
     mask = mr_spinlock_lock_irqsave(&__ctf_lock);
 
-    /* Begin packet */
-    if (__ctf_pos == 0U) {
-        ctf_begin_packet_locked();
-    }
-
-    /* Commit packet to make room */
-    if ((__ctf_pos + record_size) > MR_CFG_XTRACE_CTF_PACKET_SIZE) {
-        ctf_commit_packet_locked();
-        ctf_begin_packet_locked();
-    }
-
-    /* Track packet timestamp range */
-    prefix = (mr_ctf_packet_prefix_t *)__ctf_pkt;
-    if (!__ctf_has_events) {
-        prefix->ctx.timestamp_begin = event->timestamp;
-        prefix->ctx.timestamp_end = event->timestamp;
-        __ctf_has_events = MR_TRUE;
-    } else {
-        if (event->timestamp < prefix->ctx.timestamp_begin) {
-            prefix->ctx.timestamp_begin = event->timestamp;
-        }
-        if (event->timestamp > prefix->ctx.timestamp_end) {
-            prefix->ctx.timestamp_end = event->timestamp;
-        }
-    }
+    /* Prepare packet space and timestamp range */
+    ctf_prepare_record(event->timestamp, record_size);
 
     /* Write record in metadata order */
     mr_memcpy(&__ctf_pkt[__ctf_pos], &hdr, sizeof(hdr));
     __ctf_pos += sizeof(hdr);
-    ctf_write_str_locked(event->tag, tag_len);
-    ctf_write_str_locked(event->name, name_len);
+    ctf_write_str(event->tag, tag_len);
+    ctf_write_str(event->name, name_len);
     __ctf_pkt[__ctf_pos++] = (mr_uint8_t)argc;
     if (args_size > 0U) {
         mr_memcpy(&__ctf_pkt[__ctf_pos], event->args, args_size);
@@ -237,6 +255,116 @@ static void ctf_emit(void *priv, const mr_trace_event_t *event) {
 
     /* Unlock */
     mr_spinlock_unlock_irqrestore(&__ctf_lock, mask);
+}
+
+static void ctf_emit_simple(mr_uint32_t id, mr_uint64_t timestamp,
+                            const void *payload, mr_size_t payload_size) {
+    mr_ctf_event_hdr_t hdr;
+    mr_size_t record_size;
+    int mask;
+
+    /* Size record */
+    record_size = sizeof(hdr) + payload_size;
+    if (record_size
+        > (MR_CFG_XTRACE_CTF_PACKET_SIZE - sizeof(mr_ctf_packet_prefix_t))) {
+        mr_xtrace_dropped_inc();
+        return;
+    }
+
+    /* Init event header */
+    hdr.id = id;
+    hdr.timestamp = timestamp;
+
+    /* Lock */
+    mask = mr_spinlock_lock_irqsave(&__ctf_lock);
+
+    /* Prepare packet space and write record */
+    ctf_prepare_record(timestamp, record_size);
+    mr_memcpy(&__ctf_pkt[__ctf_pos], &hdr, sizeof(hdr));
+    __ctf_pos += sizeof(hdr);
+    if ((payload_size > 0U) && payload) {
+        mr_memcpy(&__ctf_pkt[__ctf_pos], payload, payload_size);
+        __ctf_pos += payload_size;
+    }
+
+    /* Unlock */
+    mr_spinlock_unlock_irqrestore(&__ctf_lock, mask);
+}
+
+static void ctf_task_info(void *priv, mr_uint64_t timestamp,
+                          const mr_xtrace_task_info_t *info) {
+    mr_size_t name_len, record_size;
+    mr_ctf_event_hdr_t hdr;
+    mr_uintptr_t tid;
+    mr_uint32_t prio;
+    int mask;
+
+    MR_IGNORE(priv);
+
+    /* Check parameter */
+    if (!info) {
+        return;
+    }
+
+    /* Size record */
+    name_len = ctf_strnlen(info->name, MR_CTF_STR_MAX - 1U);
+    record_size = sizeof(hdr) + sizeof(tid) + sizeof(prio) + (name_len + 1U);
+    if (record_size
+        > (MR_CFG_XTRACE_CTF_PACKET_SIZE - sizeof(mr_ctf_packet_prefix_t))) {
+        mr_xtrace_dropped_inc();
+        return;
+    }
+
+    /* Init fields */
+    hdr.id = MR_CTF_EVENT_TASK_INFO;
+    hdr.timestamp = timestamp;
+    tid = info->id;
+    prio = info->prio;
+
+    /* Lock */
+    mask = mr_spinlock_lock_irqsave(&__ctf_lock);
+
+    /* Prepare packet space and write record */
+    ctf_prepare_record(timestamp, record_size);
+    mr_memcpy(&__ctf_pkt[__ctf_pos], &hdr, sizeof(hdr));
+    __ctf_pos += sizeof(hdr);
+    mr_memcpy(&__ctf_pkt[__ctf_pos], &tid, sizeof(tid));
+    __ctf_pos += sizeof(tid);
+    mr_memcpy(&__ctf_pkt[__ctf_pos], &prio, sizeof(prio));
+    __ctf_pos += sizeof(prio);
+    ctf_write_str(info->name, name_len);
+
+    /* Unlock */
+    mr_spinlock_unlock_irqrestore(&__ctf_lock, mask);
+}
+
+static void ctf_task_switch(void *priv, mr_uint64_t timestamp,
+                            mr_uintptr_t id) {
+    MR_IGNORE(priv);
+
+    /* Emit task switch */
+    ctf_emit_simple(MR_CTF_EVENT_TASK_SWITCH, timestamp, &id, sizeof(id));
+}
+
+static void ctf_isr_enter(void *priv, mr_uint64_t timestamp, mr_uint32_t irqn) {
+    MR_IGNORE(priv);
+
+    /* Emit ISR enter */
+    ctf_emit_simple(MR_CTF_EVENT_ISR_ENTER, timestamp, &irqn, sizeof(irqn));
+}
+
+static void ctf_isr_exit(void *priv, mr_uint64_t timestamp) {
+    MR_IGNORE(priv);
+
+    /* Emit ISR exit */
+    ctf_emit_simple(MR_CTF_EVENT_ISR_EXIT, timestamp, MR_NULL, 0U);
+}
+
+static void ctf_idle(void *priv, mr_uint64_t timestamp) {
+    MR_IGNORE(priv);
+
+    /* Emit idle */
+    ctf_emit_simple(MR_CTF_EVENT_IDLE, timestamp, MR_NULL, 0U);
 }
 
 static void ctf_escape_str(char *dst, mr_size_t size, const char *src) {
@@ -392,6 +520,46 @@ mr_ssize_t mr_xtrace_ctf_metadata(char *buf, mr_size_t size) {
         "        string name;\n"
         "        uint8_t argc;\n"
         "        uintptr_t args[argc];\n"
+        "    };\n"
+        "};\n\n"
+        "event {\n"
+        "    name = task_info;\n"
+        "    id = 4;\n"
+        "    stream_id = 0;\n"
+        "    fields := struct {\n"
+        "        uintptr_t tid;\n"
+        "        uint32_t prio;\n"
+        "        string name;\n"
+        "    };\n"
+        "};\n\n"
+        "event {\n"
+        "    name = task_switch;\n"
+        "    id = 5;\n"
+        "    stream_id = 0;\n"
+        "    fields := struct {\n"
+        "        uintptr_t tid;\n"
+        "    };\n"
+        "};\n\n"
+        "event {\n"
+        "    name = isr_enter;\n"
+        "    id = 6;\n"
+        "    stream_id = 0;\n"
+        "    fields := struct {\n"
+        "        uint32_t irqn;\n"
+        "    };\n"
+        "};\n\n"
+        "event {\n"
+        "    name = isr_exit;\n"
+        "    id = 7;\n"
+        "    stream_id = 0;\n"
+        "    fields := struct {\n"
+        "    };\n"
+        "};\n\n"
+        "event {\n"
+        "    name = idle;\n"
+        "    id = 8;\n"
+        "    stream_id = 0;\n"
+        "    fields := struct {\n"
         "    };\n"
         "};\n",
         ptr_bits, info.ts_freq, byte_order, app_name, os_name,

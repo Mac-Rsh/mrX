@@ -18,7 +18,7 @@ CLI 将各构建与维护工具整合到同一入口下，所有子命令共用�
 |------------|-----------------------------------------------|----------------------------------------------|
 | `kconfig`  | 读取 Kconfig 与 `.config` 生成 `mr_config.h`  | [Kconfig 配置脚本](../kconfig/kconfig.md)    |
 | `htc`      | 编译 `.hts`/`.htsi` 硬件描述为 `mr_hardgen.h` | [HTC 硬件描述编译](../htc/htc.md)            |
-| `rpc-idl`  | 编译 `.idl` 接口文件为 RPC C 代码             | [RPC IDL 编译](../rpc-idl/rpc-idl.md)        |
+| `xrpc-idl` | 编译 `.idl` 接口文件为 Xrpc C 代码            | [xRPC IDL 编译](../xrpc-idl/xrpc-idl.md)     |
 | `platform` | 安装、卸载或检查平台适配文件                  | [平台文件管理](../platform/platform.md)      |
 | `sections` | 向 GNU ld 链接脚本注入托管段规则              | [GNU ld 注册段处理](../sections/sections.md) |
 | `mdk`      | 增删、同步或重命名 Keil MDK 工程文件          | [Keil MDK 工程维护](../mdk/mdk.md)           |
@@ -51,7 +51,7 @@ python ./scripts/cli.py list
 python ./scripts/cli.py help kconfig
 python ./scripts/cli.py kconfig --no-ui
 python ./scripts/cli.py htc -i board.hts
-python ./scripts/cli.py rpc-idl -i service.idl
+python ./scripts/cli.py xrpc-idl -i service.idl
 ```
 
 ## 参数说明

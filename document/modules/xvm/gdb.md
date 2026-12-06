@@ -1,14 +1,14 @@
 # GDB 桩（Gdb）
 
 XVM 的 GDB 远程串行协议（RSP）适配器。宿主仅需注入字节收发回调，桩将标准 GDB
-命令映射到底层 [调试器](dbg.md) 与 [虚拟机](xvm.md) 接口，支持单线程远程调试。
+命令映射到底层 [调试器](debug.md) 与 [虚拟机](xvm.md) 接口，支持单线程远程调试。
 
 | 项目   | 说明                                                                                           |
 |--------|------------------------------------------------------------------------------------------------|
 | 功能宏 | `MR_USE_MODULE_XVM_GDB`（依赖 `MR_USE_MODULE_XVM_DEBUG`）                                      |
 | 头文件 | `<mrX/modules/xvm/mr_xvm_gdb.h>`（自动引入 `mr_xvm.h`）                                        |
-| 依赖   | [虚拟机](xvm.md)、[调试器](dbg.md)、[内存分配](../../libc/malloc.md)（仅 `mr_xvm_gdb_create`） |
-| 测试   | `test/modules/xvm/gdb.c`                                                                       |
+| 依赖   | [虚拟机](xvm.md)、[调试器](debug.md)、[内存分配](../../libc/malloc.md)（仅 `mr_xvm_gdb_create`） |
+| 测试   | `test/modules/xvm/xvm.c`                                                                       |
 
 ## 配置
 

@@ -87,7 +87,7 @@ static mr_err_t i2c_gpio_scl_high(drv_i2c_gpio_priv_t *priv) {
         return ret;
     }
     elapsed = 0;
-    while (MR_TRUE) {
+    while (1) {
         ret = i2c_gpio_read(&priv->scl, &value);
         if (ret != 0) {
             return ret;

@@ -17,6 +17,9 @@ stream、Slave 帧队列收发及 waitable 事件通知。
 | `MR_USE_DRIVER_SPI`        | bool | n      | 启用 SPI 控制器驱动，依赖 `MR_USE_DRIVER`                             |
 | `MR_USE_DRIVER_SPI_STREAM` | bool | y      | 启用单消息异步 stream 传输与相关 `ops` 回调，依赖 `MR_USE_DRIVER_SPI` |
 
+> 内置软件模拟后端：`compatible = "spi_gpio"`（需同时启用 `MR_USE_DRIVER_GPIO`），在
+> HardTree 节点提供 `sck`、`mosi`、`miso` 与 `cs` 属性即可实例化为标准 SPI Master。
+
 ## 快速上手
 
 配置片选 0 并执行一次“发送命令 + 接收 3 字节响应”传输：

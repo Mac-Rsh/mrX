@@ -43,11 +43,15 @@ static mr_err_t waitable_init(mr_waitable_t *able, const mr_clazz_t *clazz) {
     return mr_object_init((mr_object_t *)able, clazz);
 }
 
-mr_err_t mr_waitable_init(mr_waitable_t *able) {
-    const mr_clazz_t *clazz = MR_CLAZZES_STATIK(waitable);
-
+mr_err_t mr_waitable_derive_init(mr_waitable_t *able, const mr_clazz_t *clazz) {
     /* Check parameter */
     MR_ASSERT(able != MR_NULL);
+    MR_ASSERT(clazz != MR_NULL);
+
+    /* Check clazz */
+    if (!mr_clazz_is_kind_of(clazz, MR_CLAZZES_STATIK(waitable))) {
+        return -MR_EINVAL;
+    }
 
     /* Init waitable */
     return waitable_init(able, clazz);
@@ -257,13 +261,18 @@ static mr_err_t waiter_init(mr_waiter_t *wait, const mr_clazz_t *clazz,
     return mr_object_init((mr_object_t *)wait, clazz);
 }
 
-mr_err_t mr_waiter_init(mr_waiter_t *wait, mr_waiter_entry_t *entry,
-                        void *param, mr_wait_event_t event) {
-    const mr_clazz_t *clazz = MR_CLAZZES_STATIK(waiter);
-
+mr_err_t mr_waiter_derive_init(mr_waiter_t *wait, const mr_clazz_t *clazz,
+                               mr_waiter_entry_t *entry, void *param,
+                               mr_wait_event_t event) {
     /* Check parameter */
     MR_ASSERT(wait != MR_NULL);
+    MR_ASSERT(clazz != MR_NULL);
     MR_ASSERT(entry != MR_NULL);
+
+    /* Check clazz */
+    if (!mr_clazz_is_kind_of(clazz, MR_CLAZZES_STATIK(waiter))) {
+        return -MR_EINVAL;
+    }
 
     /* Init waiter */
     return waiter_init(wait, clazz, entry, param, event);

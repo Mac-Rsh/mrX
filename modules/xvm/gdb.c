@@ -156,6 +156,7 @@ static mr_size_t gdb_reply_stop(char reply[4], unsigned int signal) {
 }
 
 static unsigned int gdb_exception_signal(mr_uint32_t except_nr) {
+    /* Map XVM exception number to GDB POSIX signal */
     switch (except_nr) {
         case MR_XVM_EXCEPT_NR_BREAK: {
             return GDB_SIGNAL_TRAP;
@@ -452,10 +453,13 @@ static mr_bool_t gdb_xml_put(gdb_xml_win_t *win, const char *text) {
         win->pos += n;
         return MR_TRUE;
     }
+    /* Skip prefix before requested window offset */
     start = 0;
     if (win->pos < win->offset) {
         start = win->offset - win->pos;
     }
+
+    /* Clamp copy count to remaining window and buffer capacity */
     count = n - start;
     avail = 0;
     if (win->len < win->want) {
@@ -467,6 +471,8 @@ static mr_bool_t gdb_xml_put(gdb_xml_win_t *win, const char *text) {
     if (count > avail) {
         count = avail;
     }
+
+    /* Copy slice into output buffer and advance total byte cursor */
     if ((count > 0) && (win->buf != MR_NULL)) {
         mr_memcpy(win->buf + win->len, text + start, count);
         win->len += count;
@@ -598,6 +604,7 @@ static void gdb_put_hex_byte(char *output, mr_uint8_t byte) {
 static mr_bool_t gdb_get_hex_byte(const char *input, mr_uint8_t *byte) {
     int high, low;
 
+    /* Decode two hex nibbles into one byte */
     high = gdb_hex_value(input[0]);
     low = gdb_hex_value(input[1]);
     if ((high < 0) || (low < 0)) {
@@ -1170,6 +1177,7 @@ static void gdb_parse_byte(mr_xvm_gdb_t *gdb, char value) {
     int high, low;
     mr_size_t i;
 
+    /* Step RSP packet parser state machine */
     switch (gdb->parse.state) {
         case MR_XVM_GDB_PARSE_IDLE: {
             /* Interrupt, ACK or start of packet */

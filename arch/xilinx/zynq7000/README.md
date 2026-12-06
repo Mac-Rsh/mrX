@@ -6,6 +6,8 @@ BSP 驱动并行操作这些资源。同一外设的调用由上层串行化。�
 
 ## 接入 BSP
 
+CI 使用 AMD/Xilinx 发布的 ZedBoard CPU0 classic BSP 头文件检查平台编译（PR、push 与默认手动运行使用固定版本，每日定时与 `--upstream-sdk` 检查官方仓库默认分支最新 `HEAD`）；本地命令见 [CI 说明](../../../ci/README.md#4-芯片平台编译检查)。
+
 1. 在包含 `scripts/cli.py` 的 mrX 目录安装平台并生成配置：
 
    ```powershell

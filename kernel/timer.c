@@ -37,13 +37,18 @@ static mr_err_t timer_init(mr_timer_t *timer, const mr_clazz_t *clazz,
     return mr_object_init((mr_object_t *)timer, clazz);
 }
 
-mr_err_t mr_timer_init(mr_timer_t *timer, mr_timer_entry_t *entry, void *param,
-                       mr_tick_t tick) {
-    const mr_clazz_t *clazz = MR_CLAZZES_STATIK(timer);
-
+mr_err_t mr_timer_derive_init(mr_timer_t *timer, const mr_clazz_t *clazz,
+                              mr_timer_entry_t *entry, void *param,
+                              mr_tick_t tick) {
     /* Check parameter */
     MR_ASSERT(timer != MR_NULL);
+    MR_ASSERT(clazz != MR_NULL);
     MR_ASSERT((entry != MR_NULL) && ((tick & (~MR_TIMER_PERIODIC)) > 0U));
+
+    /* Check clazz */
+    if (!mr_clazz_is_kind_of(clazz, MR_CLAZZES_STATIK(timer))) {
+        return -MR_EINVAL;
+    }
 
     /* Init timer */
     return timer_init(timer, clazz, entry, param, tick);

@@ -51,8 +51,8 @@ API 与使用方式见 [ETH 驱动](eth.md)。
        ）与接收长度 `frame->size`。
     3. 解除描述符关联并释放提交锁，再调用
        `mr_eth_event_raise(drv, event, frame)`。
-- **Lifecycle 与 Shutdown**：`eth_init` 先初始化 `waitable`，再调用
-  `ops->configure`；失败时回滚硬件并由公共层销毁 `waitable`。`eth_deinit` 调用
+- **Lifecycle 与 Shutdown**：`eth_init` 仅初始化 `waitable` 并清零 `stats`，硬件参数在
+  `mr_eth_configure()` 时下发给 `ops->configure`；`eth_deinit` 调用
   `ops->configure(..., MR_ETH_SPEED_OFF)`，若驱动处于 `MR_DRIVER_IS_DYING(drv)`
   状态，后端必须强制停止硬件与 DMA，跳过 Wait 通知直接结束。
 

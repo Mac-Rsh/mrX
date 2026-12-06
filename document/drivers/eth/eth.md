@@ -102,7 +102,8 @@ mr_ssize_t eth_poll_rx(const char *name, void *buf, mr_size_t capacity) {
 
 ## 内部实现
 
-`drivers/eth/eth.c` 中的 `eth_init` 先校验配置并初始化 `waitable`，再调用
-`ops->configure` 应用初始配置；`eth_deinit` 下发 `MR_ETH_SPEED_OFF` 关闭端口后销毁
+`drivers/eth/eth.c` 中的 `eth_init` 初始化 `waitable` 并清零 `stats`（硬件配置在
+`setup` 后通过 `mr_eth_configure()` 应用）；`eth_deinit` 下发 `MR_ETH_SPEED_OFF`
+关闭端口后销毁
 `waitable`；`eth_release` 释放动态创建的 `mr_eth_data_t`。公共层在 `mr_eth_read` /
 `mr_eth_write` 与 `mr_eth_event_raise` 中统一维护 `mr_eth_data_t.stats`。

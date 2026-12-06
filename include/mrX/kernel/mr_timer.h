@@ -74,6 +74,20 @@ typedef void(mr_timer_entry_t)(mr_timer_t *timer, void *param);
                          (_param), (_tick))
 
 /**
+ * @brief This function initializes a timer with a derived class.
+ *
+ * @param timer The timer.
+ * @param clazz A class derived from the static timer class.
+ * @param entry The timer entry.
+ * @param param The entry parameter.
+ * @param tick The timer tick.
+ * @return 0 on success, a negative error code on failure.
+ */
+mr_err_t mr_timer_derive_init(mr_timer_t *timer, const mr_clazz_t *clazz,
+                              mr_timer_entry_t *entry, void *param,
+                              mr_tick_t tick);
+
+/**
  * @brief This function initializes a timer.
  *
  * @param timer The timer.
@@ -82,8 +96,13 @@ typedef void(mr_timer_entry_t)(mr_timer_t *timer, void *param);
  * @param tick The timing tick(period: 'tick | MR_TIMER_PERIODIC').
  * @return 0 on success, a negative error code on failure.
  */
-mr_err_t mr_timer_init(mr_timer_t *timer, mr_timer_entry_t *entry, void *param,
-                       mr_tick_t tick);
+MR_INLINE mr_err_t mr_timer_init(mr_timer_t *timer, mr_timer_entry_t *entry,
+                                 void *param, mr_tick_t tick) {
+    const mr_clazz_t *clazz = MR_CLAZZES_STATIK(timer);
+
+    /* Init timer */
+    return mr_timer_derive_init(timer, clazz, entry, param, tick);
+}
 
 /**
  * @brief This function creates a timer.

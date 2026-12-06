@@ -37,7 +37,7 @@ static void assert_output_decimal(int value) {
 
 void mr_port_assert(const char *file, int line, const char *expr) {
     /* Output assertion location */
-    mr_port_output("\r\nmrX assertion failed: ", 24U);
+    mr_port_output("\nmrX assertion failed: ", 24U);
     if (file) {
         mr_port_output(file, (mr_size_t)mr_strlen(file));
     }
@@ -49,7 +49,7 @@ void mr_port_assert(const char *file, int line, const char *expr) {
     if (expr) {
         mr_port_output(expr, (mr_size_t)mr_strlen(expr));
     }
-    mr_port_output(")\r\n", 3U);
+    mr_port_output(")\n", 3U);
 
     /* Stop execution */
     __disable_irq();

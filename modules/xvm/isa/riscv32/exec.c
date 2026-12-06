@@ -111,102 +111,80 @@ static const mr_uint8_t __loop_mul_map[8] = {
 };
 #endif /* defined(MR_USE_MODULE_XVM_RISCV32_LOOP_ACCEL) */
 
-MR_INLINE void exec_counter_flush(core_t *core, mr_uint32_t cur_i,
-                                  mr_uint32_t *base_i) {
-    mr_uint32_t delta;
+MR_INLINE int instr_exec_op_imm(core_t *core, mr_uint32_t raw) {
+    mr_uint32_t funct3, funct7, rd, rs1, imm, res;
 
-    /* Flush retired instructions in [*base_i, cur_i) into 64-bit counters */
-    delta = cur_i - *base_i;
-    if (delta != 0U) {
-        CORE_REG_MCYCLE(core) += delta;
-        CORE_REG_MINSTRET(core) += delta;
-        *base_i = cur_i;
-    }
-}
+    /* Decode I-type fields */
+    funct3 = INSTR_FUNCT3(raw);
+    rd = INSTR_RD(raw);
+    rs1 = CORE_REG_X(core, INSTR_RS1(raw));
+    imm = INSTR_I_IMM(raw);
 
-MR_INLINE mr_uint32_t exec_irq_enabled(const core_t *core) {
-    /* Check global MIE and any enabled machine interrupt source */
-    return ((CORE_REG_MSTATUS(core) & REG_MSTATUS_MIE)
-            && (CORE_REG_MIE(core)
-                & (REG_MIE_MEIE | REG_MIE_MSIE | REG_MIE_MTIE)))
-             ? 1U
-             : 0U;
-}
-
-MR_INLINE mr_uint32_t exec_timer_at(const core_t *core, mr_uint32_t base_i,
-                                    mr_uint32_t step) {
-    mr_uint64_t mcycle, mtimecmp, diff;
-    mr_uint32_t rem;
-
-    /* Skip timer scheduling when MTI is masked */
-    if (!(CORE_REG_MSTATUS(core) & REG_MSTATUS_MIE)
-        || !(CORE_REG_MIE(core) & REG_MIE_MTIE)) {
-        return step;
-    }
-
-    /* Check whether CLINT timer has already expired */
-    mcycle = CORE_REG_MCYCLE(core);
-    mtimecmp = core->clint.mtimecmp;
-    if (mcycle >= mtimecmp) {
-        return base_i;
-    }
-
-    /* Clamp next timer expiry step to the current run budget */
-    diff = mtimecmp - mcycle;
-    rem = step - base_i;
-    if (diff >= (mr_uint64_t)rem) {
-        return step;
-    }
-    return base_i + (mr_uint32_t)diff;
-}
-
-MR_INLINE int instr_fetch(core_t *core, const mr_uint8_t *image,
-                          mr_size_t image_size, mr_uint32_t addr,
-                          mr_uint32_t *val, mr_uint32_t *instr_len) {
-#if defined(MR_USE_MODULE_XVM_RISCV32_C)
-    mr_uint16_t lo;
-    int ret;
-#endif /* defined(MR_USE_MODULE_XVM_RISCV32_C) */
-
-    /* Check instruction address alignment */
-    if (!CORE_ADDR_IS_ALIGN(addr, CORE_INSTR_ALIGN)) {
-        core->trap_mtval = addr;
-        return -MR_XVM_EXCEPT_NR_ALIGN;
-    }
-
-#if defined(MR_USE_MODULE_XVM_RISCV32_C)
-    /* Fetch first 16-bit parcel */
-    if ((image_size >= 2U) && (addr <= (image_size - 2U))) {
-        lo = core_load16(image + addr);
-        if ((lo & 0x3U) != 0x3U) {
-            ret = xvm_riscv32_rvc_expand(lo, val);
-            if (ret != 0) {
-                core->trap_mtval = (mr_uint32_t)lo;
-                return ret;
+    /* Handle SYSTEM trap/return instructions (funct3 == 0) */
+    if (funct3 == 0x0U) {
+        /* ADDI */
+        res = rs1 + imm;
+    } else {
+        switch (funct3) {
+            /* SLLI */
+            case 0x1U: {
+                if (INSTR_FUNCT7(raw) != 0x00U) {
+                    core->trap_mtval = raw;
+                    return -MR_XVM_EXCEPT_NR_ILLEGAL;
+                }
+                res = rs1 << (imm & 0x1fU);
+                break;
             }
-            *instr_len = 2U;
-            return 0;
-        }
-        /* 32-bit instruction: fetch upper 16-bit parcel */
-        if ((image_size >= 4U) && (addr <= (image_size - 4U))) {
-            *val = (mr_uint32_t)lo
-                 | ((mr_uint32_t)core_load16(image + addr + 2U) << 16);
-            *instr_len = 4U;
-            return 0;
+            /* SLTI */
+            case 0x2U: {
+                res = ((mr_int32_t)rs1 < (mr_int32_t)imm) ? 1U : 0U;
+                break;
+            }
+            /* SLTIU */
+            case 0x3U: {
+                res = (rs1 < imm) ? 1U : 0U;
+                break;
+            }
+            /* XORI */
+            case 0x4U: {
+                res = rs1 ^ imm;
+                break;
+            }
+            case 0x5U: {
+                funct7 = INSTR_FUNCT7(raw);
+                /* SRLI */
+                /* Decode R-type base ALU or M-extension instruction */
+    if (funct7 == 0x00U) {
+                    res = rs1 >> (imm & 0x1fU);
+                } else if (funct7 == 0x20U) {
+                    /* SRAI */
+                    res = core_sra32(rs1, imm);
+                } else {
+                    core->trap_mtval = raw;
+                    return -MR_XVM_EXCEPT_NR_ILLEGAL;
+                }
+                break;
+            }
+            /* ORI */
+            case 0x6U: {
+                res = rs1 | imm;
+                break;
+            }
+            /* ANDI */
+            case 0x7U: {
+                res = rs1 & imm;
+                break;
+            }
+            default: {
+                core->trap_mtval = raw;
+                return -MR_XVM_EXCEPT_NR_ILLEGAL;
+            }
         }
     }
-    core->trap_mtval = addr;
-    return -MR_XVM_EXCEPT_NR_ACCESS;
-#else
-    /* Fetch 32-bit instruction */
-    if ((image_size >= 4U) && (addr <= (image_size - 4U))) {
-        *val = core_load32(image + addr);
-        *instr_len = 4U;
-        return 0;
+    if (rd != 0U) {
+        CORE_REG_X(core, rd) = res;
     }
-    core->trap_mtval = addr;
-    return -MR_XVM_EXCEPT_NR_ACCESS;
-#endif /* defined(MR_USE_MODULE_XVM_RISCV32_C) */
+    return TRAP_TYPE_NONE;
 }
 
 MR_INLINE int instr_exec_op(core_t *core, mr_uint32_t raw) {
@@ -220,8 +198,10 @@ MR_INLINE int instr_exec_op(core_t *core, mr_uint32_t raw) {
     rs1 = CORE_REG_X(core, INSTR_RS1(raw));
     rs2 = CORE_REG_X(core, INSTR_RS2(raw));
 
+    /* Decode R-type base ALU or M-extension instruction */
     if (funct7 == 0x00U) {
-        if (funct3 == 0x0U) {
+        /* Handle SYSTEM trap/return instructions (funct3 == 0) */
+    if (funct3 == 0x0U) {
             /* ADD */
             res = rs1 + rs2;
         } else {
@@ -269,7 +249,8 @@ MR_INLINE int instr_exec_op(core_t *core, mr_uint32_t raw) {
         }
     } else if (funct7 == 0x20U) {
         /* SUB */
-        if (funct3 == 0x0U) {
+        /* Handle SYSTEM trap/return instructions (funct3 == 0) */
+    if (funct3 == 0x0U) {
             res = rs1 - rs2;
         } else if (funct3 == 0x5U) {
             /* SRA */
@@ -353,78 +334,17 @@ MR_INLINE int instr_exec_op(core_t *core, mr_uint32_t raw) {
     return TRAP_TYPE_NONE;
 }
 
-MR_INLINE int instr_exec_op_imm(core_t *core, mr_uint32_t raw) {
-    mr_uint32_t funct3, funct7, rd, rs1, imm, res;
+MR_INLINE void exec_counter_flush(core_t *core, mr_uint32_t cur_i,
+                                  mr_uint32_t *base_i) {
+    mr_uint32_t delta;
 
-    /* Decode I-type fields */
-    funct3 = INSTR_FUNCT3(raw);
-    rd = INSTR_RD(raw);
-    rs1 = CORE_REG_X(core, INSTR_RS1(raw));
-    imm = INSTR_I_IMM(raw);
-
-    if (funct3 == 0x0U) {
-        /* ADDI */
-        res = rs1 + imm;
-    } else {
-        switch (funct3) {
-            /* SLLI */
-            case 0x1U: {
-                if (INSTR_FUNCT7(raw) != 0x00U) {
-                    core->trap_mtval = raw;
-                    return -MR_XVM_EXCEPT_NR_ILLEGAL;
-                }
-                res = rs1 << (imm & 0x1fU);
-                break;
-            }
-            /* SLTI */
-            case 0x2U: {
-                res = ((mr_int32_t)rs1 < (mr_int32_t)imm) ? 1U : 0U;
-                break;
-            }
-            /* SLTIU */
-            case 0x3U: {
-                res = (rs1 < imm) ? 1U : 0U;
-                break;
-            }
-            /* XORI */
-            case 0x4U: {
-                res = rs1 ^ imm;
-                break;
-            }
-            case 0x5U: {
-                funct7 = INSTR_FUNCT7(raw);
-                /* SRLI */
-                if (funct7 == 0x00U) {
-                    res = rs1 >> (imm & 0x1fU);
-                } else if (funct7 == 0x20U) {
-                    /* SRAI */
-                    res = core_sra32(rs1, imm);
-                } else {
-                    core->trap_mtval = raw;
-                    return -MR_XVM_EXCEPT_NR_ILLEGAL;
-                }
-                break;
-            }
-            /* ORI */
-            case 0x6U: {
-                res = rs1 | imm;
-                break;
-            }
-            /* ANDI */
-            case 0x7U: {
-                res = rs1 & imm;
-                break;
-            }
-            default: {
-                core->trap_mtval = raw;
-                return -MR_XVM_EXCEPT_NR_ILLEGAL;
-            }
-        }
+    /* Flush retired instructions in [*base_i, cur_i) into 64-bit counters */
+    delta = cur_i - *base_i;
+    if (delta != 0U) {
+        CORE_REG_MCYCLE(core) += delta;
+        CORE_REG_MINSTRET(core) += delta;
+        *base_i = cur_i;
     }
-    if (rd != 0U) {
-        CORE_REG_X(core, rd) = res;
-    }
-    return TRAP_TYPE_NONE;
 }
 
 MR_INLINE int instr_exec_load(core_t *core, mr_uint32_t raw, mr_uint32_t cur_pc,
@@ -578,6 +498,33 @@ MR_INLINE int instr_exec_load(core_t *core, mr_uint32_t raw, mr_uint32_t cur_pc,
     return TRAP_TYPE_NONE;
 }
 
+MR_INLINE mr_uint32_t exec_timer_at(const core_t *core, mr_uint32_t base_i,
+                                    mr_uint32_t step) {
+    mr_uint64_t mcycle, mtimecmp, diff;
+    mr_uint32_t rem;
+
+    /* Skip timer scheduling when MTI is masked */
+    if (!(CORE_REG_MSTATUS(core) & REG_MSTATUS_MIE)
+        || !(CORE_REG_MIE(core) & REG_MIE_MTIE)) {
+        return step;
+    }
+
+    /* Check whether CLINT timer has already expired */
+    mcycle = CORE_REG_MCYCLE(core);
+    mtimecmp = core->clint.mtimecmp;
+    if (mcycle >= mtimecmp) {
+        return base_i;
+    }
+
+    /* Clamp next timer expiry step to the current run budget */
+    diff = mtimecmp - mcycle;
+    rem = step - base_i;
+    if (diff >= (mr_uint64_t)rem) {
+        return step;
+    }
+    return base_i + (mr_uint32_t)diff;
+}
+
 MR_INLINE int instr_exec_store(core_t *core, mr_uint32_t raw,
                                mr_uint32_t cur_pc, mr_uint32_t cur_i,
                                mr_uint32_t *counter_base_i,
@@ -664,6 +611,64 @@ MR_INLINE int instr_exec_store(core_t *core, mr_uint32_t raw,
     return TRAP_TYPE_NONE;
 }
 
+MR_INLINE mr_uint32_t exec_irq_enabled(const core_t *core) {
+    /* Check global MIE and any enabled machine interrupt source */
+    return ((CORE_REG_MSTATUS(core) & REG_MSTATUS_MIE)
+            && (CORE_REG_MIE(core)
+                & (REG_MIE_MEIE | REG_MIE_MSIE | REG_MIE_MTIE)))
+             ? 1U
+             : 0U;
+}
+
+MR_INLINE int instr_fetch(core_t *core, const mr_uint8_t *image,
+                          mr_size_t image_size, mr_uint32_t addr,
+                          mr_uint32_t *val, mr_uint32_t *instr_len) {
+#if defined(MR_USE_MODULE_XVM_RISCV32_C)
+    mr_uint16_t lo;
+    int ret;
+#endif /* defined(MR_USE_MODULE_XVM_RISCV32_C) */
+
+    /* Check instruction address alignment */
+    if (!CORE_ADDR_IS_ALIGN(addr, CORE_INSTR_ALIGN)) {
+        core->trap_mtval = addr;
+        return -MR_XVM_EXCEPT_NR_ALIGN;
+    }
+
+#if defined(MR_USE_MODULE_XVM_RISCV32_C)
+    /* Fetch first 16-bit parcel */
+    if ((image_size >= 2U) && (addr <= (image_size - 2U))) {
+        lo = core_load16(image + addr);
+        if ((lo & 0x3U) != 0x3U) {
+            ret = xvm_riscv32_rvc_expand(lo, val);
+            if (ret != 0) {
+                core->trap_mtval = (mr_uint32_t)lo;
+                return ret;
+            }
+            *instr_len = 2U;
+            return 0;
+        }
+        /* 32-bit instruction: fetch upper 16-bit parcel */
+        if ((image_size >= 4U) && (addr <= (image_size - 4U))) {
+            *val = (mr_uint32_t)lo
+                 | ((mr_uint32_t)core_load16(image + addr + 2U) << 16);
+            *instr_len = 4U;
+            return 0;
+        }
+    }
+    core->trap_mtval = addr;
+    return -MR_XVM_EXCEPT_NR_ACCESS;
+#else
+    /* Fetch 32-bit instruction */
+    if ((image_size >= 4U) && (addr <= (image_size - 4U))) {
+        *val = core_load32(image + addr);
+        *instr_len = 4U;
+        return 0;
+    }
+    core->trap_mtval = addr;
+    return -MR_XVM_EXCEPT_NR_ACCESS;
+#endif /* defined(MR_USE_MODULE_XVM_RISCV32_C) */
+}
+
 #if defined(MR_USE_MODULE_XVM_RISCV32_LOOP_ACCEL)
 MR_INLINE mr_bool_t loop_miss_filter_hit(const core_t *core,
                                          mr_uint32_t branch_pc) {
@@ -688,183 +693,6 @@ MR_INLINE void loop_miss_filter_add(core_t *core, mr_uint32_t branch_pc) {
     }
 }
 
-MR_INLINE mr_bool_t loop_is_addi_self(mr_uint32_t raw, mr_uint8_t *reg,
-                                      mr_int32_t *imm) {
-    mr_uint32_t rd;
-
-    /* Match ADDI rd, rd, imm (rd != x0) */
-    if ((INSTR_OPCODE(raw) != 0b0010011U) || (INSTR_FUNCT3(raw) != 0x0U)) {
-        return MR_FALSE;
-    }
-    rd = INSTR_RD(raw);
-    if ((rd == 0U) || (rd != INSTR_RS1(raw))) {
-        return MR_FALSE;
-    }
-    *reg = (mr_uint8_t)rd;
-    *imm = (mr_int32_t)INSTR_I_IMM(raw);
-    return MR_TRUE;
-}
-
-MR_INLINE mr_bool_t loop_is_load(mr_uint32_t raw, mr_uint8_t *rd,
-                                 mr_uint8_t *rs1, mr_int32_t *off,
-                                 mr_uint8_t *funct3, mr_uint8_t *wshift) {
-    mr_uint32_t f3, dst;
-
-    /* Match LOAD rd, off(rs1) with non-zero rd */
-    if (INSTR_OPCODE(raw) != 0b0000011U) {
-        return MR_FALSE;
-    }
-    dst = INSTR_RD(raw);
-    if (dst == 0U) {
-        return MR_FALSE;
-    }
-
-    /* Decode access width shift from funct3 */
-    f3 = INSTR_FUNCT3(raw);
-    if ((f3 == 0x0U) || (f3 == 0x4U)) {
-        *wshift = 0U;
-    } else if ((f3 == 0x1U) || (f3 == 0x5U)) {
-        *wshift = 1U;
-    } else if (f3 == 0x2U) {
-        *wshift = 2U;
-    } else {
-        return MR_FALSE;
-    }
-    *rd = (mr_uint8_t)dst;
-    *rs1 = (mr_uint8_t)INSTR_RS1(raw);
-    *off = (mr_int32_t)INSTR_I_IMM(raw);
-    *funct3 = (mr_uint8_t)f3;
-    return MR_TRUE;
-}
-
-MR_INLINE mr_bool_t loop_is_store(mr_uint32_t raw, mr_uint8_t *rs1,
-                                  mr_uint8_t *rs2, mr_int32_t *off,
-                                  mr_uint8_t *wshift) {
-    mr_uint32_t f3;
-
-    /* Match STORE rs2, off(rs1) (SB/SH/SW) */
-    if (INSTR_OPCODE(raw) != 0b0100011U) {
-        return MR_FALSE;
-    }
-    f3 = INSTR_FUNCT3(raw);
-    if (f3 > 0x2U) {
-        return MR_FALSE;
-    }
-    *rs1 = (mr_uint8_t)INSTR_RS1(raw);
-    *rs2 = (mr_uint8_t)INSTR_RS2(raw);
-    *off = (mr_int32_t)INSTR_S_IMM(raw);
-    *wshift = (mr_uint8_t)f3;
-    return MR_TRUE;
-}
-
-MR_INLINE mr_bool_t loop_is_add_acc(mr_uint32_t raw, mr_uint8_t val_reg,
-                                    mr_uint8_t *acc_reg) {
-    mr_uint32_t rd, rs1, rs2;
-
-    /* Match ADD acc, acc, val (or ADD acc, val, acc) */
-    if ((INSTR_OPCODE(raw) != 0b0110011U) || (INSTR_FUNCT3(raw) != 0x0U)
-        || (INSTR_FUNCT7(raw) != 0x00U)) {
-        return MR_FALSE;
-    }
-    rd = INSTR_RD(raw);
-    rs1 = INSTR_RS1(raw);
-    rs2 = INSTR_RS2(raw);
-    if (rd == 0U) {
-        return MR_FALSE;
-    }
-    if ((rs1 == rd) && (rs2 == val_reg)) {
-        *acc_reg = (mr_uint8_t)rd;
-        return MR_TRUE;
-    }
-    if ((rs2 == rd) && (rs1 == val_reg)) {
-        *acc_reg = (mr_uint8_t)rd;
-        return MR_TRUE;
-    }
-    return MR_FALSE;
-}
-
-MR_INLINE mr_uint32_t loop_load_elem(const mr_uint8_t *ptr, mr_uint8_t funct3) {
-    /* Load element with matching sign/zero extension */
-    switch (funct3) {
-        /* LB */
-        case 0x0U: {
-            return (mr_uint32_t)(mr_int8_t)core_load8(ptr);
-        }
-        /* LH */
-        case 0x1U: {
-            return (mr_uint32_t)(mr_int16_t)core_load16(ptr);
-        }
-        /* LW */
-        case 0x2U: {
-            return core_load32(ptr);
-        }
-        /* LBU */
-        case 0x4U: {
-            return (mr_uint32_t)core_load8(ptr);
-        }
-        /* LHU */
-        default: {
-            return (mr_uint32_t)core_load16(ptr);
-        }
-    }
-}
-
-MR_INLINE mr_uint32_t loop_rem_iters_step(mr_uint32_t cur, mr_uint32_t end,
-                                          mr_uint8_t b_f3, mr_uint8_t wshift) {
-    mr_uint32_t diff;
-    mr_uint32_t w;
-
-    /* Compute remaining iterations for pointer-step loops */
-    if (b_f3 == 0x1U) {
-        /* BNE */
-        diff = end - cur;
-        w = 1U << wshift;
-        if ((diff == 0U) || ((diff & (w - 1U)) != 0U)) {
-            return 0U;
-        }
-        return diff >> wshift;
-    }
-    if (b_f3 == 0x6U) {
-        /* BLTU */
-        if (cur >= end) {
-            return 0U;
-        }
-        return ((end - cur - 1U) >> wshift) + 1U;
-    }
-    return 0U;
-}
-
-MR_INLINE mr_bool_t loop_branch_taken(mr_uint8_t funct3, mr_uint32_t rs1,
-                                      mr_uint32_t rs2) {
-    /* Evaluate branch condition */
-    switch (funct3) {
-        /* BEQ */
-        case 0x0U: {
-            return (rs1 == rs2);
-        }
-        /* BNE */
-        case 0x1U: {
-            return (rs1 != rs2);
-        }
-        /* BLT */
-        case 0x4U: {
-            return ((mr_int32_t)rs1 < (mr_int32_t)rs2);
-        }
-        /* BGE */
-        case 0x5U: {
-            return ((mr_int32_t)rs1 >= (mr_int32_t)rs2);
-        }
-        /* BLTU */
-        case 0x6U: {
-            return (rs1 < rs2);
-        }
-        /* BGEU */
-        default: {
-            return (rs1 >= rs2);
-        }
-    }
-}
-
 static mr_bool_t loop_decode_uop(mr_uint32_t raw, mr_uint32_t pc,
                                  loop_uop_t *uop) {
     mr_uint32_t opcode, funct3, funct7, rd;
@@ -882,10 +710,12 @@ static mr_bool_t loop_decode_uop(mr_uint32_t raw, mr_uint32_t pc,
         /* OP (R-type): RV32IM */
         case 0b0110011U: {
             funct7 = INSTR_FUNCT7(raw);
-            if (funct7 == 0x00U) {
+            /* Decode R-type base ALU or M-extension instruction */
+    if (funct7 == 0x00U) {
                 uop->op = __loop_op_map[funct3];
             } else if (funct7 == 0x20U) {
-                if (funct3 == 0x0U) {
+                /* Handle SYSTEM trap/return instructions (funct3 == 0) */
+    if (funct3 == 0x0U) {
                     uop->op = UOP_SUB;
                 } else if (funct3 == 0x5U) {
                     uop->op = UOP_SRA;
@@ -933,7 +763,8 @@ static mr_bool_t loop_decode_uop(mr_uint32_t raw, mr_uint32_t pc,
                 case 0x5U: {
                     funct7 = INSTR_FUNCT7(raw);
                     uop->imm &= 0x1fU;
-                    if (funct7 == 0x00U) {
+                    /* Decode R-type base ALU or M-extension instruction */
+    if (funct7 == 0x00U) {
                         uop->op = UOP_SRLI;
                     } else if (funct7 == 0x20U) {
                         uop->op = UOP_SRAI;
@@ -1016,179 +847,100 @@ static mr_bool_t loop_decode_uop(mr_uint32_t raw, mr_uint32_t pc,
     }
 }
 
-MR_INLINE mr_uint32_t loop_uop_pc(const loop_desc_t *desc,
-                                  const mr_uint8_t *pc_offs, mr_uint32_t k) {
-    /* Map micro-op index to caller or inlined callee PC */
-    if ((k >= desc->u.dec.callee_start) && (k < desc->u.dec.callee_end)) {
-        return desc->u.dec.callee_pc + pc_offs[k];
+MR_INLINE mr_bool_t loop_is_addi_self(mr_uint32_t raw, mr_uint8_t *reg,
+                                      mr_int32_t *imm) {
+    mr_uint32_t rd;
+
+    /* Match ADDI rd, rd, imm (rd != x0) */
+    if ((INSTR_OPCODE(raw) != 0b0010011U) || (INSTR_FUNCT3(raw) != 0x0U)) {
+        return MR_FALSE;
     }
-    return desc->loop_start + pc_offs[k];
+    rd = INSTR_RD(raw);
+    if ((rd == 0U) || (rd != INSTR_RS1(raw))) {
+        return MR_FALSE;
+    }
+    *reg = (mr_uint8_t)rd;
+    *imm = (mr_int32_t)INSTR_I_IMM(raw);
+    return MR_TRUE;
 }
 
-MR_INLINE mr_uint32_t loop_fault_retired(const loop_desc_t *desc, mr_uint32_t k,
-                                         mr_uint32_t skipped) {
-    mr_uint32_t elided;
+MR_INLINE mr_bool_t loop_is_store(mr_uint32_t raw, mr_uint8_t *rs1,
+                                  mr_uint8_t *rs2, mr_int32_t *off,
+                                  mr_uint8_t *wshift) {
+    mr_uint32_t f3;
 
-    /* Add back elided dead AUIPC/ret instructions preceding micro-op k */
-    elided = 0U;
-    if (desc->u.dec.callee_end > 0U) {
-        if (k >= desc->u.dec.callee_start) {
-            elided += desc->u.dec.elided_call;
-        }
-        if (k >= desc->u.dec.callee_end) {
-            elided += desc->u.dec.elided_ret;
-        }
+    /* Match STORE rs2, off(rs1) (SB/SH/SW) */
+    if (INSTR_OPCODE(raw) != 0b0100011U) {
+        return MR_FALSE;
     }
-    return k + elided - skipped;
+    f3 = INSTR_FUNCT3(raw);
+    if (f3 > 0x2U) {
+        return MR_FALSE;
+    }
+    *rs1 = (mr_uint8_t)INSTR_RS1(raw);
+    *rs2 = (mr_uint8_t)INSTR_RS2(raw);
+    *off = (mr_int32_t)INSTR_S_IMM(raw);
+    *wshift = (mr_uint8_t)f3;
+    return MR_TRUE;
 }
 
-#if !defined(MR_USE_MODULE_XVM_RISCV32_LOOP_SHARED)
-static mr_bool_t loop_can_decode(core_t *core, const mr_uint8_t *image,
-                                 mr_size_t image_size, mr_uint32_t loop_start,
-                                 mr_uint32_t branch_pc,
-                                 mr_uint32_t branch_raw) {
-    mr_uint32_t pc, raw, len, count, max_body, b_f3, opcode, rd, rs1;
-    mr_uint32_t const_reg, const_val, callee_pc, ret_pc, c_pc, c_raw, c_len;
-    mr_uint32_t link_reg, target_pc;
-    mr_bool_t has_callee, is_call;
-    loop_uop_t tmp;
+MR_INLINE mr_bool_t loop_is_load(mr_uint32_t raw, mr_uint8_t *rd,
+                                 mr_uint8_t *rs1, mr_int32_t *off,
+                                 mr_uint8_t *funct3, mr_uint8_t *wshift) {
+    mr_uint32_t f3, dst;
 
-    /* Validate closing branch opcode (Bxx or unconditional JAL x0) */
-    if (INSTR_OPCODE(branch_raw) == 0b1101111U) {
-        if (INSTR_RD(branch_raw) != 0U) {
-            return MR_FALSE;
-        }
+    /* Match LOAD rd, off(rs1) with non-zero rd */
+    if (INSTR_OPCODE(raw) != 0b0000011U) {
+        return MR_FALSE;
+    }
+    dst = INSTR_RD(raw);
+    if (dst == 0U) {
+        return MR_FALSE;
+    }
+
+    /* Decode access width shift from funct3 */
+    f3 = INSTR_FUNCT3(raw);
+    if ((f3 == 0x0U) || (f3 == 0x4U)) {
+        *wshift = 0U;
+    } else if ((f3 == 0x1U) || (f3 == 0x5U)) {
+        *wshift = 1U;
+    } else if (f3 == 0x2U) {
+        *wshift = 2U;
     } else {
-        b_f3 = INSTR_FUNCT3(branch_raw);
-        if ((b_f3 == 0x2U) || (b_f3 == 0x3U)) {
-            return MR_FALSE;
-        }
+        return MR_FALSE;
     }
-
-    /* Read-only pre-scan: reject non-decodable loops without touching cache */
-    max_body = MR_CFG_XVM_RISCV32_LOOP_CACHE_SIZE - 1U;
-    pc = loop_start;
-    count = 0U;
-    const_reg = 0U;
-    const_val = 0U;
-    callee_pc = 0U;
-    ret_pc = 0U;
-    link_reg = 0U;
-    has_callee = MR_FALSE;
-    while (pc < branch_pc) {
-        if ((count >= max_body) || ((pc - loop_start) > 255U)) {
-            return MR_FALSE;
-        }
-        if (instr_fetch(core, image, image_size, pc, &raw, &len) != 0) {
-            return MR_FALSE;
-        }
-        opcode = INSTR_OPCODE(raw);
-        rd = INSTR_RD(raw);
-
-        /* Accept unconditional JAL x0 as internal skip or out-of-loop exit */
-        if ((opcode == 0b1101111U) && (rd == 0U)) {
-            target_pc = pc + INSTR_J_IMM(raw);
-            if ((target_pc >= loop_start) && (target_pc <= pc)) {
-                return MR_FALSE;
-            }
-            count++;
-            pc += len;
-            continue;
-        }
-
-        /* Reject dynamic/load-fed JALR and second calls early */
-        is_call = MR_FALSE;
-        if (opcode == 0b1101111U) {
-            if (has_callee) {
-                return MR_FALSE;
-            }
-            callee_pc = pc + INSTR_J_IMM(raw);
-            ret_pc = pc + len;
-            link_reg = rd;
-            is_call = MR_TRUE;
-        } else if (opcode == 0b1100111U) {
-            rs1 = INSTR_RS1(raw);
-            if ((INSTR_FUNCT3(raw) != 0x0U) || (rd == 0U) || has_callee
-                || (rs1 == 0U) || (rs1 != const_reg)) {
-                return MR_FALSE;
-            }
-            callee_pc = (const_val + INSTR_I_IMM(raw)) & ~1U;
-            ret_pc = pc + len;
-            link_reg = rd;
-            is_call = MR_TRUE;
-        }
-
-        /* Pre-check static leaf callee */
-        if (is_call) {
-            count++;
-            c_pc = callee_pc;
-            while (MR_TRUE) {
-                if ((count >= max_body) || ((c_pc - callee_pc) > 255U)) {
-                    return MR_FALSE;
-                }
-                if (instr_fetch(core, image, image_size, c_pc, &c_raw, &c_len)
-                    != 0) {
-                    return MR_FALSE;
-                }
-                if ((INSTR_OPCODE(c_raw) == 0b1100111U)
-                    && (INSTR_FUNCT3(c_raw) == 0x0U) && (INSTR_RD(c_raw) == 0U)
-                    && (INSTR_RS1(c_raw) == link_reg)
-                    && (INSTR_I_IMM(c_raw) == 0U)) {
-                    count++;
-                    has_callee = MR_TRUE;
-                    break;
-                }
-                if ((INSTR_OPCODE(c_raw) == 0b1101111U)
-                    && (INSTR_RD(c_raw) == 0U)) {
-                    target_pc = c_pc + INSTR_J_IMM(c_raw);
-                    if (target_pc <= c_pc) {
-                        return MR_FALSE;
-                    }
-                    count++;
-                    c_pc += c_len;
-                    continue;
-                }
-                if (!loop_decode_uop(c_raw, c_pc, &tmp)) {
-                    return MR_FALSE;
-                }
-                if ((tmp.op != UOP_SW) && (tmp.op != UOP_STORE)
-                    && (tmp.op != UOP_BR) && (tmp.op != UOP_NOP)
-                    && (tmp.rd == link_reg)) {
-                    return MR_FALSE;
-                }
-                if ((tmp.op == UOP_BR) && (tmp.imm <= c_pc)) {
-                    return MR_FALSE;
-                }
-                count++;
-                c_pc += c_len;
-            }
-            const_reg = 0U;
-            pc = ret_pc;
-            continue;
-        }
-
-        /* Pre-check regular caller instruction */
-        if (!loop_decode_uop(raw, pc, &tmp)) {
-            return MR_FALSE;
-        }
-        if (tmp.op == UOP_BR) {
-            target_pc = tmp.imm;
-            if ((target_pc >= loop_start) && (target_pc <= pc)) {
-                return MR_FALSE;
-            }
-        } else if (tmp.op == UOP_LUI) {
-            const_reg = tmp.rd;
-            const_val = tmp.imm;
-        } else if ((tmp.op != UOP_SW) && (tmp.op != UOP_STORE)
-                   && (tmp.op != UOP_NOP) && (tmp.rd == const_reg)) {
-            const_reg = 0U;
-        }
-        count++;
-        pc += len;
-    }
-    return ((pc == branch_pc) && (count > 0U)) ? MR_TRUE : MR_FALSE;
+    *rd = (mr_uint8_t)dst;
+    *rs1 = (mr_uint8_t)INSTR_RS1(raw);
+    *off = (mr_int32_t)INSTR_I_IMM(raw);
+    *funct3 = (mr_uint8_t)f3;
+    return MR_TRUE;
 }
-#endif /* !defined(MR_USE_MODULE_XVM_RISCV32_LOOP_SHARED) */
+
+MR_INLINE mr_bool_t loop_is_add_acc(mr_uint32_t raw, mr_uint8_t val_reg,
+                                    mr_uint8_t *acc_reg) {
+    mr_uint32_t rd, rs1, rs2;
+
+    /* Match ADD acc, acc, val (or ADD acc, val, acc) */
+    if ((INSTR_OPCODE(raw) != 0b0110011U) || (INSTR_FUNCT3(raw) != 0x0U)
+        || (INSTR_FUNCT7(raw) != 0x00U)) {
+        return MR_FALSE;
+    }
+    rd = INSTR_RD(raw);
+    rs1 = INSTR_RS1(raw);
+    rs2 = INSTR_RS2(raw);
+    if (rd == 0U) {
+        return MR_FALSE;
+    }
+    if ((rs1 == rd) && (rs2 == val_reg)) {
+        *acc_reg = (mr_uint8_t)rd;
+        return MR_TRUE;
+    }
+    if ((rs2 == rd) && (rs1 == val_reg)) {
+        *acc_reg = (mr_uint8_t)rd;
+        return MR_TRUE;
+    }
+    return MR_FALSE;
+}
 
 static mr_bool_t loop_match_idiom(loop_desc_t *desc, const mr_uint32_t *body,
                                   mr_uint32_t count, mr_uint32_t b_f3,
@@ -1342,7 +1094,7 @@ static mr_bool_t loop_match_idiom(loop_desc_t *desc, const mr_uint32_t *body,
     return MR_FALSE;
 }
 
-static mr_bool_t loop_build_onepass(
+static mr_bool_t loop_build_one_pass(
     core_t *core, loop_desc_t *desc, loop_uop_t *uops, mr_uint8_t *pc_offs,
     const mr_uint8_t *image, mr_size_t image_size, mr_uint32_t branch_pc,
     mr_uint32_t branch_len, mr_uint32_t branch_raw, mr_uint32_t loop_start) {
@@ -1486,10 +1238,11 @@ static mr_bool_t loop_build_onepass(
             pc_offs[count] = (mr_uint8_t)(pc - loop_start);
             count++;
 
+            /* Inline leaf callee instructions */
             desc->u.dec.callee_pc = callee_pc;
             desc->u.dec.callee_start = (mr_uint8_t)count;
             c_pc = callee_pc;
-            while (MR_TRUE) {
+            while (1) {
                 if ((count >= max_body) || ((c_pc - callee_pc) > 255U)) {
                     return MR_FALSE;
                 }
@@ -1655,6 +1408,7 @@ static mr_bool_t loop_build_onepass(
             count--;
             elided_ret = 1U;
 
+            /* Shift micro-ops left to eliminate dead AUIPC */
             if (dead_auipc) {
                 for (t = call_idx; t < count; t++) {
                     uops[t - 1U] = uops[t];
@@ -1710,6 +1464,604 @@ static mr_bool_t loop_build_onepass(
     desc->r0 = (mr_uint8_t)b_rs1;
     desc->r1 = (mr_uint8_t)b_rs2;
     return MR_TRUE;
+}
+
+#if defined(MR_USE_MODULE_XVM_RISCV32_LOOP_SHARED)
+MR_INLINE mr_uint32_t loop_pool_hash(mr_uint32_t image_hash,
+                                     mr_uint32_t branch_pc) {
+    mr_uint32_t key;
+
+    /* Multiplicative Fibonacci hash to spread correlated image PCs */
+    key = (branch_pc >> 2) ^ image_hash ^ (image_hash >> 16);
+    return (key * 0x9e3779b1U) >> LOOP_POOL_HASH_SHIFT;
+}
+
+MR_INLINE loop_pool_entry_t *loop_pool_find(const mr_uint8_t *image,
+                                            mr_size_t image_size,
+                                            mr_uint32_t image_hash,
+                                            mr_uint32_t branch_pc) {
+    mr_uint32_t slot, step;
+    loop_pool_entry_t *entry;
+    mr_uint8_t val;
+
+    /* Probe open-addressing index table (0 = empty, val = entry_idx + 1) */
+    slot = loop_pool_hash(image_hash, branch_pc);
+    for (step = 0U; step < LOOP_POOL_HASH_SIZE; step++) {
+        val = __loop_pool.hash_idx[slot];
+        if (val == 0U) {
+            return MR_NULL;
+        }
+        entry = &__loop_pool.entries[val - 1U];
+        if ((entry->desc.branch_pc == branch_pc)
+            && (entry->image_hash == image_hash)
+            && (entry->image_size == image_size) && (entry->image == image)) {
+            return entry;
+        }
+        slot = (slot + 1U) & LOOP_POOL_HASH_MASK;
+    }
+    return MR_NULL;
+}
+
+static void loop_pool_record_miss(const mr_uint8_t *image, mr_size_t image_size,
+                                  mr_uint32_t image_hash,
+                                  mr_uint32_t branch_pc) {
+    loop_miss_entry_t *miss;
+
+    /* Record failed backward branch in ring buffer */
+    miss = &__loop_pool.misses[__loop_pool.miss_idx];
+    miss->image = image;
+    miss->image_size = image_size;
+    miss->image_hash = image_hash;
+    miss->branch_pc = branch_pc;
+    __loop_pool.miss_idx = (mr_uint8_t)((__loop_pool.miss_idx + 1U)
+                                        % MR_CFG_XVM_RISCV32_LOOP_MISS_SIZE);
+}
+
+static void loop_pool_hash_remove(mr_uint32_t entry_idx) {
+    mr_uint32_t slot, step, hole, cur, home;
+    loop_pool_entry_t *entry;
+    mr_uint8_t target, val;
+
+    /* Locate entry in linear-probe chain */
+    entry = &__loop_pool.entries[entry_idx];
+    target = (mr_uint8_t)(entry_idx + 1U);
+    slot = loop_pool_hash(entry->image_hash, entry->desc.branch_pc);
+    hole = LOOP_POOL_HASH_SIZE;
+    for (step = 0U; step < LOOP_POOL_HASH_SIZE; step++) {
+        val = __loop_pool.hash_idx[slot];
+        if (val == 0U) {
+            return;
+        }
+        if (val == target) {
+            hole = slot;
+            break;
+        }
+        slot = (slot + 1U) & LOOP_POOL_HASH_MASK;
+    }
+    if (hole == LOOP_POOL_HASH_SIZE) {
+        return;
+    }
+
+    /* Backward-shift subsequent entries that belong at or before hole */
+    cur = (hole + 1U) & LOOP_POOL_HASH_MASK;
+    while (1) {
+        val = __loop_pool.hash_idx[cur];
+        if (val == 0U) {
+            __loop_pool.hash_idx[hole] = 0U;
+            return;
+        }
+        entry = &__loop_pool.entries[val - 1U];
+        home = loop_pool_hash(entry->image_hash, entry->desc.branch_pc);
+        if (((cur - home) & LOOP_POOL_HASH_MASK)
+            >= ((cur - hole) & LOOP_POOL_HASH_MASK)) {
+            __loop_pool.hash_idx[hole] = val;
+            hole = cur;
+        }
+        cur = (cur + 1U) & LOOP_POOL_HASH_MASK;
+    }
+}
+
+static mr_bool_t loop_pool_alloc_arena(mr_uint32_t need,
+                                       mr_uint16_t *out_start) {
+    mr_uint32_t start, end, i, e_start, e_end;
+    loop_pool_entry_t *entry;
+
+    /* Reject requests larger than the circular arena capacity */
+    if (need > MR_CFG_XVM_RISCV32_LOOP_ARENA_SIZE) {
+        return MR_FALSE;
+    }
+
+    /* Advance circular arena cursor, wrapping when tail cannot fit */
+    start = (mr_uint32_t)__loop_pool.arena_head;
+    if ((start + need) > MR_CFG_XVM_RISCV32_LOOP_ARENA_SIZE) {
+        start = 0U;
+    }
+    end = start + need;
+
+    /* Abort allocation if any pinned entry overlaps [start, end) */
+    for (i = 0U; i < LOOP_POOL_SLOTS; i++) {
+        entry = &__loop_pool.entries[i];
+        if (!entry->valid || (entry->desc.kind != LOOP_KIND_DECODED)
+            || (entry->desc.u.dec.body_count == 0U)) {
+            continue;
+        }
+        e_start = (mr_uint32_t)entry->desc.u.dec.uop_start;
+        e_end = e_start + (mr_uint32_t)entry->desc.u.dec.body_count;
+        if ((e_start < end) && (e_end > start) && (entry->pin != 0U)) {
+            return MR_FALSE;
+        }
+    }
+
+    /* Invalidate unpinned entries whose micro-ops overlap [start, end) */
+    for (i = 0U; i < LOOP_POOL_SLOTS; i++) {
+        entry = &__loop_pool.entries[i];
+        if (!entry->valid || (entry->desc.kind != LOOP_KIND_DECODED)
+            || (entry->desc.u.dec.body_count == 0U)) {
+            continue;
+        }
+        e_start = (mr_uint32_t)entry->desc.u.dec.uop_start;
+        e_end = e_start + (mr_uint32_t)entry->desc.u.dec.body_count;
+        if ((e_start < end) && (e_end > start)) {
+            loop_pool_hash_remove(i);
+            entry->valid = 0U;
+        }
+    }
+
+    /* Advance circular arena head and return start index */
+    __loop_pool.arena_head = (mr_uint16_t)end;
+    *out_start = (mr_uint16_t)start;
+    return MR_TRUE;
+}
+
+static void loop_pool_hash_insert(mr_uint32_t entry_idx,
+                                  mr_uint32_t image_hash,
+                                  mr_uint32_t branch_pc) {
+    mr_uint32_t slot, step;
+
+    /* Insert entry_idx + 1 into the first empty linear-probe slot */
+    slot = loop_pool_hash(image_hash, branch_pc);
+    for (step = 0U; step < LOOP_POOL_HASH_SIZE; step++) {
+        if (__loop_pool.hash_idx[slot] == 0U) {
+            __loop_pool.hash_idx[slot] = (mr_uint8_t)(entry_idx + 1U);
+            return;
+        }
+        slot = (slot + 1U) & LOOP_POOL_HASH_MASK;
+    }
+}
+
+static loop_pool_entry_t *loop_pool_acquire(
+    core_t *core, const mr_uint8_t *image, mr_size_t image_size,
+    mr_uint32_t branch_pc, mr_uint32_t branch_len, mr_uint32_t branch_raw,
+    mr_uint32_t loop_start) {
+    mr_uint32_t i, idx, victim_idx, need;
+    loop_pool_entry_t *entry;
+    loop_miss_entry_t *miss;
+    mr_uint16_t arena_start;
+    mr_bool_t built;
+    int irq_mask;
+
+    /* Lock */
+    irq_mask = mr_spinlock_lock_irqsave(&__loop_pool.lock);
+
+    /* Lookup hash index and negative miss ring */
+    entry
+        = loop_pool_find(image, image_size, core->image_hash, branch_pc);
+    if (entry != MR_NULL) {
+        entry->used = 1U;
+        entry->pin++;
+
+        /* Unlock */
+        mr_spinlock_unlock_irqrestore(&__loop_pool.lock, irq_mask);
+        return entry;
+    }
+    for (i = 0U; i < MR_CFG_XVM_RISCV32_LOOP_MISS_SIZE; i++) {
+        miss = &__loop_pool.misses[i];
+        if ((miss->branch_pc == branch_pc) && (miss->image == image)
+            && (miss->image_hash == core->image_hash)
+            && (miss->image_size == image_size)) {
+            loop_miss_filter_add(core, branch_pc);
+
+            /* Unlock */
+            mr_spinlock_unlock_irqrestore(&__loop_pool.lock, irq_mask);
+            return MR_NULL;
+        }
+    }
+
+    /* Unlock */
+    mr_spinlock_unlock_irqrestore(&__loop_pool.lock, irq_mask);
+
+    /* Acquire non-blocking build lock with interrupts enabled */
+    if (!mr_spinlock_try_lock(&__loop_pool.build_lock)) {
+        return MR_NULL;
+    }
+
+    /* Decode directly into static staging buffer in a single pass */
+    built = loop_build_one_pass(core, &__loop_pool.stage_desc,
+                               __loop_pool.stage_uops, __loop_pool.stage_offs,
+                               image, image_size, branch_pc, branch_len,
+                               branch_raw, loop_start);
+    if (!built) {
+        /* Lock */
+        irq_mask = mr_spinlock_lock_irqsave(&__loop_pool.lock);
+
+        /* Record unacceleratable branch miss */
+        loop_pool_record_miss(image, image_size, core->image_hash, branch_pc);
+
+        /* Unlock */
+        mr_spinlock_unlock_irqrestore(&__loop_pool.lock, irq_mask);
+        mr_spinlock_unlock(&__loop_pool.build_lock);
+        loop_miss_filter_add(core, branch_pc);
+        return MR_NULL;
+    }
+
+    /* Lock */
+    irq_mask = mr_spinlock_lock_irqsave(&__loop_pool.lock);
+
+    /* Check if another caller already committed this block */
+    entry
+        = loop_pool_find(image, image_size, core->image_hash, branch_pc);
+    if (entry != MR_NULL) {
+        entry->used = 1U;
+        entry->pin++;
+
+        /* Unlock */
+        mr_spinlock_unlock_irqrestore(&__loop_pool.lock, irq_mask);
+        mr_spinlock_unlock(&__loop_pool.build_lock);
+        return entry;
+    }
+
+    /* Select an unpinned Clock victim across the full pool */
+    victim_idx = LOOP_POOL_SLOTS;
+    for (i = 0U; i < (LOOP_POOL_SLOTS * 2U); i++) {
+        idx = (mr_uint32_t)__loop_pool.clock_hand;
+        __loop_pool.clock_hand = (mr_uint8_t)((idx + 1U) % LOOP_POOL_SLOTS);
+        if (__loop_pool.entries[idx].pin != 0U) {
+            continue;
+        }
+        if (!__loop_pool.entries[idx].valid
+            || (__loop_pool.entries[idx].used == 0U)) {
+            victim_idx = idx;
+            break;
+        }
+        __loop_pool.entries[idx].used = 0U;
+    }
+    if (victim_idx == LOOP_POOL_SLOTS) {
+        /* Unlock */
+        mr_spinlock_unlock_irqrestore(&__loop_pool.lock, irq_mask);
+        mr_spinlock_unlock(&__loop_pool.build_lock);
+        return MR_NULL;
+    }
+
+    /* Allocate contiguous micro-ops in circular arena if needed */
+    need = (__loop_pool.stage_desc.kind == LOOP_KIND_DECODED)
+             ? (mr_uint32_t)__loop_pool.stage_desc.u.dec.body_count
+             : 0U;
+    arena_start = 0U;
+    if (need > 0U) {
+        if (!loop_pool_alloc_arena(need, &arena_start)) {
+            /* Unlock */
+            mr_spinlock_unlock_irqrestore(&__loop_pool.lock, irq_mask);
+            mr_spinlock_unlock(&__loop_pool.build_lock);
+            return MR_NULL;
+        }
+        mr_memcpy(&__loop_pool.arena_uops[arena_start], __loop_pool.stage_uops,
+                  (mr_size_t)(need * sizeof(loop_uop_t)));
+        mr_memcpy(&__loop_pool.arena_offs[arena_start], __loop_pool.stage_offs,
+                  (mr_size_t)need);
+    }
+
+    /* Remove old victim key if still valid, then populate and index */
+    entry = &__loop_pool.entries[victim_idx];
+    if (entry->valid) {
+        loop_pool_hash_remove(victim_idx);
+    }
+    entry->desc = __loop_pool.stage_desc;
+    if (entry->desc.kind == LOOP_KIND_DECODED) {
+        entry->desc.u.dec.uop_start = arena_start;
+    }
+    entry->image = image;
+    entry->image_size = image_size;
+    entry->image_hash = core->image_hash;
+    entry->used = 1U;
+    entry->valid = 1U;
+    entry->pin = 1U;
+    loop_pool_hash_insert(victim_idx, core->image_hash, branch_pc);
+
+    /* Unlock */
+    mr_spinlock_unlock_irqrestore(&__loop_pool.lock, irq_mask);
+    mr_spinlock_unlock(&__loop_pool.build_lock);
+    return entry;
+}
+
+MR_INLINE void loop_pool_release(loop_pool_entry_t *entry) {
+    int irq_mask;
+
+    /* Lock */
+    irq_mask = mr_spinlock_lock_irqsave(&__loop_pool.lock);
+
+    /* Unpin shared pool entry */
+    entry->pin--;
+
+    /* Unlock */
+    mr_spinlock_unlock_irqrestore(&__loop_pool.lock, irq_mask);
+}
+#else
+MR_INLINE mr_bool_t loop_private_miss_hit(const core_t *core,
+                                          mr_uint32_t branch_pc) {
+    mr_uint32_t i;
+
+    /* Check private negative miss ring */
+    for (i = 0U; i < MR_CFG_XVM_RISCV32_LOOP_MISS_SIZE; i++) {
+        if (core->loop_miss_pc[i] == branch_pc) {
+            return MR_TRUE;
+        }
+    }
+    return MR_FALSE;
+}
+
+MR_INLINE void loop_private_record_miss(core_t *core, mr_uint32_t branch_pc) {
+    /* Record failed backward branch without touching valid hot block */
+    loop_miss_filter_add(core, branch_pc);
+    core->loop_miss_pc[core->loop_miss_idx] = branch_pc;
+    core->loop_miss_idx = (mr_uint8_t)((core->loop_miss_idx + 1U)
+                                       % MR_CFG_XVM_RISCV32_LOOP_MISS_SIZE);
+}
+#endif /* defined(MR_USE_MODULE_XVM_RISCV32_LOOP_SHARED) */
+
+#if !defined(MR_USE_MODULE_XVM_RISCV32_LOOP_SHARED)
+static mr_bool_t loop_can_decode(core_t *core, const mr_uint8_t *image,
+                                 mr_size_t image_size, mr_uint32_t loop_start,
+                                 mr_uint32_t branch_pc,
+                                 mr_uint32_t branch_raw) {
+    mr_uint32_t pc, raw, len, count, max_body, b_f3, opcode, rd, rs1;
+    mr_uint32_t const_reg, const_val, callee_pc, ret_pc, c_pc, c_raw, c_len;
+    mr_uint32_t link_reg, target_pc;
+    mr_bool_t has_callee, is_call;
+    loop_uop_t tmp;
+
+    /* Validate closing branch opcode (Bxx or unconditional JAL x0) */
+    if (INSTR_OPCODE(branch_raw) == 0b1101111U) {
+        if (INSTR_RD(branch_raw) != 0U) {
+            return MR_FALSE;
+        }
+    } else {
+        b_f3 = INSTR_FUNCT3(branch_raw);
+        if ((b_f3 == 0x2U) || (b_f3 == 0x3U)) {
+            return MR_FALSE;
+        }
+    }
+
+    /* Read-only pre-scan: reject non-decodable loops without touching cache */
+    max_body = MR_CFG_XVM_RISCV32_LOOP_CACHE_SIZE - 1U;
+    pc = loop_start;
+    count = 0U;
+    const_reg = 0U;
+    const_val = 0U;
+    callee_pc = 0U;
+    ret_pc = 0U;
+    link_reg = 0U;
+    has_callee = MR_FALSE;
+    while (pc < branch_pc) {
+        if ((count >= max_body) || ((pc - loop_start) > 255U)) {
+            return MR_FALSE;
+        }
+        if (instr_fetch(core, image, image_size, pc, &raw, &len) != 0) {
+            return MR_FALSE;
+        }
+        opcode = INSTR_OPCODE(raw);
+        rd = INSTR_RD(raw);
+
+        /* Accept unconditional JAL x0 as internal skip or out-of-loop exit */
+        if ((opcode == 0b1101111U) && (rd == 0U)) {
+            target_pc = pc + INSTR_J_IMM(raw);
+            if ((target_pc >= loop_start) && (target_pc <= pc)) {
+                return MR_FALSE;
+            }
+            count++;
+            pc += len;
+            continue;
+        }
+
+        /* Reject dynamic/load-fed JALR and second calls early */
+        is_call = MR_FALSE;
+        if (opcode == 0b1101111U) {
+            if (has_callee) {
+                return MR_FALSE;
+            }
+            callee_pc = pc + INSTR_J_IMM(raw);
+            ret_pc = pc + len;
+            link_reg = rd;
+            is_call = MR_TRUE;
+        } else if (opcode == 0b1100111U) {
+            rs1 = INSTR_RS1(raw);
+            if ((INSTR_FUNCT3(raw) != 0x0U) || (rd == 0U) || has_callee
+                || (rs1 == 0U) || (rs1 != const_reg)) {
+                return MR_FALSE;
+            }
+            callee_pc = (const_val + INSTR_I_IMM(raw)) & ~1U;
+            ret_pc = pc + len;
+            link_reg = rd;
+            is_call = MR_TRUE;
+        }
+
+        /* Pre-check static leaf callee */
+        if (is_call) {
+            count++;
+            c_pc = callee_pc;
+            while (1) {
+                if ((count >= max_body) || ((c_pc - callee_pc) > 255U)) {
+                    return MR_FALSE;
+                }
+                if (instr_fetch(core, image, image_size, c_pc, &c_raw, &c_len)
+                    != 0) {
+                    return MR_FALSE;
+                }
+                if ((INSTR_OPCODE(c_raw) == 0b1100111U)
+                    && (INSTR_FUNCT3(c_raw) == 0x0U) && (INSTR_RD(c_raw) == 0U)
+                    && (INSTR_RS1(c_raw) == link_reg)
+                    && (INSTR_I_IMM(c_raw) == 0U)) {
+                    count++;
+                    has_callee = MR_TRUE;
+                    break;
+                }
+                if ((INSTR_OPCODE(c_raw) == 0b1101111U)
+                    && (INSTR_RD(c_raw) == 0U)) {
+                    target_pc = c_pc + INSTR_J_IMM(c_raw);
+                    if (target_pc <= c_pc) {
+                        return MR_FALSE;
+                    }
+                    count++;
+                    c_pc += c_len;
+                    continue;
+                }
+                if (!loop_decode_uop(c_raw, c_pc, &tmp)) {
+                    return MR_FALSE;
+                }
+                if ((tmp.op != UOP_SW) && (tmp.op != UOP_STORE)
+                    && (tmp.op != UOP_BR) && (tmp.op != UOP_NOP)
+                    && (tmp.rd == link_reg)) {
+                    return MR_FALSE;
+                }
+                if ((tmp.op == UOP_BR) && (tmp.imm <= c_pc)) {
+                    return MR_FALSE;
+                }
+                count++;
+                c_pc += c_len;
+            }
+            const_reg = 0U;
+            pc = ret_pc;
+            continue;
+        }
+
+        /* Pre-check regular caller instruction */
+        if (!loop_decode_uop(raw, pc, &tmp)) {
+            return MR_FALSE;
+        }
+        if (tmp.op == UOP_BR) {
+            target_pc = tmp.imm;
+            if ((target_pc >= loop_start) && (target_pc <= pc)) {
+                return MR_FALSE;
+            }
+        } else if (tmp.op == UOP_LUI) {
+            const_reg = tmp.rd;
+            const_val = tmp.imm;
+        } else if ((tmp.op != UOP_SW) && (tmp.op != UOP_STORE)
+                   && (tmp.op != UOP_NOP) && (tmp.rd == const_reg)) {
+            const_reg = 0U;
+        }
+        count++;
+        pc += len;
+    }
+    return ((pc == branch_pc) && (count > 0U)) ? MR_TRUE : MR_FALSE;
+}
+#endif /* !defined(MR_USE_MODULE_XVM_RISCV32_LOOP_SHARED) */
+
+MR_INLINE mr_uint32_t loop_rem_iters_step(mr_uint32_t cur, mr_uint32_t end,
+                                          mr_uint8_t b_f3, mr_uint8_t wshift) {
+    mr_uint32_t diff;
+    mr_uint32_t w;
+
+    /* Compute remaining iterations for pointer-step loops */
+    if (b_f3 == 0x1U) {
+        /* BNE */
+        diff = end - cur;
+        w = 1U << wshift;
+        if ((diff == 0U) || ((diff & (w - 1U)) != 0U)) {
+            return 0U;
+        }
+        return diff >> wshift;
+    }
+    if (b_f3 == 0x6U) {
+        /* BLTU */
+        if (cur >= end) {
+            return 0U;
+        }
+        return ((end - cur - 1U) >> wshift) + 1U;
+    }
+    return 0U;
+}
+
+MR_INLINE mr_uint32_t loop_uop_pc(const loop_desc_t *desc,
+                                  const mr_uint8_t *pc_offs, mr_uint32_t k) {
+    /* Map micro-op index to caller or inlined callee PC */
+    if ((k >= desc->u.dec.callee_start) && (k < desc->u.dec.callee_end)) {
+        return desc->u.dec.callee_pc + pc_offs[k];
+    }
+    return desc->loop_start + pc_offs[k];
+}
+
+MR_INLINE mr_uint32_t loop_fault_retired(const loop_desc_t *desc, mr_uint32_t k,
+                                         mr_uint32_t skipped) {
+    mr_uint32_t elided;
+
+    /* Add back elided dead AUIPC/ret instructions preceding micro-op k */
+    elided = 0U;
+    if (desc->u.dec.callee_end > 0U) {
+        if (k >= desc->u.dec.callee_start) {
+            elided += desc->u.dec.elided_call;
+        }
+        if (k >= desc->u.dec.callee_end) {
+            elided += desc->u.dec.elided_ret;
+        }
+    }
+    return k + elided - skipped;
+}
+
+MR_INLINE mr_uint32_t loop_load_elem(const mr_uint8_t *ptr, mr_uint8_t funct3) {
+    /* Load element with matching sign/zero extension */
+    switch (funct3) {
+        /* LB */
+        case 0x0U: {
+            return (mr_uint32_t)(mr_int8_t)core_load8(ptr);
+        }
+        /* LH */
+        case 0x1U: {
+            return (mr_uint32_t)(mr_int16_t)core_load16(ptr);
+        }
+        /* LW */
+        case 0x2U: {
+            return core_load32(ptr);
+        }
+        /* LBU */
+        case 0x4U: {
+            return (mr_uint32_t)core_load8(ptr);
+        }
+        /* LHU */
+        default: {
+            return (mr_uint32_t)core_load16(ptr);
+        }
+    }
+}
+
+MR_INLINE mr_bool_t loop_branch_taken(mr_uint8_t funct3, mr_uint32_t rs1,
+                                      mr_uint32_t rs2) {
+    /* Evaluate branch condition */
+    switch (funct3) {
+        /* BEQ */
+        case 0x0U: {
+            return (rs1 == rs2);
+        }
+        /* BNE */
+        case 0x1U: {
+            return (rs1 != rs2);
+        }
+        /* BLT */
+        case 0x4U: {
+            return ((mr_int32_t)rs1 < (mr_int32_t)rs2);
+        }
+        /* BGE */
+        case 0x5U: {
+            return ((mr_int32_t)rs1 >= (mr_int32_t)rs2);
+        }
+        /* BLTU */
+        case 0x6U: {
+            return (rs1 < rs2);
+        }
+        /* BGEU */
+        default: {
+            return (rs1 >= rs2);
+        }
+    }
 }
 
 LOOP_NOINLINE static mr_uint32_t exec_loop_decoded(
@@ -2235,322 +2587,6 @@ static mr_uint32_t exec_loop_cached(core_t *core, const loop_desc_t *desc,
     }
 }
 
-#if defined(MR_USE_MODULE_XVM_RISCV32_LOOP_SHARED)
-MR_INLINE mr_uint32_t loop_pool_hash(mr_uint32_t image_hash,
-                                     mr_uint32_t branch_pc) {
-    mr_uint32_t key;
-
-    /* Multiplicative Fibonacci hash to spread correlated image PCs */
-    key = (branch_pc >> 2) ^ image_hash ^ (image_hash >> 16);
-    return (key * 0x9e3779b1U) >> LOOP_POOL_HASH_SHIFT;
-}
-
-MR_INLINE loop_pool_entry_t *loop_pool_find_locked(const mr_uint8_t *image,
-                                                   mr_size_t image_size,
-                                                   mr_uint32_t image_hash,
-                                                   mr_uint32_t branch_pc) {
-    mr_uint32_t slot, step;
-    loop_pool_entry_t *entry;
-    mr_uint8_t val;
-
-    /* Probe open-addressing index table (0 = empty, val = entry_idx + 1) */
-    slot = loop_pool_hash(image_hash, branch_pc);
-    for (step = 0U; step < LOOP_POOL_HASH_SIZE; step++) {
-        val = __loop_pool.hash_idx[slot];
-        if (val == 0U) {
-            return MR_NULL;
-        }
-        entry = &__loop_pool.entries[val - 1U];
-        if ((entry->desc.branch_pc == branch_pc)
-            && (entry->image_hash == image_hash)
-            && (entry->image_size == image_size) && (entry->image == image)) {
-            return entry;
-        }
-        slot = (slot + 1U) & LOOP_POOL_HASH_MASK;
-    }
-    return MR_NULL;
-}
-
-static void loop_pool_hash_insert_locked(mr_uint32_t entry_idx,
-                                         mr_uint32_t image_hash,
-                                         mr_uint32_t branch_pc) {
-    mr_uint32_t slot, step;
-
-    /* Insert entry_idx + 1 into the first empty linear-probe slot */
-    slot = loop_pool_hash(image_hash, branch_pc);
-    for (step = 0U; step < LOOP_POOL_HASH_SIZE; step++) {
-        if (__loop_pool.hash_idx[slot] == 0U) {
-            __loop_pool.hash_idx[slot] = (mr_uint8_t)(entry_idx + 1U);
-            return;
-        }
-        slot = (slot + 1U) & LOOP_POOL_HASH_MASK;
-    }
-}
-
-static void loop_pool_hash_remove_locked(mr_uint32_t entry_idx) {
-    mr_uint32_t slot, step, hole, cur, home;
-    loop_pool_entry_t *entry;
-    mr_uint8_t target, val;
-
-    /* Locate entry in linear-probe chain */
-    entry = &__loop_pool.entries[entry_idx];
-    target = (mr_uint8_t)(entry_idx + 1U);
-    slot = loop_pool_hash(entry->image_hash, entry->desc.branch_pc);
-    hole = LOOP_POOL_HASH_SIZE;
-    for (step = 0U; step < LOOP_POOL_HASH_SIZE; step++) {
-        val = __loop_pool.hash_idx[slot];
-        if (val == 0U) {
-            return;
-        }
-        if (val == target) {
-            hole = slot;
-            break;
-        }
-        slot = (slot + 1U) & LOOP_POOL_HASH_MASK;
-    }
-    if (hole == LOOP_POOL_HASH_SIZE) {
-        return;
-    }
-
-    /* Backward-shift subsequent entries that belong at or before hole */
-    cur = (hole + 1U) & LOOP_POOL_HASH_MASK;
-    while (MR_TRUE) {
-        val = __loop_pool.hash_idx[cur];
-        if (val == 0U) {
-            __loop_pool.hash_idx[hole] = 0U;
-            return;
-        }
-        entry = &__loop_pool.entries[val - 1U];
-        home = loop_pool_hash(entry->image_hash, entry->desc.branch_pc);
-        if (((cur - home) & LOOP_POOL_HASH_MASK)
-            >= ((cur - hole) & LOOP_POOL_HASH_MASK)) {
-            __loop_pool.hash_idx[hole] = val;
-            hole = cur;
-        }
-        cur = (cur + 1U) & LOOP_POOL_HASH_MASK;
-    }
-}
-
-static void loop_pool_record_miss(const mr_uint8_t *image, mr_size_t image_size,
-                                  mr_uint32_t image_hash,
-                                  mr_uint32_t branch_pc) {
-    loop_miss_entry_t *miss;
-
-    /* Record failed backward branch in ring buffer */
-    miss = &__loop_pool.misses[__loop_pool.miss_idx];
-    miss->image = image;
-    miss->image_size = image_size;
-    miss->image_hash = image_hash;
-    miss->branch_pc = branch_pc;
-    __loop_pool.miss_idx = (mr_uint8_t)((__loop_pool.miss_idx + 1U)
-                                        % MR_CFG_XVM_RISCV32_LOOP_MISS_SIZE);
-}
-
-static mr_bool_t loop_pool_alloc_arena(mr_uint32_t need,
-                                       mr_uint16_t *out_start) {
-    mr_uint32_t start, end, i, e_start, e_end;
-    loop_pool_entry_t *entry;
-
-    /* Reject requests larger than the circular arena capacity */
-    if (need > MR_CFG_XVM_RISCV32_LOOP_ARENA_SIZE) {
-        return MR_FALSE;
-    }
-
-    /* Advance circular arena cursor, wrapping when tail cannot fit */
-    start = (mr_uint32_t)__loop_pool.arena_head;
-    if ((start + need) > MR_CFG_XVM_RISCV32_LOOP_ARENA_SIZE) {
-        start = 0U;
-    }
-    end = start + need;
-
-    /* Abort allocation if any pinned entry overlaps [start, end) */
-    for (i = 0U; i < LOOP_POOL_SLOTS; i++) {
-        entry = &__loop_pool.entries[i];
-        if (!entry->valid || (entry->desc.kind != LOOP_KIND_DECODED)
-            || (entry->desc.u.dec.body_count == 0U)) {
-            continue;
-        }
-        e_start = (mr_uint32_t)entry->desc.u.dec.uop_start;
-        e_end = e_start + (mr_uint32_t)entry->desc.u.dec.body_count;
-        if ((e_start < end) && (e_end > start) && (entry->pin != 0U)) {
-            return MR_FALSE;
-        }
-    }
-
-    /* Invalidate unpinned entries whose micro-ops overlap [start, end) */
-    for (i = 0U; i < LOOP_POOL_SLOTS; i++) {
-        entry = &__loop_pool.entries[i];
-        if (!entry->valid || (entry->desc.kind != LOOP_KIND_DECODED)
-            || (entry->desc.u.dec.body_count == 0U)) {
-            continue;
-        }
-        e_start = (mr_uint32_t)entry->desc.u.dec.uop_start;
-        e_end = e_start + (mr_uint32_t)entry->desc.u.dec.body_count;
-        if ((e_start < end) && (e_end > start)) {
-            loop_pool_hash_remove_locked(i);
-            entry->valid = 0U;
-        }
-    }
-
-    __loop_pool.arena_head = (mr_uint16_t)end;
-    *out_start = (mr_uint16_t)start;
-    return MR_TRUE;
-}
-
-static loop_pool_entry_t *loop_pool_acquire(
-    core_t *core, const mr_uint8_t *image, mr_size_t image_size,
-    mr_uint32_t branch_pc, mr_uint32_t branch_len, mr_uint32_t branch_raw,
-    mr_uint32_t loop_start) {
-    mr_uint32_t i, idx, victim_idx, need;
-    loop_pool_entry_t *entry;
-    loop_miss_entry_t *miss;
-    mr_uint16_t arena_start;
-    mr_bool_t built;
-    int irq_mask;
-
-    /* Lookup hash index and negative miss ring under IRQ-safe spinlock */
-    irq_mask = mr_spinlock_lock_irqsave(&__loop_pool.lock);
-    entry
-        = loop_pool_find_locked(image, image_size, core->image_hash, branch_pc);
-    if (entry != MR_NULL) {
-        entry->used = 1U;
-        entry->pin++;
-        mr_spinlock_unlock_irqrestore(&__loop_pool.lock, irq_mask);
-        return entry;
-    }
-    for (i = 0U; i < MR_CFG_XVM_RISCV32_LOOP_MISS_SIZE; i++) {
-        miss = &__loop_pool.misses[i];
-        if ((miss->branch_pc == branch_pc) && (miss->image == image)
-            && (miss->image_hash == core->image_hash)
-            && (miss->image_size == image_size)) {
-            loop_miss_filter_add(core, branch_pc);
-            mr_spinlock_unlock_irqrestore(&__loop_pool.lock, irq_mask);
-            return MR_NULL;
-        }
-    }
-    mr_spinlock_unlock_irqrestore(&__loop_pool.lock, irq_mask);
-
-    /* Acquire non-blocking build lock with interrupts enabled */
-    if (!mr_spinlock_try_lock(&__loop_pool.build_lock)) {
-        return MR_NULL;
-    }
-
-    /* Decode directly into static staging buffer in a single pass */
-    built = loop_build_onepass(core, &__loop_pool.stage_desc,
-                               __loop_pool.stage_uops, __loop_pool.stage_offs,
-                               image, image_size, branch_pc, branch_len,
-                               branch_raw, loop_start);
-    if (!built) {
-        irq_mask = mr_spinlock_lock_irqsave(&__loop_pool.lock);
-        loop_pool_record_miss(image, image_size, core->image_hash, branch_pc);
-        mr_spinlock_unlock_irqrestore(&__loop_pool.lock, irq_mask);
-        mr_spinlock_unlock(&__loop_pool.build_lock);
-        loop_miss_filter_add(core, branch_pc);
-        return MR_NULL;
-    }
-
-    /* Commit staged block into fully-associative Clock pool and arena */
-    irq_mask = mr_spinlock_lock_irqsave(&__loop_pool.lock);
-    entry
-        = loop_pool_find_locked(image, image_size, core->image_hash, branch_pc);
-    if (entry != MR_NULL) {
-        entry->used = 1U;
-        entry->pin++;
-        mr_spinlock_unlock_irqrestore(&__loop_pool.lock, irq_mask);
-        mr_spinlock_unlock(&__loop_pool.build_lock);
-        return entry;
-    }
-
-    /* Select an unpinned Clock victim across the full pool */
-    victim_idx = LOOP_POOL_SLOTS;
-    for (i = 0U; i < (LOOP_POOL_SLOTS * 2U); i++) {
-        idx = (mr_uint32_t)__loop_pool.clock_hand;
-        __loop_pool.clock_hand = (mr_uint8_t)((idx + 1U) % LOOP_POOL_SLOTS);
-        if (__loop_pool.entries[idx].pin != 0U) {
-            continue;
-        }
-        if (!__loop_pool.entries[idx].valid
-            || (__loop_pool.entries[idx].used == 0U)) {
-            victim_idx = idx;
-            break;
-        }
-        __loop_pool.entries[idx].used = 0U;
-    }
-    if (victim_idx == LOOP_POOL_SLOTS) {
-        mr_spinlock_unlock_irqrestore(&__loop_pool.lock, irq_mask);
-        mr_spinlock_unlock(&__loop_pool.build_lock);
-        return MR_NULL;
-    }
-
-    /* Allocate contiguous micro-ops in circular arena if needed */
-    need = (__loop_pool.stage_desc.kind == LOOP_KIND_DECODED)
-             ? (mr_uint32_t)__loop_pool.stage_desc.u.dec.body_count
-             : 0U;
-    arena_start = 0U;
-    if (need > 0U) {
-        if (!loop_pool_alloc_arena(need, &arena_start)) {
-            mr_spinlock_unlock_irqrestore(&__loop_pool.lock, irq_mask);
-            mr_spinlock_unlock(&__loop_pool.build_lock);
-            return MR_NULL;
-        }
-        mr_memcpy(&__loop_pool.arena_uops[arena_start], __loop_pool.stage_uops,
-                  (mr_size_t)(need * sizeof(loop_uop_t)));
-        mr_memcpy(&__loop_pool.arena_offs[arena_start], __loop_pool.stage_offs,
-                  (mr_size_t)need);
-    }
-
-    /* Remove old victim key if still valid, then populate and index */
-    entry = &__loop_pool.entries[victim_idx];
-    if (entry->valid) {
-        loop_pool_hash_remove_locked(victim_idx);
-    }
-    entry->desc = __loop_pool.stage_desc;
-    if (entry->desc.kind == LOOP_KIND_DECODED) {
-        entry->desc.u.dec.uop_start = arena_start;
-    }
-    entry->image = image;
-    entry->image_size = image_size;
-    entry->image_hash = core->image_hash;
-    entry->used = 1U;
-    entry->valid = 1U;
-    entry->pin = 1U;
-    loop_pool_hash_insert_locked(victim_idx, core->image_hash, branch_pc);
-    mr_spinlock_unlock_irqrestore(&__loop_pool.lock, irq_mask);
-    mr_spinlock_unlock(&__loop_pool.build_lock);
-    return entry;
-}
-
-MR_INLINE void loop_pool_release(loop_pool_entry_t *entry) {
-    int irq_mask;
-
-    /* Unpin shared pool entry under IRQ-safe spinlock */
-    irq_mask = mr_spinlock_lock_irqsave(&__loop_pool.lock);
-    entry->pin--;
-    mr_spinlock_unlock_irqrestore(&__loop_pool.lock, irq_mask);
-}
-#else
-MR_INLINE mr_bool_t loop_private_is_miss(const core_t *core,
-                                         mr_uint32_t branch_pc) {
-    mr_uint32_t i;
-
-    /* Check private negative miss ring */
-    for (i = 0U; i < MR_CFG_XVM_RISCV32_LOOP_MISS_SIZE; i++) {
-        if (core->loop_miss_pc[i] == branch_pc) {
-            return MR_TRUE;
-        }
-    }
-    return MR_FALSE;
-}
-
-MR_INLINE void loop_private_record_miss(core_t *core, mr_uint32_t branch_pc) {
-    /* Record failed backward branch without touching valid hot block */
-    loop_miss_filter_add(core, branch_pc);
-    core->loop_miss_pc[core->loop_miss_idx] = branch_pc;
-    core->loop_miss_idx = (mr_uint8_t)((core->loop_miss_idx + 1U)
-                                       % MR_CFG_XVM_RISCV32_LOOP_MISS_SIZE);
-}
-#endif /* defined(MR_USE_MODULE_XVM_RISCV32_LOOP_SHARED) */
-
 LOOP_NOINLINE static mr_uint32_t exec_loop_accelerate(core_t *core,
                                                       mr_uint32_t branch_pc,
                                                       mr_uint32_t branch_raw,
@@ -2656,7 +2692,7 @@ LOOP_NOINLINE static mr_uint32_t exec_loop_accelerate(core_t *core,
     }
 #endif /* (MR_CFG_XVM_RISCV32_LOOP_PRIVATE_SLOTS > 1U) */
     if (!slot) {
-        if (loop_private_is_miss(core, branch_pc)) {
+        if (loop_private_miss_hit(core, branch_pc)) {
             loop_miss_filter_add(core, branch_pc);
             return 0U;
         }
@@ -2670,7 +2706,7 @@ LOOP_NOINLINE static mr_uint32_t exec_loop_accelerate(core_t *core,
 #else
         slot = &core->loop_slots[0];
 #endif /* (MR_CFG_XVM_RISCV32_LOOP_PRIVATE_SLOTS > 1U) */
-        if (!loop_build_onepass(core, &slot->desc, slot->uops, slot->offs,
+        if (!loop_build_one_pass(core, &slot->desc, slot->uops, slot->offs,
                                 image, image_size, branch_pc, branch_len,
                                 branch_raw, CORE_REG_PC(core))) {
             loop_private_record_miss(core, branch_pc);
@@ -2766,6 +2802,7 @@ MR_INLINE int instr_exec_system(core_t *core, mr_uint32_t raw,
     rs1_idx = INSTR_RS1(raw);
     csr_addr = INSTR_CSR(raw);
 
+    /* Handle SYSTEM trap/return instructions (funct3 == 0) */
     if (funct3 == 0x0U) {
         if ((rd != 0U) || (rs1_idx != 0U)) {
             core->trap_mtval = raw;
@@ -2803,6 +2840,7 @@ MR_INLINE int instr_exec_system(core_t *core, mr_uint32_t raw,
         }
     }
 
+    /* Execute CSR read/modify/write operation */
     old_val = 0U;
     switch (funct3) {
         /* CSRRW */

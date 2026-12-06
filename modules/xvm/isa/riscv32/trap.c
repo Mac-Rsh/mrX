@@ -158,6 +158,7 @@ mr_bool_t xvm_riscv32_interrupt_enter(core_t *core) {
 }
 
 static mr_uint32_t trap_except_cause(mr_uint32_t except_nr) {
+    /* Map XVM exception number to RISC-V mcause */
     switch (except_nr) {
         case MR_XVM_EXCEPT_NR_ALIGN: {
             return 0U;

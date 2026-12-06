@@ -3,7 +3,7 @@
  *
  * @license SPDX-License-Identifier: Apache-2.0
  *
- * @date 2026-09-11        MacRsh        Split from drivers_deep.c (port cases)
+ * @date 2024-09-06        MacRsh        Split from drivers_deep.c (port cases)
  */
 
 #include <mrX/test/mr_test.h>
@@ -17,19 +17,26 @@
 MR_TEST(port, irq_disable_enable_nesting) {
     int m0, m1, m2, m3;
 
-    /* Each disable returns the previous nesting level */
+    /* Disable interrupt */
     m0 = mr_port_irq_disable();
     m1 = mr_port_irq_disable();
     m2 = mr_port_irq_disable();
+
+    /* Check nesting level */
     MR_TEST_EXPECT_EQ_INT(m1, m0 + 1);
     MR_TEST_EXPECT_EQ_INT(m2, m0 + 2);
 
-    /* Enables must restore the level so a later disable matches again */
+    /* Enable interrupt */
     mr_port_irq_enable(m2);
     mr_port_irq_enable(m1);
+
+    /* Disable interrupt again */
     m3 = mr_port_irq_disable();
+
+    /* Check restored level */
     MR_TEST_EXPECT_EQ_INT(m3, m0 + 1);
 
+    /* Enable interrupt */
     mr_port_irq_enable(m3);
     mr_port_irq_enable(m0);
 }
@@ -71,5 +78,4 @@ MR_TEST(port, clock_hires_monotonic_and_busy_wait) {
     MR_TEST_EXPECT_GE_UINT(t5, t4);
 }
 #endif /* defined(MR_USE_CLOCK_HIRES) */
-
 #endif /* defined(MR_USE_TEST) */

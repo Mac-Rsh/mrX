@@ -7,7 +7,7 @@
 | 功能宏 | 无（始终编译）                                                                      |
 | 头文件 | `<mrX/kernel/mr_fifo.h>`                                                            |
 | 依赖   | [动态内存（Malloc）](../libc/malloc.md)（仅 `mr_fifo_alloc` / `mr_fifo_free` 使用） |
-| 测试   | `test/kernel/fifo.c`、`test/kernel/fifo_deep.c`                                     |
+| 测试   | `test/kernel/fifo.c`                                                                |
 
 ## 快速上手
 

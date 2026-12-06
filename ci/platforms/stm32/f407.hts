@@ -1,0 +1,96 @@
+/dts-v1/;
+/ {
+    gpio_a: gpio-a {
+        compatible = "st,stm32-gpio";
+        status = "early";
+        st,gpiox = GPIOA;
+        st,clken = board_gpioa_clock_enable;
+        st,irq-handler-0 = EXTI0_IRQHandler;
+    };
+    gpio_b: gpio-b {
+        compatible = "st,stm32-gpio";
+        st,gpiox = GPIOB;
+        st,clken = board_gpiob_clock_enable;
+    };
+    dma-1 {
+        compatible = "st,stm32-dma";
+        st,dmax = DMA1;
+        st,clken = board_dma1_clock_enable;
+        st,requests = <0>, <0>, <0>, <0>, <0>, <0>, <0>, <0>;
+        st,irqn-0 = DMA1_Stream0_IRQn;
+        st,irq-handler-0 = DMA1_Stream0_IRQHandler;
+    };
+    uart-2 {
+        compatible = "st,stm32-uart";
+        st,uartx = USART2;
+        st,clken = board_usart2_clock_enable;
+        st,tx = <&gpio_a 2>;
+        st,rx = <&gpio_a 3>;
+        st,tx-af = <7>;
+        st,rx-af = <7>;
+        st,irqn = USART2_IRQn;
+        st,irq-handler = USART2_IRQHandler;
+    };
+    spi-1 {
+        compatible = "st,stm32-spi";
+        st,spix = SPI1;
+        st,clken = board_spi1_clock_enable;
+        st,sck = <&gpio_a 5>;
+        st,mosi = <&gpio_a 7>;
+        st,miso = <&gpio_a 6>;
+        st,sck-af = <5>;
+        st,mosi-af = <5>;
+        st,miso-af = <5>;
+        st,cs = <&gpio_a 0>;
+        st,irqn = SPI1_IRQn;
+        st,irq-handler = SPI1_IRQHandler;
+    };
+    i2c-1 {
+        compatible = "st,stm32-i2c";
+        st,i2cx = I2C1;
+        st,clken = board_i2c1_clock_enable;
+        st,scl = <&gpio_b 6>;
+        st,sda = <&gpio_b 7>;
+        st,scl-af = <4>;
+        st,sda-af = <4>;
+        st,ev-irqn = I2C1_EV_IRQn;
+        st,ev-irq-handler = I2C1_EV_IRQHandler;
+        st,er-irqn = I2C1_ER_IRQn;
+        st,er-irq-handler = I2C1_ER_IRQHandler;
+    };
+    timer-2 {
+        compatible = "st,stm32-tmr";
+        st,timx = TIM2;
+        st,clken = board_tim2_clock_enable;
+        st,irqn = TIM2_IRQn;
+        st,irq-handler = TIM2_IRQHandler;
+    };
+    pwm-3 {
+        compatible = "st,stm32-pwm";
+        channel-mask = <2>;
+        st,timx = TIM3;
+        st,clken = board_tim3_clock_enable;
+        st,channels = <1 TIM_CHANNEL_1 &gpio_b 4 2>;
+    };
+    adc-1 {
+        compatible = "st,stm32-adc";
+        st,adcx = ADC1;
+        st,clken = board_adc1_clock_enable;
+        st,ref = <0>;
+        st,channels = <1 &gpio_a 1>;
+        st,irqn = ADC_IRQn;
+        st,irq-handler = ADC_IRQHandler;
+    };
+    dac-1 {
+        compatible = "st,stm32-dac";
+        st,dacx = DAC;
+        st,clken = board_dac_clock_enable;
+        st,channels = <DAC_CHANNEL_1 &gpio_a 4>;
+        st,irqn = TIM6_DAC_IRQn;
+        st,irq-handler = TIM6_DAC_IRQHandler;
+    };
+    watchdog {
+        compatible = "st,stm32-wdt";
+        st,iwdgx = IWDG;
+    };
+};

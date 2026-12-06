@@ -19,7 +19,7 @@ mr_uint32_t mr_fifo_init(mr_fifo_t *fifo, void *buf, mr_uint32_t size,
     mr_uint32_t capacity;
 
     /* Check parameter */
-    if ((!fifo) || (buf == MR_NULL) || (elemsz == 0) || (size < elemsz)) {
+    if ((!fifo) || (!buf) || (elemsz == 0) || (size < elemsz)) {
         return 0;
     }
 
@@ -44,7 +44,7 @@ mr_uint32_t mr_fifo_alloc(mr_fifo_t *fifo, mr_uint32_t num,
     void *buf;
 
     /* Check parameter */
-    if ((fifo == MR_NULL) || (num > FIFO_CAPACITY_MAX) || (elemsz == 0)) {
+    if ((!fifo) || (num > FIFO_CAPACITY_MAX) || (elemsz == 0)) {
         return 0;
     }
     if (num > (MR_UINT32_MAX / elemsz)) {

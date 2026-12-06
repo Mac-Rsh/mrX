@@ -56,8 +56,8 @@ void mr_port_assert(const char *file, int line, const char *expr) {
     __assert_context.expr = expr;
 
     /* Output assertion location */
-    mr_port_output("\r\nmrX assertion failed: ",
-                   sizeof("\r\nmrX assertion failed: ") - 1U);
+    mr_port_output("\nmrX assertion failed: ",
+                   sizeof("\nmrX assertion failed: ") - 1U);
     if (file) {
         mr_port_output(file, (mr_size_t)mr_strlen(file));
     }
@@ -69,7 +69,7 @@ void mr_port_assert(const char *file, int line, const char *expr) {
     if (expr) {
         mr_port_output(expr, (mr_size_t)mr_strlen(expr));
     }
-    mr_port_output(")\r\n", 3U);
+    mr_port_output(")\n", 3U);
 
     /* Stop execution */
     while (1) {

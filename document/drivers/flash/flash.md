@@ -3,12 +3,12 @@
 FLASH 驱动为片内 Flash 与片外 NOR
 Flash（SPI/QSPI/OSPI）提供统一的运行时几何探测、擦除区域查询以及按字节偏移的读取、编程与擦除接口。
 
-| 项目   | 说明                             |
-|--------|----------------------------------|
-| 功能宏 | `MR_USE_DRIVER_FLASH`            |
-| 头文件 | `<mrX/drivers/flash/mr_flash.h>` |
-| 依赖   | [驱动框架](../driver.md)         |
-| 测试   | `test/drivers/flash/flash.c`     |
+| 项目   | 说明                                                                    |
+|--------|-------------------------------------------------------------------------|
+| 功能宏 | `MR_USE_DRIVER_FLASH`                                                   |
+| 头文件 | `<mrX/drivers/flash/mr_flash.h>`                                        |
+| 依赖   | [驱动框架](../driver.md)、[SPI NOR Flash](flash_spi_nor.md)（片外扩展） |
+| 测试   | `test/drivers/flash/flash.c`                                            |
 
 ## 配置
 

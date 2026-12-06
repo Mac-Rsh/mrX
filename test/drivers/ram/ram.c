@@ -11,6 +11,7 @@
 #include <mrX/libc/mr_string.h>
 
 static mr_uint8_t ram_region_mem[64];
+static mr_uint8_t ram_second_region_mem[32];
 static int ram_probe_count;
 static int ram_region_count;
 static int ram_read_count;
@@ -47,10 +48,12 @@ static mr_err_t ram_probe(const mr_driver_t *drv, mr_ram_info_t *info) {
 static mr_err_t ram_region(const mr_driver_t *drv, mr_uint32_t index,
                            mr_ram_region_t *region) {
     MR_IGNORE(drv);
-    MR_IGNORE(index);
     ram_region_count++;
-    region->address = ram_region_mem;
-    region->size = sizeof(ram_region_mem);
+    if (index == 0U) {
+        *region = (mr_ram_region_t){ram_region_mem, sizeof(ram_region_mem)};
+    } else {
+        *region = (mr_ram_region_t){ram_second_region_mem, sizeof(ram_second_region_mem)};
+    }
     return 0;
 }
 
@@ -88,7 +91,9 @@ static const mr_ram_ops_t ram_probe_only_ops = {
 };
 
 static mr_driver_t *ram_create(const mr_ram_ops_t *ops) {
-    mr_ram_data_t *data = mr_malloc(sizeof(*data));
+    mr_ram_data_t *data;
+
+    data = mr_malloc(sizeof(*data));
 
     if (data == MR_NULL) {
         return MR_NULL;
@@ -98,9 +103,10 @@ static mr_driver_t *ram_create(const mr_ram_ops_t *ops) {
 }
 
 MR_TEST(ram, probe_lifecycle) {
-    mr_driver_t *drv;
     mr_ram_info_t info;
+    mr_driver_t *drv;
 
+    /* Create RAM */
     ram_test_reset();
     drv = ram_create(&ram_ops);
     MR_TEST_ASSERT_NE_PTR(drv, MR_NULL);
@@ -124,12 +130,20 @@ MR_TEST(ram, probe_lifecycle) {
 MR_TEST(ram, probe_validation) {
     mr_driver_t *drv;
 
+    /* Create RAM */
     ram_test_reset();
     ram_probe_ret = -MR_EIO;
     drv = ram_create(&ram_ops);
     MR_TEST_ASSERT_NE_PTR(drv, MR_NULL);
     MR_TEST_ASSERT_EQ_INT(mr_driver_setup(drv), -MR_EIO);
     MR_TEST_ASSERT_EQ_INT(ram_probe_count, 1);
+    MR_TEST_EXPECT_EQ_INT(mr_driver_is_ready(drv), MR_FALSE);
+    ram_probe_ret = 0;
+
+    /* Setup driver */
+    MR_TEST_EXPECT_EQ_INT(mr_driver_setup(drv), 0);
+    MR_TEST_EXPECT_EQ_INT(ram_probe_count, 2);
+    MR_TEST_EXPECT_EQ_INT(mr_driver_is_ready(drv), MR_TRUE);
     mr_driver_del(drv);
 
     ram_test_reset();
@@ -137,6 +151,8 @@ MR_TEST(ram, probe_validation) {
     drv = ram_create(&ram_ops);
     MR_TEST_ASSERT_NE_PTR(drv, MR_NULL);
     MR_TEST_ASSERT_EQ_INT(mr_driver_setup(drv), -MR_EINVAL);
+
+    /* Delete driver */
     mr_driver_del(drv);
 
     ram_test_reset();
@@ -155,22 +171,38 @@ MR_TEST(ram, probe_validation) {
 }
 
 MR_TEST(ram, region_and_io) {
-    mr_driver_t *drv;
     mr_ram_region_t region;
-    mr_uint8_t input = 0x11;
-    mr_uint8_t output = 0U;
+    mr_ram_info_t info;
+    mr_uint8_t output;
+    mr_driver_t *drv;
+    mr_uint8_t input;
 
+    /* Prepare test data */
+    input = 0x11;
+    output = 0U;
+
+    /* Create RAM */
     ram_test_reset();
+    ram_size = sizeof(ram_region_mem) + sizeof(ram_second_region_mem);
+    ram_regions_num = 2U;
     drv = ram_create(&ram_ops);
     MR_TEST_ASSERT_NE_PTR(drv, MR_NULL);
     MR_TEST_ASSERT_EQ_INT(mr_driver_setup(drv), 0);
 
+    /* Check RAM geometry */
+    MR_TEST_ASSERT_EQ_INT(mr_ram_info(drv, &info), 0);
+    MR_TEST_EXPECT_EQ_UINT(info.size, ram_size);
+    MR_TEST_EXPECT_EQ_UINT(info.regions_num, 2U);
     MR_TEST_ASSERT_EQ_INT(mr_ram_region(drv, 0U, &region), 0);
     MR_TEST_ASSERT_EQ_PTR(region.address, ram_region_mem);
     MR_TEST_ASSERT_EQ_UINT(region.size, sizeof(ram_region_mem));
-    MR_TEST_ASSERT_EQ_INT(ram_region_count, 1);
-    MR_TEST_ASSERT_EQ_INT(mr_ram_region(drv, 1U, &region), -MR_EINVAL);
+    MR_TEST_ASSERT_EQ_INT(mr_ram_region(drv, 1U, &region), 0);
+    MR_TEST_ASSERT_EQ_PTR(region.address, ram_second_region_mem);
+    MR_TEST_ASSERT_EQ_UINT(region.size, sizeof(ram_second_region_mem));
+    MR_TEST_ASSERT_EQ_INT(mr_ram_region(drv, 2U, &region), -MR_EINVAL);
+    MR_TEST_ASSERT_EQ_INT(ram_region_count, 2);
 
+    /* Write RAM */
     MR_TEST_ASSERT_EQ_INT(mr_ram_write(drv, 2U, &input, 1U), 1);
     MR_TEST_ASSERT_EQ_UINT(ram_offset_seen, 2U);
     MR_TEST_ASSERT_EQ_UINT(ram_size_seen, 1U);
@@ -178,26 +210,42 @@ MR_TEST(ram, region_and_io) {
     MR_TEST_ASSERT_EQ_INT(output, 0x5a);
 
     /* A zero-size access at the end is valid, beyond the end is not */
-    MR_TEST_ASSERT_EQ_INT(
-        mr_ram_write(drv, sizeof(ram_region_mem), MR_NULL, 0U), 0);
-    MR_TEST_ASSERT_EQ_INT(mr_ram_read(drv, sizeof(ram_region_mem), MR_NULL, 0U),
-                          0);
-    MR_TEST_ASSERT_EQ_INT(
-        mr_ram_write(drv, sizeof(ram_region_mem) + 1U, MR_NULL, 0U),
-        -MR_EINVAL);
-    MR_TEST_ASSERT_EQ_INT(
-        mr_ram_read(drv, sizeof(ram_region_mem) - 1U, &output, 2U), -MR_EINVAL);
+    MR_TEST_ASSERT_EQ_INT(mr_ram_write(drv, info.size, MR_NULL, 0U), 0);
+    MR_TEST_EXPECT_EQ_UINT(ram_offset_seen, info.size);
+    MR_TEST_EXPECT_EQ_UINT(ram_size_seen, 0U);
+    MR_TEST_ASSERT_EQ_INT(mr_ram_read(drv, info.size, MR_NULL, 0U), 0);
+    MR_TEST_EXPECT_EQ_UINT(ram_offset_seen, info.size);
+    MR_TEST_EXPECT_EQ_UINT(ram_size_seen, 0U);
+    MR_TEST_ASSERT_EQ_INT(mr_ram_write(drv, info.size + 1U, MR_NULL, 0U),
+                          -MR_EINVAL);
+    MR_TEST_ASSERT_EQ_INT(mr_ram_read(drv, info.size - 1U, &output, 2U),
+                          -MR_EINVAL);
 
+    /* Write RAM */
+    MR_TEST_EXPECT_EQ_INT(mr_ram_write(drv, MR_UINT64_MAX, &input, 1U),
+                          -MR_EINVAL);
+    MR_TEST_EXPECT_EQ_INT(mr_ram_read(drv, MR_UINT64_MAX, &output, 1U),
+                          -MR_EINVAL);
+    MR_TEST_EXPECT_EQ_INT(ram_write_count, 2);
+    MR_TEST_EXPECT_EQ_INT(ram_read_count, 2);
+
+    /* Delete RAM */
     mr_ram_del(drv);
 }
 
 MR_TEST(ram, unsupported_io) {
-    mr_ram_data_t data = {0};
-    mr_ram_ops_t ops = ram_probe_only_ops;
     mr_ram_region_t region;
+    mr_ram_data_t data;
+    mr_ram_ops_t ops;
+    mr_uint8_t value;
     mr_driver_t drv;
-    mr_uint8_t value = 0U;
 
+    /* Init test data */
+    data = (mr_ram_data_t){0};
+    ops = ram_probe_only_ops;
+    value = 0U;
+
+    /* Reset test state */
     ram_test_reset();
     ram_regions_num = 0U;
     MR_TEST_ASSERT_EQ_INT(mr_ram_init(&drv, &data, MR_NULL, &ops), 0);
@@ -206,8 +254,92 @@ MR_TEST(ram, unsupported_io) {
     MR_TEST_EXPECT_EQ_INT(mr_ram_read(&drv, 0U, &value, 1U), -MR_ENOSYS);
     MR_TEST_EXPECT_EQ_INT(mr_ram_write(&drv, 0U, &value, 1U), -MR_ENOSYS);
     MR_TEST_ASSERT_EQ_PTR(mr_ram_get(&drv), &drv);
+
+    /* Delete RAM driver */
     MR_TEST_EXPECT_EQ_INT(mr_ram_del(&drv), 0);
     MR_TEST_EXPECT_EQ_INT(mr_ram_put(&drv), MR_TRUE);
 }
 
+/* Backing store RAM mock state */
+static mr_uint8_t ram_store[64];
+static int ram_backing_probe_count;
+
+static mr_err_t ram_backing_probe(const mr_driver_t *drv, mr_ram_info_t *info) {
+    MR_IGNORE(drv);
+    ram_backing_probe_count++;
+    info->size = sizeof(ram_store);
+    info->regions_num = 0U;
+    return 0;
+}
+
+static mr_ssize_t ram_backing_write(const mr_driver_t *drv, mr_uint64_t offset,
+                                    const mr_uint8_t *buf, mr_size_t size) {
+    MR_IGNORE(drv);
+    mr_memcpy(&ram_store[(mr_size_t)offset], buf, size);
+    return (mr_ssize_t)size;
+}
+
+static mr_ssize_t ram_backing_read(const mr_driver_t *drv, mr_uint64_t offset,
+                                   mr_uint8_t *buf, mr_size_t size) {
+    MR_IGNORE(drv);
+    mr_memcpy(buf, &ram_store[(mr_size_t)offset], size);
+    return (mr_ssize_t)size;
+}
+
+static const mr_ram_ops_t ram_backing_ops = {
+    .probe = ram_backing_probe,
+    .read = ram_backing_read,
+    .write = ram_backing_write,
+};
+
+MR_TEST(ram, d2_indirect_backing_io_and_reprobe_preserve_data) {
+    mr_ram_region_t region;
+    mr_ram_info_t info;
+    mr_driver_t *drv;
+    mr_uint8_t pattern[8] = {1, 2, 3, 4, 5, 6, 7, 8};
+    mr_uint8_t shadow[8] = {0};
+    mr_uint8_t edge[4] = {0xa1, 0xa2, 0xa3, 0xa4};
+    mr_uint8_t edge_back[4] = {0};
+
+    drv = MR_NULL;
+
+    /* Init test data */
+    ram_backing_probe_count = 0;
+    mr_memset(ram_store, 0, sizeof(ram_store));
+
+    /* Create RAM */
+    drv = ram_create(&ram_backing_ops);
+    MR_TEST_ASSERT_NE_PTR(drv, MR_NULL);
+    MR_TEST_ASSERT_EQ_INT(mr_driver_setup(drv), 0);
+    MR_TEST_EXPECT_EQ_INT(ram_backing_probe_count, 1);
+    MR_TEST_EXPECT_EQ_INT(mr_ram_info(drv, &info), 0);
+    MR_TEST_EXPECT_EQ_UINT(info.size, sizeof(ram_store));
+    MR_TEST_EXPECT_EQ_UINT(info.regions_num, 0U);
+    MR_TEST_EXPECT_EQ_INT(mr_ram_region(drv, 0U, &region), -MR_ENOSYS);
+
+    /* A write followed by a read returns the stored pattern */
+    MR_TEST_EXPECT_EQ_INT(mr_ram_write(drv, 0U, pattern, sizeof(pattern)),
+                          (int)sizeof(pattern));
+    MR_TEST_EXPECT_EQ_INT(mr_ram_read(drv, 0U, shadow, sizeof(shadow)),
+                          (int)sizeof(shadow));
+    MR_TEST_EXPECT_EQ_INT(mr_memcmp(shadow, pattern, sizeof(pattern)), 0);
+
+    /* A write ending exactly at the region end is accepted */
+    MR_TEST_EXPECT_EQ_INT(mr_ram_write(drv, 60, edge, sizeof(edge)),
+                          (int)sizeof(edge));
+    MR_TEST_EXPECT_EQ_INT(mr_ram_read(drv, 60, edge_back, sizeof(edge_back)),
+                          (int)sizeof(edge_back));
+    MR_TEST_EXPECT_EQ_INT(mr_memcmp(edge_back, edge, sizeof(edge)), 0);
+
+    /* Shutdown then setup probes again while the RAM contents remain intact */
+    MR_TEST_EXPECT_EQ_INT(mr_driver_shutdown(drv), 0);
+    MR_TEST_EXPECT_EQ_INT(mr_driver_setup(drv), 0);
+    MR_TEST_EXPECT_EQ_INT(ram_backing_probe_count, 2);
+    MR_TEST_EXPECT_EQ_INT(mr_ram_read(drv, 0U, shadow, sizeof(shadow)),
+                          (int)sizeof(shadow));
+    MR_TEST_EXPECT_EQ_INT(mr_memcmp(shadow, pattern, sizeof(pattern)), 0);
+
+    /* Delete driver */
+    mr_driver_del(drv);
+}
 #endif

@@ -9,7 +9,7 @@
 | 功能宏 | `MR_USE_SPRINTF`（内置实现）；`MR_USE_SPRINTF_STD`（转发标准库）；`MR_USE_SPRINTF_3RD`（Kconfig 预留项，当前无实现） |
 | 头文件 | `<mrX/libc/mr_sprintf.h>`                                                                                            |
 | 依赖   | 无（仅依赖 `<mrX/libc/mr_types.h>`）                                                                                 |
-| 测试   | `test/libc/sprintf.c`、`test/libc/sprintf_matrix.c`                                                                  |
+| 测试   | `test/libc/sprintf.c`                                                                                               |
 
 ## 配置
 
@@ -40,12 +40,12 @@ void example(void) {
 
 **支持的格式语法**（内置实现）：
 
-| 类别       | 支持项                                       | 说明                                                                         |
-|------------|----------------------------------------------|------------------------------------------------------------------------------|
-| 说明符     | `d` `i` `u` `x` `X` `b` `o` `c` `s` `p` `%%` | `%b` 为二进制扩展（`#` 输出 `0b`）；`%s` 传入 `MR_NULL` 输出 `"(null)"`      |
-| 标志位     | `-` `+` `空格` `0` `#`                       | `-` 优先于 `0`；`+` 优先于空格；数值为 `0` 时 `#` 不输出前缀                 |
-| 宽度与精度 | 数字或 `*`、`.数字` 或 `.*`                  | 负宽度等价于 `-` 左对齐；精度对整数补前导 `0`，对字符串限制最大字符数        |
-| 长度修饰   | `hh` `h` `l` `L` `ll` `z`                    | `L` 与 `ll` 等价，均按 `long long` 取参；`z` 对应 `mr_ssize_t` / `mr_size_t` |
+| 类别       | 支持项                                       | 说明                                                                                          |
+|------------|----------------------------------------------|-----------------------------------------------------------------------------------------------|
+| 说明符     | `d` `i` `u` `x` `X` `b` `o` `c` `s` `p` `%%` | `%b` 为二进制扩展（`#` 输出 `0b`）；`%s` 传入 `MR_NULL` 输出 `"(null)"`                       |
+| 标志位     | `-` `+` `空格` `0` `#`                       | `-` 优先于 `0`；`+` 优先于空格；数值为 `0` 时 `#` 不输出前缀                                  |
+| 宽度与精度 | 数字或 `*`、`.数字` 或 `.*`                  | 负宽度等价于 `-` 左对齐；精度对整数补前导 `0`，对字符串限制最大字符数                         |
+| 长度修饰   | `hh` `h` `l` `L` `ll` `z` `j` `t`            | `L` 与 `ll` 等价，均按 `long long` 取参；`z`/`j`/`t` 分别对应 `size_t`/`intmax_t`/`ptrdiff_t` |
 
 **与标准库的差异及限制**：
 
@@ -63,21 +63,24 @@ void example(void) {
 
 ## API 速查
 
-| API                                                                             | 说明                               |
-|---------------------------------------------------------------------------------|------------------------------------|
-| `int mr_snprintf(char *buf, mr_size_t size, const char *fmt, ...)`              | 按缓冲区大小限制格式化输出（推荐） |
-| `int mr_sprintf(char *buf, const char *fmt, ...)`                               | 无大小限制的格式化输出             |
-| `int mr_vsnprintf(char *buf, mr_size_t size, const char *fmt, mr_va_list args)` | `mr_va_list` 版本的 `mr_snprintf`  |
-| `int mr_vsprintf(char *buf, const char *fmt, mr_va_list args)`                  | `mr_va_list` 版本的 `mr_sprintf`   |
+| API                                                                                   | 说明                                     |
+|---------------------------------------------------------------------------------------|------------------------------------------|
+| `int mr_snprintf(char *buf, mr_size_t size, const char *fmt, ...)`                    | 按缓冲区大小限制格式化输出（推荐）       |
+| `int mr_sprintf(char *buf, const char *fmt, ...)`                                     | 无大小限制的格式化输出                   |
+| `int mr_vsnprintf(char *buf, mr_size_t size, const char *fmt, mr_va_list args)`       | `mr_va_list` 版本的 `mr_snprintf`        |
+| `int mr_vsprintf(char *buf, const char *fmt, mr_va_list args)`                        | `mr_va_list` 版本的 `mr_sprintf`         |
+| `int mr_vcbprintf(mr_sprintf_out_t out, void *ctx, const char *fmt, mr_va_list args)` | 流式回调格式化输出（供 `printf` 等复用） |
 
 ## 内部实现
 
-内置实现位于 `libc/sprintf.c`，核心逻辑由 `mr_vsnprintf` 与 `format_number` 组成：
+内置实现位于 `libc/sprintf.c`，核心逻辑由 `mr_vcbprintf`、`sprintf_buf_out` 与
+`sprintf_format_number` 组成：
 
-- **越界哨兵**：`mr_vsnprintf` 维护写指针 `str` 与上界 `end`，所有写入均经
-  `if (str < end)` 保护，超出部分仅推进计数不写内存；`buf == MR_NULL` 时以栈上哑元替代并置
-  `size = 0`。
-- **数字装配**：`format_number` 使用 64 字节栈上逆序缓冲 `tmp[64]`（覆盖 64
+- **统一流式回调**：`mr_vsnprintf` 通过 `sprintf_buf_t` 包装目标缓冲区和剩余容量，委托
+  `mr_vcbprintf(sprintf_buf_out, &buffer, fmt, args)` 输出；`buf == MR_NULL` 时直接将
+  `buffer.size` 置 `0U`，仅统计所需总长度而不写入内存。
+- **数字装配**：`sprintf_format_number` 使用 64 字节栈上逆序缓冲 `tmp[64]`（覆盖
+  64
   位二进制输出），按“符号 → 左填充 → `#` 前缀 → 精度前导零 → 数位 →
   右填充”顺序写出；有符号负数以取绝对值配合 `SPRINTF_MOD_NEGATIVE`
   标记处理，避免最小负整数取负溢出。

@@ -31,7 +31,7 @@ from pathlib import Path
 class Preprocessor:
     """Builds a preprocessed compilation unit from HTC source files."""
 
-    NEWLINE_CRLF = "\r\n"
+    NEWLINE_CRLF = "\n"
     NEWLINE_LF = "\n"
 
     def __init__(self, include_dirs: list[str],
@@ -244,7 +244,7 @@ class Preprocessor:
         # Ordinary source lines participate in macro expansion and line mapping
         expanded = self.macro_expander.expand_line(
             line, macros, file_path=file_path, line_number=line_number)
-        output_lines.append(expanded.rstrip("\r\n") + "\n")
+        output_lines.append(expanded.rstrip("\n") + "\n")
         line_map.append((file_path, line_number))
 
     def _has_circular_include(self, normalized_path: str,

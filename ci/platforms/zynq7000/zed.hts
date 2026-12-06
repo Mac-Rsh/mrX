@@ -1,0 +1,20 @@
+/dts-v1/;
+/ {
+    gpio-0 {
+        compatible = "xlnx,zynq7000-gpio";
+        xlnx,bank = <0>;
+    };
+    timer-0 {
+        compatible = "xlnx,zynq7000-ttc";
+        xlnx,device-id = <XPAR_XTTCPS_0_DEVICE_ID>;
+    };
+    watchdog {
+        compatible = "xlnx,zynq7000-scu-wdt";
+    };
+    adc-0 {
+        compatible = "xlnx,zynq7000-xadc";
+        xlnx,device-id = <XPAR_XADCPS_0_DEVICE_ID>;
+        xlnx,dclk-hz = <100000000>;
+        exist-mask = <0x1>;
+    };
+};

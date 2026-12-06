@@ -6,85 +6,145 @@ on:
   pull_request:
     branches: [master, main, develop]
   workflow_dispatch:
+    inputs:
+      upstream_sdk:
+        description: Compile vendor platforms against the official SDK default branches
+        type: boolean
+        default: false
+  schedule:
+    - cron: '0 0 * * *'
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || (github.event_name == 'push' && github.ref) || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' || github.event_name == 'push' }}
 
 permissions:
   contents: read
 
+env:
+  SDK_FLAGS: ${{ (github.event_name == 'schedule' || inputs.upstream_sdk) && '--upstream-sdk' || '' }}
+
 jobs:
   scripts-test:
+    if: github.event_name != 'schedule'
     name: Host CLI Tests
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Lint GitHub Actions workflows
+        run: |
+          version=1.7.12
+          archive="actionlint_${version}_linux_amd64.tar.gz"
+          work=$(mktemp -d)
+          curl --fail --location --retry 3 \
+            "https://github.com/rhysd/actionlint/releases/download/v${version}/${archive}" \
+            --output "$work/$archive"
+          echo "8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8  $work/$archive" | sha256sum --check
+          tar -xzf "$work/$archive" -C "$work" actionlint
+          "$work/actionlint"
 
       - name: Setup Python
-        uses: actions/setup-python@v5
+        uses: ./.github/actions/setup-ci-python
         with:
-          python-version: "3.12"
-
-      - name: Install Python dependencies
-        run: |
-          python -m pip install -r scripts/requirements.txt
-          python -m pip install coverage
+          coverage-tool: coverage
 
       - name: Run scripts unit tests with coverage
+        env:
+          COVERAGE_RCFILE: ci/coveragerc
+          COVERAGE_FILE: build/ci/python-coverage/.coverage
         run: |
-          python -m coverage run --source=scripts -m unittest discover -s scripts/tests -v
+          mkdir -p build/ci/python-coverage
+          python -m coverage run -m unittest discover -s scripts/tests -v
+          python -m coverage xml --fail-under=0 -o build/ci/python-coverage/coverage.xml
           python -m coverage report -m
 
+      - name: Upload Python coverage report
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: python-coverage
+          path: build/ci/python-coverage/coverage.xml
+
   win-sim-test:
+    if: github.event_name != 'schedule'
     name: Windows Simulation & Unit Tests (${{ matrix.name }})
-    runs-on: windows-latest
+    runs-on: windows-2025
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
         include:
           - name: win64
             target: win64
-            config: ci/win_test.config
+            config: ci/win/configs/test.config
             msystem: UCRT64
             packages: mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-binutils
             bin_dir: ucrt64\bin
-            coverage: true
+            coverage_min_lines: 80
           - name: win64-host-libc
             target: win64
-            config: ci/win_host_libc.config
+            config: ci/win/configs/host_libc.config
             msystem: UCRT64
             packages: mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-binutils
             bin_dir: ucrt64\bin
-            coverage: false
+            coverage_min_lines: 83
+            optimize: true
+          - name: win64-xvm-ctf
+            target: win64
+            config: ci/win/configs/xvm_ctf.config
+            msystem: UCRT64
+            packages: mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-binutils mingw-w64-ucrt-x86_64-riscv64-unknown-elf-gcc
+            bin_dir: ucrt64\bin
+            coverage_min_lines: 80
+            riscv_tests: true
+            optimize: true
+            werror: true
           - name: win32
             target: win32
-            config: ci/win32_test.config
+            config: ci/win/configs/win32.config
             msystem: MINGW32
             packages: mingw-w64-i686-gcc mingw-w64-i686-binutils
             bin_dir: mingw32\bin
-            coverage: false
+            optimize: true
+            werror: true
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Checkout upstream RISC-V ISA tests
+        if: matrix.riscv_tests
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: riscv-software-src/riscv-tests
+          ref: 9117a35d5a906a1380d50d4d6b87be5e6d29be82
+          path: build/upstream/riscv-tests
+          persist-credentials: false
 
       - name: Setup Python
-        uses: actions/setup-python@v5
+        uses: ./.github/actions/setup-ci-python
         with:
-          python-version: "3.12"
+          coverage-tool: ${{ matrix.coverage_min_lines && 'gcovr' || '' }}
 
       - name: Setup MSYS2 MinGW-w64 GCC
         id: msys2
-        uses: msys2/setup-msys2@v2
+        uses: msys2/setup-msys2@3c51bf698df1e37b2261f53cb67797b97761185c # v2.34.0
         with:
           msystem: ${{ matrix.msystem }}
           update: false
           install: ${{ matrix.packages }}
 
-      - name: Install Python dependencies
-        run: |
-          python -m pip install -r scripts/requirements.txt
-          if [ "${{ matrix.coverage }}" = "true" ]; then python -m pip install gcovr; fi
-        shell: bash
+      - name: Record MSYS2 toolchain versions
+        shell: msys2 {0}
+        run: pacman -Q ${{ matrix.packages }}
 
-      - name: Build and run full mrX C test suite
+      - name: Build and run mrX C tests
         shell: pwsh
         env:
           MSYS2_LOCATION: ${{ steps.msys2.outputs.msys2-location }}
@@ -92,60 +152,221 @@ jobs:
           $toolchain = Join-Path $env:MSYS2_LOCATION '${{ matrix.bin_dir }}'
           $compiler = Get-Item -LiteralPath (Join-Path $toolchain 'gcc.exe')
           $env:PATH = "$toolchain;$env:PATH"
-          if ('${{ matrix.coverage }}' -eq 'true') {
-            python ci/run.py --skip-scripts --target ${{ matrix.target }} --config ${{ matrix.config }} --build-dir build/ci/${{ matrix.name }} --cc $compiler.FullName --coverage
-          } else {
-            python ci/run.py --skip-scripts --target ${{ matrix.target }} --config ${{ matrix.config }} --build-dir build/ci/${{ matrix.name }} --cc $compiler.FullName
+          $common = @('ci/run.py', '--skip-scripts', '--target', '${{ matrix.target }}',
+                      '--config', '${{ matrix.config }}', '--cc', $compiler.FullName)
+          if ('${{ matrix.optimize }}' -eq 'true') { $common += '--optimize' }
+          if ('${{ matrix.werror }}' -eq 'true') { $common += '--werror' }
+
+          $runIsa = '${{ matrix.riscv_tests }}' -eq 'true'
+          if ($runIsa) { $common += @('--riscv-tests', 'build/upstream/riscv-tests') }
+          $primary = @('--build-dir', 'build/ci/${{ matrix.name }}')
+          $minLines = '${{ matrix.coverage_min_lines }}'
+          if ($minLines) { $primary += @('--coverage', '--coverage-min-lines', $minLines) }
+          if ($runIsa) { $primary += @('--riscv-tests-loop', 'private') }
+
+          # Keep testing the other loop modes even when the full suite fails.
+          $PSNativeCommandUseErrorActionPreference = $false
+          python @common @primary
+          $failed = $LASTEXITCODE -ne 0
+          if ($runIsa) {
+            foreach ($mode in 'shared', 'off') {
+              Write-Output "Run RV32 ISA tests with loop mode: $mode"
+              python @common --build-dir "build/ci/${{ matrix.name }}-$mode" --riscv-tests-loop $mode --suite xvm_riscv_tests
+              if ($LASTEXITCODE -ne 0) { $failed = $true }
+            }
           }
+          if ($failed) { exit 1 }
 
       - name: Upload C coverage report
-        if: matrix.coverage
-        uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() && matrix.coverage_min_lines }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: c-coverage-${{ matrix.name }}
           path: |
             build/ci/${{ matrix.name }}/coverage
             build/ci/${{ matrix.name }}/coverage.xml
 
-  cross-compile:
-    name: Bare-metal Cross-Compile & Kconfig Matrix (${{ matrix.name }})
-    runs-on: ubuntu-latest
+  win-sim-sanitize:
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    name: Windows Simulation Sanitizers (ASan + UBSan)
+    runs-on: windows-2025
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup Python
+        uses: ./.github/actions/setup-ci-python
+
+      - name: Setup MSYS2 CLANG64
+        id: msys2
+        uses: msys2/setup-msys2@3c51bf698df1e37b2261f53cb67797b97761185c # v2.34.0
+        with:
+          msystem: CLANG64
+          update: false
+          install: >-
+            mingw-w64-clang-x86_64-clang
+            mingw-w64-clang-x86_64-compiler-rt
+            mingw-w64-clang-x86_64-lld
+
+      - name: Record MSYS2 toolchain versions
+        shell: msys2 {0}
+        run: pacman -Q mingw-w64-clang-x86_64-{clang,compiler-rt,lld}
+
+      - name: Build and run instrumented Win64 tests
+        shell: pwsh
+        env:
+          MSYS2_LOCATION: ${{ steps.msys2.outputs.msys2-location }}
+        run: |
+          $compiler = Join-Path $env:MSYS2_LOCATION 'clang64\bin\clang.exe'
+          $build = 'build/ci/win64-sanitizers'
+          New-Item -ItemType Directory -Force $build | Out-Null
+          $PSNativeCommandUseErrorActionPreference = $false
+          python -u ci/run.py --skip-scripts --sanitize --cc $compiler --build-dir $build 2>&1 |
+            Tee-Object -FilePath "$build/sanitizer.log"
+          exit $LASTEXITCODE
+
+      - name: Upload sanitizer log
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: win64-sanitizer-log
+          path: build/ci/win64-sanitizers/sanitizer.log
+
+  baremetal-compile:
+    if: github.event_name != 'schedule'
+    name: Bare-metal Compile (${{ matrix.name }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
         include:
           - name: arm-none-eabi-full
             target: arm-none-eabi
-            config: ci/baremetal_test.config
+            config: ci/baremetal/configs/test.config
             apt_packages: gcc-arm-none-eabi binutils-arm-none-eabi libnewlib-arm-none-eabi
           - name: arm-none-eabi-minimal
             target: arm-none-eabi
-            config: ci/baremetal_minimal.config
+            config: ci/baremetal/configs/minimal.config
             apt_packages: gcc-arm-none-eabi binutils-arm-none-eabi libnewlib-arm-none-eabi
           - name: arm-none-eabi-extra
             target: arm-none-eabi
-            config: ci/baremetal_extra.config
+            config: ci/baremetal/configs/extra.config
             apt_packages: gcc-arm-none-eabi binutils-arm-none-eabi libnewlib-arm-none-eabi
           - name: riscv32-full
             target: riscv32
-            config: ci/baremetal_test.config
+            config: ci/baremetal/configs/test.config
             apt_packages: gcc-riscv64-unknown-elf binutils-riscv64-unknown-elf picolibc-riscv64-unknown-elf
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Setup Python
-        uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
+        uses: ./.github/actions/setup-ci-python
 
       - name: Install cross toolchain
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends ${{ matrix.apt_packages }}
-
-      - name: Install Python dependencies
-        run: python -m pip install -r scripts/requirements.txt
+          dpkg-query -W ${{ matrix.apt_packages }}
 
       - name: Cross-compile mrX core & tests
         run: python ci/run.py --skip-scripts --target ${{ matrix.target }} --config ${{ matrix.config }} --build-dir build/ci/${{ matrix.name }}
+
+  stm32-compile:
+    name: STM32 Platform Compile (${{ matrix.chip }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        chip: ${{ fromJSON(github.event_name == 'pull_request' && '["f407","h563"]' || '["f407","h563","f103","h743"]') }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup Python
+        uses: ./.github/actions/setup-ci-python
+
+      - name: Install cross toolchain
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends gcc-arm-none-eabi libnewlib-arm-none-eabi
+          dpkg-query -W gcc-arm-none-eabi libnewlib-arm-none-eabi
+
+      - name: Install mrX STM32 platform
+        run: python scripts/cli.py platform install -i arch/st/stm32/install.toml
+
+      - name: Compile against official STM32Cube headers
+        run: python ci/platforms/stm32/compile.py "${{ matrix.chip }}" ${SDK_FLAGS:+"$SDK_FLAGS"}
+
+  ch32-compile:
+    name: CH32 Platform Compile
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup Python
+        uses: ./.github/actions/setup-ci-python
+
+      - name: Install WCH RISC-V GCC
+        run: |
+          archive=riscv-none-elf-gcc-12-linux-1.92.zip
+          curl --fail --location --retry 3 \
+            "https://github.com/ch32-riscv-ug/MounRiver_Studio_Community_miror/releases/download/1.92-toolchain/$archive" \
+            --output "$RUNNER_TEMP/$archive"
+          echo "c9e087da038e0d4039de64afb2f7dc123523356a7a605d291193a17264e4a541  $RUNNER_TEMP/$archive" | sha256sum --check
+          unzip -q "$RUNNER_TEMP/$archive" -d "$RUNNER_TEMP"
+          "$RUNNER_TEMP/${archive%.zip}/bin/riscv-none-elf-gcc" --version
+          echo "$RUNNER_TEMP/${archive%.zip}/bin" >> "$GITHUB_PATH"
+
+      - name: Install mrX CH32 platform
+        run: python scripts/cli.py platform install -i arch/wch/ch32/install.toml
+
+      - name: Compile against official WCH EVT headers
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+        run: |
+          failed=0
+          python ci/platforms/compile.py ch32v003 ${SDK_FLAGS:+"$SDK_FLAGS"} || failed=1
+          if [ "$EVENT_NAME" != pull_request ]; then
+            python ci/platforms/compile.py ch32v203 ${SDK_FLAGS:+"$SDK_FLAGS"} || failed=1
+            python ci/platforms/compile.py ch32v307 ${SDK_FLAGS:+"$SDK_FLAGS"} || failed=1
+          fi
+          exit "$failed"
+
+  zynq7000-compile:
+    name: Zynq-7000 Platform Compile (ZedBoard CPU0)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup Python
+        uses: ./.github/actions/setup-ci-python
+
+      - name: Install cross toolchain
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends gcc-arm-none-eabi libnewlib-arm-none-eabi
+          dpkg-query -W gcc-arm-none-eabi libnewlib-arm-none-eabi
+
+      - name: Install mrX Zynq-7000 platform
+        run: python scripts/cli.py platform install -i arch/xilinx/zynq7000/install.toml
+
+      - name: Compile against official ZedBoard classic BSP headers
+        run: python ci/platforms/compile.py zed ${SDK_FLAGS:+"$SDK_FLAGS"}

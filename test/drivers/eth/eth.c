@@ -30,7 +30,9 @@ typedef struct eth_test_port {
 #if defined(MR_USE_DRIVER_ETH_STREAM)
 static void eth_test_complete(mr_driver_t *drv, mr_eth_frame_t **slot,
                               mr_wait_event_t event, mr_err_t status) {
-    mr_eth_frame_t *frame = *slot;
+    mr_eth_frame_t *frame;
+
+    frame = *slot;
 
     *slot = MR_NULL;
     frame->status = status;
@@ -43,7 +45,9 @@ static void eth_test_complete(mr_driver_t *drv, mr_eth_frame_t **slot,
 
 static mr_err_t eth_test_configure(const mr_driver_t *drv,
                                    const mr_eth_config_t *config) {
-    eth_test_port_t *port = MR_DRIVER_PRIV(drv);
+    eth_test_port_t *port;
+
+    port = MR_DRIVER_PRIV(drv);
 
     port->configurations++;
     if (config->speed != MR_ETH_SPEED_OFF) {
@@ -74,7 +78,9 @@ static mr_err_t eth_test_configure(const mr_driver_t *drv,
 }
 
 static mr_err_t eth_test_link(const mr_driver_t *drv, mr_eth_link_t *link) {
-    eth_test_port_t *port = MR_DRIVER_PRIV(drv);
+    eth_test_port_t *port;
+
+    port = MR_DRIVER_PRIV(drv);
 
     link->up = (port->speed != MR_ETH_SPEED_OFF) && port->link_up;
     link->speed = link->up ? port->speed : MR_ETH_SPEED_OFF;
@@ -85,7 +91,9 @@ static mr_err_t eth_test_link(const mr_driver_t *drv, mr_eth_link_t *link) {
 
 static mr_ssize_t eth_test_read(const mr_driver_t *drv, void *buf,
                                 mr_size_t size) {
-    eth_test_port_t *port = MR_DRIVER_PRIV(drv);
+    eth_test_port_t *port;
+
+    port = MR_DRIVER_PRIV(drv);
 
     MR_IGNORE(buf);
     MR_IGNORE(size);
@@ -100,7 +108,9 @@ static mr_ssize_t eth_test_read(const mr_driver_t *drv, void *buf,
 
 static mr_ssize_t eth_test_write(const mr_driver_t *drv, const void *buf,
                                  mr_size_t size) {
-    eth_test_port_t *port = MR_DRIVER_PRIV(drv);
+    eth_test_port_t *port;
+
+    port = MR_DRIVER_PRIV(drv);
 
     MR_IGNORE(buf);
     port->writes++;
@@ -129,7 +139,9 @@ static mr_err_t eth_test_submit(mr_eth_frame_t **slot, mr_eth_frame_t *frame) {
 
 static mr_err_t eth_test_rx_submit(const mr_driver_t *drv,
                                    mr_eth_frame_t *frame) {
-    eth_test_port_t *port = MR_DRIVER_PRIV(drv);
+    eth_test_port_t *port;
+
+    port = MR_DRIVER_PRIV(drv);
 
     if ((port->speed == MR_ETH_SPEED_OFF) || !port->rx_busy) {
         return -MR_EPERM;
@@ -139,7 +151,9 @@ static mr_err_t eth_test_rx_submit(const mr_driver_t *drv,
 
 static mr_err_t eth_test_tx_submit(const mr_driver_t *drv,
                                    mr_eth_frame_t *frame) {
-    eth_test_port_t *port = MR_DRIVER_PRIV(drv);
+    eth_test_port_t *port;
+
+    port = MR_DRIVER_PRIV(drv);
 
     if ((port->speed == MR_ETH_SPEED_OFF) || !port->tx_busy) {
         return -MR_EPERM;
@@ -163,19 +177,23 @@ static mr_err_t eth_test_stream_start(const eth_test_port_t *port,
 }
 
 static mr_err_t eth_test_rx_start(const mr_driver_t *drv) {
-    eth_test_port_t *port = MR_DRIVER_PRIV(drv);
+    eth_test_port_t *port;
 
+    port = MR_DRIVER_PRIV(drv);
     return eth_test_stream_start(port, &port->rx_busy);
 }
 
 static mr_err_t eth_test_tx_start(const mr_driver_t *drv) {
-    eth_test_port_t *port = MR_DRIVER_PRIV(drv);
+    eth_test_port_t *port;
 
+    port = MR_DRIVER_PRIV(drv);
     return eth_test_stream_start(port, &port->tx_busy);
 }
 
 static mr_err_t eth_test_rx_stop(const mr_driver_t *drv) {
-    eth_test_port_t *port = MR_DRIVER_PRIV(drv);
+    eth_test_port_t *port;
+
+    port = MR_DRIVER_PRIV(drv);
 
     port->rx_busy = MR_FALSE;
     if (port->rx != MR_NULL) {
@@ -186,7 +204,9 @@ static mr_err_t eth_test_rx_stop(const mr_driver_t *drv) {
 }
 
 static mr_err_t eth_test_tx_stop(const mr_driver_t *drv) {
-    eth_test_port_t *port = MR_DRIVER_PRIV(drv);
+    eth_test_port_t *port;
+
+    port = MR_DRIVER_PRIV(drv);
 
     port->tx_busy = MR_FALSE;
     if (port->tx != MR_NULL) {
@@ -197,14 +217,18 @@ static mr_err_t eth_test_tx_stop(const mr_driver_t *drv) {
 }
 
 static mr_err_t eth_test_rx_is_busy(const mr_driver_t *drv, mr_bool_t *busy) {
-    eth_test_port_t *port = MR_DRIVER_PRIV(drv);
+    eth_test_port_t *port;
+
+    port = MR_DRIVER_PRIV(drv);
 
     *busy = port->rx_busy;
     return 0;
 }
 
 static mr_err_t eth_test_tx_is_busy(const mr_driver_t *drv, mr_bool_t *busy) {
-    eth_test_port_t *port = MR_DRIVER_PRIV(drv);
+    eth_test_port_t *port;
+
+    port = MR_DRIVER_PRIV(drv);
 
     *busy = port->tx_busy;
     return 0;
@@ -230,15 +254,21 @@ static const mr_eth_ops_t eth_test_ops = {
 
 MR_TEST(eth, direct_io_and_port_lifecycle) {
     mr_uint8_t buf[MR_ETH_FRAME_MIN] = {0};
-    mr_eth_data_t data
-        = MR_ETH_DATA_INIT(46, MR_ETH_SPEED_AUTO, {2, 0, 0, 0, 0, 1});
-    mr_eth_config_t config = data.config;
     mr_eth_config_t applied;
-    eth_test_port_t port = {.configure_result = -MR_EIO};
-    mr_eth_ops_t ops = eth_test_ops;
-    mr_driver_t drv;
+    mr_eth_config_t config;
+    eth_test_port_t port;
+    mr_eth_data_t data;
     mr_eth_link_t link;
+    mr_eth_ops_t ops;
+    mr_driver_t drv;
 
+    /* Check direct I/O lifecycle */
+    data = (mr_eth_data_t)MR_ETH_DATA_INIT(46, MR_ETH_SPEED_AUTO, {2, 0, 0, 0, 0, 1});
+    config = data.config;
+    port = (eth_test_port_t){.configure_result = -MR_EIO};
+    ops = eth_test_ops;
+
+    /* Init Ethernet */
     MR_TEST_ASSERT_EQ_INT(mr_eth_init(&drv, &data, &port, &ops), 0);
     MR_TEST_ASSERT_EQ_INT(mr_driver_setup(&drv), 0);
     MR_TEST_EXPECT_EQ_UINT(port.configurations, 0);
@@ -254,6 +284,7 @@ MR_TEST(eth, direct_io_and_port_lifecycle) {
     MR_TEST_EXPECT_EQ_INT(mr_eth_configure(&drv, &config), -MR_EIO);
     MR_TEST_EXPECT_EQ_UINT(port.disables, 0);
 
+    /* Configure Ethernet */
     port.configure_result = 0;
     MR_TEST_ASSERT_EQ_INT(mr_eth_configure(&drv, &config), 0);
     MR_TEST_EXPECT_EQ_INT(port.speed, MR_ETH_SPEED_10M);
@@ -268,6 +299,8 @@ MR_TEST(eth, direct_io_and_port_lifecycle) {
     config.speed = MR_ETH_SPEED_100M;
     MR_TEST_ASSERT_EQ_INT(mr_eth_configure(&drv, &config), 0);
     MR_TEST_EXPECT_EQ_INT(port.speed, MR_ETH_SPEED_100M);
+
+    /* Read Ethernet frame */
     MR_TEST_EXPECT_EQ_INT(mr_eth_read(&drv, MR_NULL, 0), 0);
     MR_TEST_EXPECT_EQ_INT(mr_eth_read(&drv, buf, sizeof(buf) - 1), -MR_ERANGE);
     MR_TEST_EXPECT_EQ_INT(mr_eth_read(&drv, buf, sizeof(buf)), 0);
@@ -279,6 +312,8 @@ MR_TEST(eth, direct_io_and_port_lifecycle) {
     MR_TEST_EXPECT_EQ_UINT(port.writes, 1);
     config.speed = MR_ETH_SPEED_OFF;
     MR_TEST_ASSERT_EQ_INT(mr_eth_configure(&drv, &config), 0);
+
+    /* Write Ethernet frame */
     MR_TEST_EXPECT_EQ_INT(mr_eth_write(&drv, buf, sizeof(buf)), -MR_EPERM);
     MR_TEST_ASSERT_EQ_INT(mr_eth_configuration(&drv, &applied), 0);
     MR_TEST_EXPECT_EQ_INT(applied.speed, MR_ETH_SPEED_OFF);
@@ -288,6 +323,8 @@ MR_TEST(eth, direct_io_and_port_lifecycle) {
     MR_TEST_EXPECT_EQ_INT(mr_driver_shutdown(&drv), 0);
     MR_TEST_EXPECT_EQ_INT(port.speed, MR_ETH_SPEED_OFF);
     MR_TEST_EXPECT_EQ_UINT(port.disables, 2);
+
+    /* Setup driver */
     MR_TEST_ASSERT_EQ_INT(mr_driver_setup(&drv), 0);
     MR_TEST_ASSERT_EQ_INT(mr_eth_configure(&drv, &config), 0);
     MR_TEST_EXPECT_EQ_INT(port.speed, MR_ETH_SPEED_1000M);
@@ -296,12 +333,17 @@ MR_TEST(eth, direct_io_and_port_lifecycle) {
 }
 
 MR_TEST(eth, create_and_reject_invalid_config) {
-    mr_eth_data_t *data;
     mr_eth_config_t config;
-    eth_test_port_t port = {0};
-    mr_eth_ops_t ops = eth_test_ops;
+    eth_test_port_t port;
+    mr_eth_data_t *data;
+    mr_eth_ops_t ops;
     mr_driver_t *drv;
 
+    /* Init test data */
+    port = (eth_test_port_t){0};
+    ops = eth_test_ops;
+
+    /* Allocate memory */
     data = mr_malloc(sizeof(*data));
     MR_TEST_ASSERT_NE_PTR(data, MR_NULL);
     *data = (mr_eth_data_t)MR_ETH_DATA_INIT(MR_ETH_MTU_MAX, MR_ETH_SPEED_AUTO,
@@ -311,9 +353,12 @@ MR_TEST(eth, create_and_reject_invalid_config) {
         mr_free(data);
         MR_TEST_ASSERT_NE_PTR(drv, MR_NULL);
     }
+
+    /* Setup driver */
     MR_TEST_ASSERT_EQ_INT(mr_driver_setup(drv), 0);
     MR_TEST_EXPECT_EQ_UINT(port.configurations, 0U);
 
+    /* Configure Ethernet */
     config = data->config;
     MR_TEST_EXPECT_EQ_INT(mr_eth_configure(drv, &config), -MR_EINVAL);
     config.mac[0] = 3U;
@@ -324,6 +369,8 @@ MR_TEST(eth, create_and_reject_invalid_config) {
     config.mtu = MR_ETH_MTU_MAX;
     MR_TEST_EXPECT_EQ_INT(mr_eth_configure(drv, &config), 0);
     MR_TEST_EXPECT_EQ_UINT(port.configurations, 1U);
+
+    /* Shut down driver */
     MR_TEST_EXPECT_EQ_INT(mr_driver_shutdown(drv), 0);
     MR_TEST_EXPECT_EQ_UINT(port.disables, 1U);
     MR_TEST_EXPECT_EQ_INT(mr_eth_del(drv), 0);
@@ -341,9 +388,13 @@ typedef struct eth_test_events {
 
 static void eth_test_event(mr_waiter_t *waiter, void *param,
                            mr_wait_event_t event, const void *data) {
-    eth_test_events_t *events = param;
-    const mr_eth_frame_t *frame = data;
-    mr_size_t index = events->count++;
+    const mr_eth_frame_t *frame;
+    eth_test_events_t *events;
+    mr_size_t index;
+
+    events = param;
+    frame = data;
+    index = events->count++;
 
     MR_IGNORE(waiter);
     if ((index >= MR_ARRAY_SIZE(events->frame)) || (frame == MR_NULL)) {
@@ -363,14 +414,20 @@ static void eth_test_event(mr_waiter_t *waiter, void *param,
 
 MR_TEST(eth, optional_stream_directions) {
     mr_uint8_t buf[MR_ETH_FRAME_MIN] = {0};
-    mr_eth_data_t data
-        = MR_ETH_DATA_INIT(46, MR_ETH_SPEED_AUTO, {2, 0, 0, 0, 0, 1});
-    mr_eth_frame_t frame = {.buf = buf, .capacity = sizeof(buf)};
-    mr_eth_ops_t ops = eth_test_ops;
-    eth_test_port_t port = {0};
+    mr_eth_frame_t frame;
+    eth_test_port_t port;
+    mr_eth_data_t data;
+    mr_eth_ops_t ops;
     mr_driver_t drv;
     mr_bool_t busy;
 
+    /* Check optional stream directions */
+    data = (mr_eth_data_t)MR_ETH_DATA_INIT(46, MR_ETH_SPEED_AUTO, {2, 0, 0, 0, 0, 1});
+    frame = (mr_eth_frame_t){.buf = buf, .capacity = sizeof(buf)};
+    ops = eth_test_ops;
+    port = (eth_test_port_t){0};
+
+    /* Init Ethernet */
     ops.rx_stream_submit = MR_NULL;
     ops.rx_stream_start = MR_NULL;
     ops.rx_stream_stop = MR_NULL;
@@ -379,6 +436,8 @@ MR_TEST(eth, optional_stream_directions) {
     MR_TEST_ASSERT_EQ_INT(mr_driver_setup(&drv), 0);
     MR_TEST_ASSERT_EQ_INT(mr_eth_configure(&drv, &data.config), 0);
     MR_TEST_EXPECT_EQ_INT(mr_eth_rx_stream_submit(&drv, &frame), -MR_ENOSYS);
+
+    /* Start Ethernet RX stream */
     MR_TEST_EXPECT_EQ_INT(mr_eth_rx_stream_start(&drv), -MR_ENOSYS);
     MR_TEST_EXPECT_EQ_INT(mr_eth_rx_stream_stop(&drv), -MR_ENOSYS);
     MR_TEST_EXPECT_EQ_INT(mr_eth_rx_stream_is_busy(&drv, &busy), -MR_ENOSYS);
@@ -387,12 +446,15 @@ MR_TEST(eth, optional_stream_directions) {
     MR_TEST_EXPECT_EQ_INT(busy, MR_TRUE);
     frame.size = MR_ETH_HEADER_LEN;
     MR_TEST_EXPECT_EQ_INT(mr_eth_tx_stream_submit(&drv, &frame), -MR_EAGAIN);
+
+    /* Stop Ethernet TX stream */
     MR_TEST_EXPECT_EQ_INT(mr_eth_tx_stream_stop(&drv), 0);
     MR_TEST_ASSERT_EQ_INT(mr_eth_tx_stream_is_busy(&drv, &busy), 0);
     MR_TEST_EXPECT_EQ_INT(busy, MR_FALSE);
     MR_TEST_EXPECT_EQ_INT(mr_eth_tx_stream_submit(&drv, &frame), -MR_EPERM);
     MR_TEST_ASSERT_EQ_INT(mr_driver_shutdown(&drv), 0);
 
+    /* Setup driver */
     ops = eth_test_ops;
     ops.tx_stream_submit = MR_NULL;
     ops.tx_stream_start = MR_NULL;
@@ -401,6 +463,8 @@ MR_TEST(eth, optional_stream_directions) {
     MR_TEST_ASSERT_EQ_INT(mr_driver_setup(&drv), 0);
     MR_TEST_ASSERT_EQ_INT(mr_eth_configure(&drv, &data.config), 0);
     MR_TEST_EXPECT_EQ_INT(mr_eth_tx_stream_submit(&drv, &frame), -MR_ENOSYS);
+
+    /* Start Ethernet TX stream */
     MR_TEST_EXPECT_EQ_INT(mr_eth_tx_stream_start(&drv), -MR_ENOSYS);
     MR_TEST_EXPECT_EQ_INT(mr_eth_tx_stream_stop(&drv), -MR_ENOSYS);
     MR_TEST_EXPECT_EQ_INT(mr_eth_tx_stream_is_busy(&drv, &busy), -MR_ENOSYS);
@@ -409,6 +473,8 @@ MR_TEST(eth, optional_stream_directions) {
     MR_TEST_EXPECT_EQ_INT(busy, MR_TRUE);
     MR_TEST_ASSERT_EQ_INT(mr_eth_rx_stream_submit(&drv, &frame), 0);
     MR_TEST_EXPECT_EQ_PTR(port.rx, &frame);
+
+    /* Stop Ethernet RX stream */
     MR_TEST_ASSERT_EQ_INT(mr_eth_rx_stream_stop(&drv), 0);
     MR_TEST_EXPECT_EQ_PTR(port.rx, MR_NULL);
     MR_TEST_ASSERT_EQ_INT(mr_eth_rx_stream_is_busy(&drv, &busy), 0);
@@ -425,15 +491,21 @@ MR_TEST(eth, consecutive_rx_completions) {
         {.capacity = sizeof(buffers[0]), .buf = buffers[0]},
         {.capacity = sizeof(buffers[1]), .buf = buffers[1]},
     };
-    mr_eth_data_t data
-        = MR_ETH_DATA_INIT(46, MR_ETH_SPEED_AUTO, {2, 0, 0, 0, 0, 1});
-    mr_eth_ops_t ops = eth_test_ops;
-    eth_test_port_t port = {0};
-    mr_driver_t drv;
-    eth_test_events_t events = {.drv = &drv};
+    eth_test_events_t events;
+    eth_test_port_t port;
+    mr_eth_data_t data;
     mr_waiter_t waiter;
+    mr_eth_ops_t ops;
+    mr_driver_t drv;
     mr_size_t i;
 
+    /* Check consecutive RX completions */
+    data = (mr_eth_data_t)MR_ETH_DATA_INIT(46, MR_ETH_SPEED_AUTO, {2, 0, 0, 0, 0, 1});
+    ops = eth_test_ops;
+    port = (eth_test_port_t){0};
+    events = (eth_test_events_t){.drv = &drv};
+
+    /* Init waiter */
     MR_TEST_ASSERT_EQ_INT(mr_eth_init(&drv, &data, &port, &ops), 0);
     MR_TEST_ASSERT_EQ_INT(mr_driver_setup(&drv), 0);
     MR_TEST_ASSERT_EQ_INT(mr_eth_configure(&drv, &data.config), 0);
@@ -441,8 +513,11 @@ MR_TEST(eth, consecutive_rx_completions) {
         mr_waiter_init(&waiter, eth_test_event, &events, MR_ETH_WAIT_RX_READY),
         0);
     MR_TEST_ASSERT_EQ_INT(mr_eth_event_attach(&drv, &waiter), 0);
+
+    /* Start Ethernet RX stream */
     MR_TEST_ASSERT_EQ_INT(mr_eth_rx_stream_start(&drv), 0);
 
+    /* Check consecutive RX completions */
     for (i = 0; i < MR_ARRAY_SIZE(frames); i++) {
         MR_TEST_ASSERT_EQ_INT(mr_eth_rx_stream_submit(&drv, &frames[i]), 0);
         eth_test_complete(&drv, &port.rx, MR_ETH_WAIT_RX_READY, 0);
@@ -451,6 +526,7 @@ MR_TEST(eth, consecutive_rx_completions) {
         MR_TEST_EXPECT_EQ_UINT(events.event[i], MR_ETH_WAIT_RX_READY);
     }
 
+    /* Stop Ethernet RX stream */
     MR_TEST_EXPECT_EQ_INT(mr_eth_rx_stream_stop(&drv), 0);
     MR_TEST_EXPECT_EQ_INT(mr_waiter_del(&waiter), 0);
     MR_TEST_EXPECT_EQ_INT(mr_driver_shutdown(&drv), 0);
@@ -461,17 +537,26 @@ MR_TEST(eth, stream_ownership_and_shutdown_retry) {
     mr_uint8_t rx_buf[MR_ETH_FRAME_MIN] = {0};
     mr_uint8_t tx_buf[MR_ETH_FRAME_MIN] = {0};
     mr_uint8_t spare_buf[MR_ETH_FRAME_MIN] = {0};
-    mr_eth_data_t data
-        = MR_ETH_DATA_INIT(46, MR_ETH_SPEED_AUTO, {2, 0, 0, 0, 0, 1});
-    mr_eth_frame_t rx = {.buf = rx_buf, .capacity = sizeof(rx_buf) - 1};
-    mr_eth_frame_t tx = {.buf = tx_buf, .capacity = sizeof(tx_buf)};
-    mr_eth_frame_t spare = {.buf = spare_buf, .capacity = sizeof(spare_buf)};
-    mr_eth_ops_t ops = eth_test_ops;
-    eth_test_port_t port = {0};
-    mr_driver_t drv;
-    eth_test_events_t events = {.drv = &drv};
+    eth_test_events_t events;
+    mr_eth_frame_t spare;
+    eth_test_port_t port;
+    mr_eth_data_t data;
     mr_waiter_t waiter;
+    mr_eth_frame_t rx;
+    mr_eth_frame_t tx;
+    mr_eth_ops_t ops;
+    mr_driver_t drv;
 
+    /* Check stream shutdown retry */
+    data = (mr_eth_data_t)MR_ETH_DATA_INIT(46, MR_ETH_SPEED_AUTO, {2, 0, 0, 0, 0, 1});
+    rx = (mr_eth_frame_t){.buf = rx_buf, .capacity = sizeof(rx_buf) - 1};
+    tx = (mr_eth_frame_t){.buf = tx_buf, .capacity = sizeof(tx_buf)};
+    spare = (mr_eth_frame_t){.buf = spare_buf, .capacity = sizeof(spare_buf)};
+    ops = eth_test_ops;
+    port = (eth_test_port_t){0};
+    events = (eth_test_events_t){.drv = &drv};
+
+    /* Init waiter */
     rx.owner = &port;
     MR_TEST_ASSERT_EQ_INT(mr_eth_init(&drv, &data, &port, &ops), 0);
     MR_TEST_ASSERT_EQ_INT(mr_driver_setup(&drv), 0);
@@ -487,6 +572,8 @@ MR_TEST(eth, stream_ownership_and_shutdown_retry) {
     rx.capacity = sizeof(rx_buf);
     MR_TEST_EXPECT_EQ_INT(mr_eth_rx_stream_submit(&drv, &rx), -MR_EPERM);
     MR_TEST_EXPECT_EQ_PTR(port.rx, MR_NULL);
+
+    /* Read Ethernet frame */
     MR_TEST_EXPECT_EQ_INT(mr_eth_read(&drv, spare_buf, sizeof(spare_buf)), 0);
     MR_TEST_EXPECT_EQ_UINT(port.reads, 1);
     MR_TEST_ASSERT_EQ_INT(mr_eth_rx_stream_start(&drv), 0);
@@ -502,12 +589,15 @@ MR_TEST(eth, stream_ownership_and_shutdown_retry) {
     tx.size = MR_ETH_HEADER_LEN;
     MR_TEST_EXPECT_EQ_INT(mr_eth_tx_stream_submit(&drv, &tx), -MR_EPERM);
     MR_TEST_EXPECT_EQ_PTR(port.tx, MR_NULL);
+
+    /* Write Ethernet frame */
     MR_TEST_EXPECT_EQ_INT(mr_eth_write(&drv, spare_buf, sizeof(spare_buf)),
                           sizeof(spare_buf));
     MR_TEST_ASSERT_EQ_INT(mr_eth_tx_stream_start(&drv), 0);
     MR_TEST_EXPECT_EQ_INT(mr_eth_tx_stream_submit(&drv, &tx), -MR_EAGAIN);
     MR_TEST_EXPECT_EQ_PTR(port.tx, MR_NULL);
 
+    /* Check Ethernet TX stream submit */
     port.link_up = MR_TRUE;
     MR_TEST_ASSERT_EQ_INT(mr_eth_tx_stream_submit(&drv, &tx), 0);
     MR_TEST_EXPECT_EQ_INT(mr_eth_write(&drv, spare_buf, sizeof(spare_buf)),
@@ -528,6 +618,7 @@ MR_TEST(eth, stream_ownership_and_shutdown_retry) {
     MR_TEST_EXPECT_EQ_INT(events.status[1], 0);
     MR_TEST_ASSERT_EQ_INT(mr_eth_tx_stream_submit(&drv, &tx), 0);
 
+    /* Shut down driver */
     port.off_result = -MR_ETIMEDOUT;
     MR_TEST_EXPECT_EQ_INT(mr_driver_shutdown(&drv), -MR_ETIMEDOUT);
     MR_TEST_EXPECT_EQ_PTR(waiter.able, &data.event);
@@ -539,6 +630,8 @@ MR_TEST(eth, stream_ownership_and_shutdown_retry) {
     MR_TEST_EXPECT_EQ_INT(mr_eth_rx_stream_submit(&drv, &spare), -MR_EAGAIN);
 
     port.off_result = 0;
+
+    /* Shut down driver */
     MR_TEST_ASSERT_EQ_INT(mr_driver_shutdown(&drv), 0);
     MR_TEST_EXPECT_EQ_UINT(port.disables, 2);
     MR_TEST_EXPECT_EQ_UINT(events.count, 4);
@@ -552,6 +645,8 @@ MR_TEST(eth, stream_ownership_and_shutdown_retry) {
     MR_TEST_EXPECT_EQ_INT(events.resubmit[3], -MR_EPERM);
     MR_TEST_EXPECT_EQ_PTR(waiter.able, MR_NULL);
     MR_TEST_EXPECT_EQ_INT(mr_waiter_del(&waiter), 0);
+
+    /* Setup driver */
     MR_TEST_ASSERT_EQ_INT(mr_driver_setup(&drv), 0);
     MR_TEST_ASSERT_EQ_INT(mr_eth_configure(&drv, &data.config), 0);
     MR_TEST_EXPECT_EQ_INT(mr_eth_write(&drv, tx_buf, sizeof(tx_buf)),

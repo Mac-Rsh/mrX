@@ -39,6 +39,16 @@ extern "C" {
 #define MR_CFG_LOG_LEVEL                MR_LOG_LEVEL_TRC
 #endif /* !defined(MR_CFG_LOG_LEVEL) */
 
+#if defined(MR_USE_LOG_HOOK)
+/* Log hook type */
+typedef struct mr_log_hook {
+    const char *(*prefix)(void *param);
+    void (*lock)(void *param);
+    void (*unlock)(void *param);
+    void *param;
+} mr_log_hook_t;
+#endif /* defined(MR_USE_LOG_HOOK) */
+
 /**
  * @brief This function logs a message.
  *
@@ -62,6 +72,15 @@ void mr_log_mask_set(mr_uint32_t mask);
  */
 mr_uint32_t mr_log_mask(void);
 
+#if defined(MR_USE_LOG_HOOK)
+/**
+ * @brief This function sets the log hook.
+ *
+ * @param hook The log hook, or MR_NULL to clear it.
+ */
+void mr_log_hook_set(const mr_log_hook_t *hook);
+#endif /* defined(MR_USE_LOG_HOOK) */
+
 /* Log format macro definition */
 #define __MR_LOG_FORMAT(_level, _fmt)                                          \
     (" [" _level "/" MR_LOG_TAG "] " _fmt "\n")
@@ -75,27 +94,32 @@ mr_uint32_t mr_log_mask(void);
 
 /* Log macro definition */
 #if defined(MR_LOG_TAG) && (MR_CFG_LOG_LEVEL >= MR_LOG_LEVEL_TRC)
-#define MR_LOG_TRC(...)                 __MR_LOG(MR_LOG_LEVEL_TRC, "TRC", __VA_ARGS__)
+#define MR_LOG_TRC(...)                                                        \
+    __MR_LOG(MR_LOG_LEVEL_TRC, "TRC", __VA_ARGS__)
 #else
 #define MR_LOG_TRC(...)                 ((void)0)
 #endif /* defined(MR_LOG_TAG) && (MR_CFG_LOG_LEVEL >= MR_LOG_LEVEL_TRC) */
 #if defined(MR_LOG_TAG) && (MR_CFG_LOG_LEVEL >= MR_LOG_LEVEL_DBG)
-#define MR_LOG_DBG(...)                 __MR_LOG(MR_LOG_LEVEL_DBG, "DBG", __VA_ARGS__)
+#define MR_LOG_DBG(...)                                                        \
+    __MR_LOG(MR_LOG_LEVEL_DBG, "DBG", __VA_ARGS__)
 #else
 #define MR_LOG_DBG(...)                 ((void)0)
 #endif /* defined(MR_LOG_TAG) && (MR_CFG_LOG_LEVEL >= MR_LOG_LEVEL_DBG) */
 #if defined(MR_LOG_TAG) && (MR_CFG_LOG_LEVEL >= MR_LOG_LEVEL_INF)
-#define MR_LOG_INF(...)                 __MR_LOG(MR_LOG_LEVEL_INF, "INF", __VA_ARGS__)
+#define MR_LOG_INF(...)                                                        \
+    __MR_LOG(MR_LOG_LEVEL_INF, "INF", __VA_ARGS__)
 #else
 #define MR_LOG_INF(...)                 ((void)0)
 #endif /* (MR_LOG_TAG) && (MR_CFG_LOG_LEVEL >= MR_LOG_LEVEL_INF) */
 #if defined(MR_LOG_TAG) && (MR_CFG_LOG_LEVEL >= MR_LOG_LEVEL_WRN)
-#define MR_LOG_WRN(...)                 __MR_LOG(MR_LOG_LEVEL_WRN, "WRN", __VA_ARGS__)
+#define MR_LOG_WRN(...)                                                        \
+    __MR_LOG(MR_LOG_LEVEL_WRN, "WRN", __VA_ARGS__)
 #else
 #define MR_LOG_WRN(...)                 ((void)0)
 #endif /* (MR_LOG_TAG) && (MR_CFG_LOG_LEVEL >= MR_LOG_LEVEL_WRN) */
 #if defined(MR_LOG_TAG) && (MR_CFG_LOG_LEVEL >= MR_LOG_LEVEL_ERR)
-#define MR_LOG_ERR(...)                 __MR_LOG(MR_LOG_LEVEL_ERR, "ERR", __VA_ARGS__)
+#define MR_LOG_ERR(...)                                                        \
+    __MR_LOG(MR_LOG_LEVEL_ERR, "ERR", __VA_ARGS__)
 #else
 #define MR_LOG_ERR(...)                 ((void)0)
 #endif /* (MR_LOG_TAG) && (MR_CFG_LOG_LEVEL >= MR_LOG_LEVEL_ERR) */

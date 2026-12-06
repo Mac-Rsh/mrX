@@ -1,0 +1,9 @@
+/dts-v1/;
+/ {
+    gpio-a {
+        compatible = "st,stm32-gpio";
+        st,gpiox = GPIOA;
+        st,clken = board_gpioa_clock_enable;
+        st,irq-handler-0 = EXTI0_IRQHandler;
+    };
+};

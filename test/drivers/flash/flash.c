@@ -65,16 +65,6 @@ static const mr_flash_ops_t flash_ops = {
     .erase = flash_erase,
 };
 
-static mr_driver_t *flash_create(const mr_flash_ops_t *ops) {
-    mr_flash_data_t *data = mr_malloc(sizeof(*data));
-
-    if (data == MR_NULL) {
-        return MR_NULL;
-    }
-    data->info = (mr_flash_info_t){0};
-    return mr_flash_create(data, MR_NULL, (mr_flash_ops_t *)ops);
-}
-
 static void flash_reset(void) {
     flash_probe_info = (mr_flash_info_t){
         .size = 256U,
@@ -88,10 +78,23 @@ static void flash_reset(void) {
     flash_erase_size = 0U;
 }
 
-MR_TEST(flash, probe_geometry_and_validation) {
-    mr_driver_t *drv;
-    mr_flash_info_t info;
+static mr_driver_t *flash_create(const mr_flash_ops_t *ops) {
+    mr_flash_data_t *data;
 
+    data = mr_malloc(sizeof(*data));
+
+    if (data == MR_NULL) {
+        return MR_NULL;
+    }
+    data->info = (mr_flash_info_t){0};
+    return mr_flash_create(data, MR_NULL, (mr_flash_ops_t *)ops);
+}
+
+MR_TEST(flash, probe_geometry_and_validation) {
+    mr_flash_info_t info;
+    mr_driver_t *drv;
+
+    /* Create flash */
     flash_reset();
     drv = flash_create(&flash_ops);
     MR_TEST_ASSERT_NE_PTR(drv, MR_NULL);
@@ -99,6 +102,8 @@ MR_TEST(flash, probe_geometry_and_validation) {
     MR_TEST_ASSERT_EQ_INT(mr_flash_info(drv, &info), 0);
     MR_TEST_ASSERT_EQ_UINT(info.size, 256U);
     MR_TEST_ASSERT_EQ_UINT(info.page_size, 32U);
+
+    /* Delete flash driver */
     mr_flash_del(drv);
 
     flash_reset();
@@ -112,17 +117,25 @@ MR_TEST(flash, probe_geometry_and_validation) {
     flash_probe_ret = -MR_EIO;
     drv = flash_create(&flash_ops);
     MR_TEST_ASSERT_NE_PTR(drv, MR_NULL);
+
+    /* Setup driver */
     MR_TEST_ASSERT_EQ_INT(mr_driver_setup(drv), -MR_EIO);
     mr_flash_del(drv);
 }
 
 MR_TEST(flash, region_io_and_optional_operations) {
-    mr_flash_ops_t optional_ops = flash_ops;
-    mr_flash_data_t data = {0};
+    mr_flash_ops_t optional_ops;
     mr_flash_region_t region;
+    mr_flash_data_t data;
+    mr_uint8_t value;
     mr_driver_t drv;
-    mr_uint8_t value = 0U;
 
+    /* Prepare test data */
+    optional_ops = flash_ops;
+    data = (mr_flash_data_t){0};
+    value = 0U;
+
+    /* Reset test state */
     flash_reset();
     MR_TEST_ASSERT_EQ_INT(mr_flash_init(&drv, &data, MR_NULL, &optional_ops),
                           0);
@@ -142,6 +155,7 @@ MR_TEST(flash, region_io_and_optional_operations) {
     MR_TEST_ASSERT_EQ_INT(mr_flash_program(&drv, 255U, &value, 2U), -MR_EINVAL);
     MR_TEST_ASSERT_EQ_INT(mr_flash_erase(&drv, 200U, 57U), -MR_EINVAL);
 
+    /* Check flash region */
     optional_ops.region = MR_NULL;
     optional_ops.read = MR_NULL;
     optional_ops.program = MR_NULL;
@@ -151,8 +165,9 @@ MR_TEST(flash, region_io_and_optional_operations) {
     MR_TEST_ASSERT_EQ_INT(mr_flash_program(&drv, 0U, &value, 1U), -MR_ENOSYS);
     MR_TEST_ASSERT_EQ_INT(mr_flash_erase(&drv, 0U, 16U), -MR_ENOSYS);
     MR_TEST_ASSERT_EQ_PTR(mr_flash_get(&drv), &drv);
+
+    /* Delete flash driver */
     MR_TEST_EXPECT_EQ_INT(mr_flash_del(&drv), 0);
     MR_TEST_EXPECT_EQ_INT(mr_flash_put(&drv), MR_TRUE);
 }
-
 #endif /* defined(MR_USE_TEST) && defined(MR_USE_DRIVER_FLASH) */

@@ -29,7 +29,7 @@ config MR_USE_WIN_UART_TCP
     default y
     help
         Enable Winsock2 TCP listener support for Windows UART simulation.
-        Host-side RPC and trace tools can connect directly to the configured
+        Host-side Xrpc and trace tools can connect directly to the configured
         TCP port. Requires linking ws2_32 (-lws2_32 on MinGW, ws2_32.lib on
         MSVC).
 

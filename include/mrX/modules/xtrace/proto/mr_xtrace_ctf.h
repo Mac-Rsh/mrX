@@ -30,6 +30,13 @@ extern "C" {
 #define MR_CTF_ARGS_MAX                 (8U)
 #define MR_CTF_STR_MAX                  (128U)
 
+/* XTrace CTF task/ISR event ID definition */
+#define MR_CTF_EVENT_TASK_INFO          (4U)
+#define MR_CTF_EVENT_TASK_SWITCH        (5U)
+#define MR_CTF_EVENT_ISR_ENTER          (6U)
+#define MR_CTF_EVENT_ISR_EXIT           (7U)
+#define MR_CTF_EVENT_IDLE               (8U)
+
 /* XTrace CTF packet header type (CTF 1.8) */
 typedef struct mr_ctf_packet_hdr {
     mr_uint32_t magic;

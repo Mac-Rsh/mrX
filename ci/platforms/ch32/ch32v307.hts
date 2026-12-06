@@ -1,0 +1,40 @@
+/dts-v1/;
+/ {
+    gpio_a: gpio-a {
+        compatible = "wch,ch32-gpio";
+        status = "early";
+        wch,gpiox = GPIOA;
+        wch,clock-mask = RCC_IOPAEN;
+        wch,port-source = <0>;
+        exist-mask = <0x0601>;
+        wch,exti-mask = <0x0001>;
+    };
+    serial-1 {
+        compatible = "wch,ch32-uart";
+        wch,uartx = USART1;
+        wch,clken = board_uart1_clock_enable;
+        tx = <&gpio_a 9>;
+        rx = <&gpio_a 10>;
+        wch,irqn = USART1_IRQn;
+        wch,irq-handler = USART1_IRQHandler;
+    };
+    flash {
+        compatible = "wch,ch32-flash";
+        wch,flash-offset = <258048>;
+        wch,flash-size = <4096>;
+        wch,flash-limit = <262144>;
+    };
+    watchdog {
+        compatible = "wch,ch32-iwdg";
+    };
+    window-watchdog {
+        compatible = "wch,ch32-wwdg";
+        wch,clken = board_wwdg_clock_enable;
+        wch,pretimeout-irq;
+    };
+    ethernet {
+        compatible = "wch,ch32-eth";
+        mac = [02 00 00 00 00 01];
+        wch,prepare = board_eth_prepare;
+    };
+};

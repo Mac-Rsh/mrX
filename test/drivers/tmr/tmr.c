@@ -80,18 +80,11 @@ static const mr_tmr_ops_t tmr_ops = {
     .event_control = tmr_event_control,
 };
 
-static mr_driver_t *tmr_create(const mr_tmr_ops_t *ops) {
-    mr_tmr_data_t *data = mr_malloc(sizeof(*data));
-
-    if (data == MR_NULL) {
-        return MR_NULL;
-    }
-    return mr_tmr_create(data, MR_NULL, (mr_tmr_ops_t *)ops);
-}
-
 static void tmr_waiter_entry(mr_waiter_t *waiter, void *param,
                              mr_wait_event_t event, const void *data) {
-    int *count = (int *)param;
+    int *count;
+
+    count = (int *)param;
 
     MR_IGNORE(waiter);
     MR_IGNORE(event);
@@ -99,15 +92,31 @@ static void tmr_waiter_entry(mr_waiter_t *waiter, void *param,
     (*count)++;
 }
 
+static mr_driver_t *tmr_create(const mr_tmr_ops_t *ops) {
+    mr_tmr_data_t *data;
+
+    data = mr_malloc(sizeof(*data));
+
+    if (data == MR_NULL) {
+        return MR_NULL;
+    }
+    return mr_tmr_create(data, MR_NULL, (mr_tmr_ops_t *)ops);
+}
+
 MR_TEST(tmr, configuration_and_state_transitions) {
+    mr_tmr_config_t config;
+    mr_tmr_config_t saved;
     mr_driver_t *drv;
-    mr_tmr_config_t config = {
+    mr_bool_t busy;
+
+    /* Init test data */
+    config = (mr_tmr_config_t){
         .period = 1000U,
         .mode = MR_TMR_MODE_PERIODIC,
     };
-    mr_tmr_config_t saved = {0};
-    mr_bool_t busy;
+    saved = (mr_tmr_config_t){0};
 
+    /* Create timer */
     tmr_busy = MR_FALSE;
     tmr_busy_ret = 0;
     tmr_start_count = 0;
@@ -129,15 +138,22 @@ MR_TEST(tmr, configuration_and_state_transitions) {
     MR_TEST_ASSERT_EQ_INT(tmr_stop_count, 1);
     tmr_busy_ret = -MR_EIO;
     MR_TEST_ASSERT_EQ_INT(mr_tmr_start(drv), -MR_EIO);
+
+    /* Delete timer driver */
     mr_tmr_del(drv);
 }
 
 MR_TEST(tmr, event_paths) {
-    mr_driver_t *drv;
-    mr_tmr_ops_t optional_ops = tmr_ops;
+    mr_tmr_ops_t optional_ops;
     mr_waiter_t waiter;
-    int event_count = 0;
+    mr_driver_t *drv;
+    int event_count;
 
+    /* Prepare test data */
+    optional_ops = tmr_ops;
+    event_count = 0;
+
+    /* Create timer */
     tmr_busy_ret = 0;
     drv = tmr_create(&tmr_ops);
     MR_TEST_ASSERT_NE_PTR(drv, MR_NULL);
@@ -159,14 +175,21 @@ MR_TEST(tmr, event_paths) {
     MR_TEST_ASSERT_EQ_INT(mr_tmr_event_enable(drv, MR_TMR_WAIT_TIMEOUT),
                           -MR_ENOSYS);
     drv->ops = (mr_ptr_t)&tmr_ops;
+
+    /* Delete timer driver */
     mr_tmr_del(drv);
 }
 
 MR_TEST(tmr, signal_and_static_reference) {
-    mr_tmr_ops_t ops = tmr_ops;
-    mr_tmr_data_t data = {0};
+    mr_tmr_data_t data;
+    mr_tmr_ops_t ops;
     mr_driver_t drv;
 
+    /* Prepare test data */
+    ops = tmr_ops;
+    data = (mr_tmr_data_t){0};
+
+    /* Init timer */
     MR_TEST_ASSERT_EQ_INT(mr_tmr_init(&drv, &data, MR_NULL, &ops), 0);
     MR_TEST_ASSERT_EQ_INT(mr_driver_setup(&drv), 0);
     MR_TEST_EXPECT_EQ_INT(mr_tmr_signal_enable(&drv, MR_TMR_SIGNAL_PERIOD),
@@ -182,9 +205,9 @@ MR_TEST(tmr, signal_and_static_reference) {
     MR_TEST_EXPECT_EQ_INT(mr_tmr_signal_disable(&drv, MR_TMR_SIGNAL_PERIOD), 0);
     MR_TEST_EXPECT_EQ_INT(tmr_signal_enabled, MR_FALSE);
 
+    /* Get timer */
     MR_TEST_ASSERT_EQ_PTR(mr_tmr_get(&drv), &drv);
     MR_TEST_EXPECT_EQ_INT(mr_tmr_del(&drv), 0);
     MR_TEST_EXPECT_EQ_INT(mr_tmr_put(&drv), MR_TRUE);
 }
-
 #endif /* defined(MR_USE_TEST) && defined(MR_USE_DRIVER_TMR) */

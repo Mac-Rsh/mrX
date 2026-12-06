@@ -1,0 +1,35 @@
+menu "XFSM: Hierarchical finite state machine"
+
+# ==================================
+# XFSM
+# ==================================
+config MR_USE_MODULE_XFSM
+    depends on MR_USE_MODULE
+    bool "Use XFSM"
+    default n
+    help
+        Enable the deterministic, zero-heap-allocation hierarchical finite state
+        machine module (XFSM). Supports state inheritance, initial substates
+        (INIT), LCA-based EXIT/ENTRY transitions, guards, internal transitions,
+        optional static event/defer queues, non-reentrant RTC safety, and kernel
+        trace instrumentation.
+
+config MR_CFG_XFSM_MAX_DEPTH
+    depends on MR_USE_MODULE_XFSM
+    int "XFSM maximum state hierarchy depth"
+    default 8
+    range 2 32
+    help
+        Maximum nesting depth of the state hierarchy tree. Used to bound stack
+        path buffers for LCA computation and INIT chaining with zero dynamic
+        memory allocation.
+
+config MR_USE_MODULE_XFSM_TRACE
+    depends on MR_USE_MODULE_XFSM && MR_USE_TRACE
+    bool "Use XFSM trace"
+    default y
+    help
+        Emit kernel trace events for XFSM lifecycle, dispatch, state
+        transitions, EXIT/ENTRY actions, and defer/recall operations.
+
+endmenu

@@ -15,14 +15,14 @@ document/
 ├── usage.md           # 框架接入与快速开始
 ├── documentation.md   # 本规范（维护者参考）
 ├── kernel/            # 内核基础服务（含目录入口 README.md）
-├── libc/              # C 基础库
-├── drivers/           # 设备驱动（<driver>.md + porting.md + 扩展芯片）
-├── fs/                # 文件系统（VFS、RamFS、RootFS）
-├── modules/           # 上层组件（Boot、Crypto、RPC、XVM）
-├── platform/          # 平台移植层与端口契约
-├── arch/              # 厂商级适配规范（芯片具体说明在 mrX/arch/<vendor>/<target>/README.md）
+├── libc/              # C 基础库（含目录入口 README.md）
+├── drivers/           # 设备驱动（含目录入口 README.md：<driver>.md + porting.md + 扩展芯片）
+├── fs/                # 文件系统（含目录入口 README.md：VFS、RamFS、RootFS）
+├── modules/           # 上层组件（含目录入口 README.md：Xboot、Crypto、Xrpc、XTrace、XBus、XHealth、XMux、XFSM、XStore、XVM）
+├── platform/          # 平台移植层与端口契约（含目录入口 README.md）
+├── arch/              # 厂商级适配规范（含目录入口 README.md；芯片具体说明在 mrX/arch/<vendor>/<target>/README.md）
 ├── scripts/           # 主机端 CLI 工具（含目录入口 README.md）
-└── test/              # 测试框架
+└── test/              # 测试框架（含目录入口 README.md）
 ```
 
 新增、重命名或删除文档后，需同步更新 [README.md](README.md)（及对应目录入口）中的索引链接。
@@ -38,7 +38,8 @@ document/
 3. **不复述代码**：代码块里的行内注释能讲清楚的，正文不再重复一遍；`get`/`set`
    这类自明接口在表格里写清即可，不必逐个展开长段说明。
 4. **善用表格和图示**：配置项、API 列表、状态流转优先用表格、ASCII 图或 Mermaid
-   图，减少大段文字堆砌。
+   图，减少大段文字堆砌。带有右闭合边框的 ASCII 框图建议使用纯英文 ASCII 字符（`+`
+   `-` `|` `^` `v`），避免中英文混排在浏览器或 GitHub/Gitee 渲染时因字体回退导致边框错位。
 5. **只写确定的事实**：所有宏、API 签名、配置项、CLI 参数必须与当前头文件、Kconfig
    和源码一致。
 
@@ -61,7 +62,6 @@ document/
 不同类别的文档按实际需要选择对应结构，不强行凑齐空白章节。
 
 ### 4.1 固件模块文档（`kernel/`、`libc/`、`drivers/<drv>/<drv>.md`、`fs/`、
-
 `modules/`）
 
 ```markdown

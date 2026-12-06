@@ -8,7 +8,7 @@
 | 功能宏 | `MR_USE_WORK`（自动选中 `MR_USE_TIMER`）                      |
 | 头文件 | `<mrX/kernel/mr_work.h>`                                      |
 | 依赖   | [时钟](clock.md)、[软定时器](timer.md)、[对象系统](object.md) |
-| 测试   | `test/kernel/work.c`、`test/kernel/work_deep.c`               |
+| 测试   | `test/kernel/work.c`                                         |
 
 ## 配置
 
@@ -16,6 +16,8 @@
 |--------------------------|------|--------|--------------------------------------------------------------------------|
 | `MR_USE_WORK`            | bool | y      | 启用工作队列模块，自动选中 `MR_USE_TIMER`                                |
 | `MR_USE_WORKQUEUE_HOOK`  | bool | n      | 启用 `wakeup` / `suspend` 生命周期钩子（`MR_USE_IRQ_DEFER_HOOK` 会选中） |
+| `MR_USE_WORK_MULTIUSER`  | bool | n      | 启用多用户默认队列绑定（平台提供 `mr_workqueue_current()`），关闭时默认不绑定 |
+| `MR_USE_WORK_TRACE`      | bool | n      | 启用工作队列内核跟踪事件（依赖 `MR_USE_TRACE`）                          |
 | `MR_CFG_TICK_PER_SECOND` | int  | 1000   | 系统 tick 频率（Hz），决定延时调度粒度                                   |
 
 ## 快速上手
@@ -64,21 +66,27 @@ void work_demo(void) {
   指针而不复制结构体。`wakeup` 在有新工作进入空闲队列时触发，`suspend` 在
   `execute()` 排空所有立即工作后触发（通过原子计数器 `depth` 抑制重复通知），典型用法是配合初值为
   0 的信号量唤醒后台工作线程。
+- **多用户默认队列（`MR_USE_WORK_MULTIUSER`）**：开启后平台须实现
+  `mr_workqueue_current()`，运行时调用 `mr_work_init()` /
+  `mr_work_derive_init()` / `mr_work_create()` 时默认将 `work->queue`
+  绑定为其返回值（返回 `MR_NULL` 时保持未绑定），后续仍可通过 `mr_work_bind()`
+  覆盖；编译期静态宏 `MR_WORK_INIT()` 不会调用该钩子。关闭该选项时默认不绑定队列。
 
 ## API 速查
 
 ### 工作队列（`mr_workqueue_t`）
 
-| API                                                     | 说明                                                       |
-|---------------------------------------------------------|------------------------------------------------------------|
-| `mr_err_t mr_workqueue_init(mr_workqueue_t *queue)`     | 初始化静态工作队列                                         |
-| `mr_workqueue_t *mr_workqueue_create(void)`             | 堆上动态创建工作队列，失败返回 `MR_NULL`                   |
-| `mr_err_t mr_workqueue_del(mr_workqueue_t *queue)`      | 标记 `dying` 并归还对象引用                                |
-| `mr_err_t mr_workqueue_execute(mr_workqueue_t *queue)`  | 排空当前立即链表并逐个执行回调                             |
-| `mr_err_t mr_workqueue_work(queue, work)`               | 向指定队列提交立即工作                                     |
-| `mr_err_t mr_workqueue_delayed_work(queue, work, tick)` | 向指定队列提交延时工作                                     |
-| `mr_err_t mr_workqueue_hook_set(queue, hook)`           | 设置 `wakeup`/`suspend` 钩子（需 `MR_USE_WORKQUEUE_HOOK`） |
-| `mr_workqueue_get(queue)` / `mr_workqueue_put(queue)`   | 增减对象引用计数                                           |
+| API                                                     | 说明                                                                                 |
+|---------------------------------------------------------|--------------------------------------------------------------------------------------|
+| `mr_err_t mr_workqueue_init(mr_workqueue_t *queue)`     | 初始化静态工作队列                                                                   |
+| `mr_workqueue_t *mr_workqueue_create(void)`             | 堆上动态创建工作队列，失败返回 `MR_NULL`                                             |
+| `mr_err_t mr_workqueue_del(mr_workqueue_t *queue)`      | 标记 `dying` 并归还对象引用                                                          |
+| `mr_err_t mr_workqueue_execute(mr_workqueue_t *queue)`  | 排空当前立即链表并逐个执行回调                                                       |
+| `mr_err_t mr_workqueue_work(queue, work)`               | 向指定队列提交立即工作                                                               |
+| `mr_err_t mr_workqueue_delayed_work(queue, work, tick)` | 向指定队列提交延时工作                                                               |
+| `mr_err_t mr_workqueue_hook_set(queue, hook)`           | 设置 `mr_workqueue_hook_t`（`suspend`/`wakeup`/`param`，需 `MR_USE_WORKQUEUE_HOOK`） |
+| `mr_workqueue_t *mr_workqueue_current(void)`            | 获取当前上下文默认工作队列（由平台实现，需 `MR_USE_WORK_MULTIUSER`）                 |
+| `mr_workqueue_get(queue)` / `mr_workqueue_put(queue)`   | 增减对象引用计数                                                                     |
 
 ### 工作项（`mr_work_t`）
 

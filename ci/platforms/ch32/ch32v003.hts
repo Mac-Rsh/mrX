@@ -1,0 +1,35 @@
+/dts-v1/;
+/ {
+    gpio_d: gpio-d {
+        compatible = "wch,ch32-gpio";
+        status = "early";
+        wch,gpiox = GPIOD;
+        wch,clock-mask = RCC_IOPDEN;
+        wch,port-source = <3>;
+        exist-mask = <0x64>;
+        wch,exti-mask = <0x04>;
+    };
+    serial-1 {
+        compatible = "wch,ch32-uart";
+        wch,uartx = USART1;
+        wch,clken = board_uart1_clock_enable;
+        tx = <&gpio_d 5>;
+        rx = <&gpio_d 6>;
+        wch,irqn = USART1_IRQn;
+        wch,irq-handler = USART1_IRQHandler;
+    };
+    flash {
+        compatible = "wch,ch32-flash";
+        wch,flash-offset = <15360>;
+        wch,flash-size = <1024>;
+        wch,flash-limit = <16384>;
+    };
+    watchdog {
+        compatible = "wch,ch32-iwdg";
+    };
+    window-watchdog {
+        compatible = "wch,ch32-wwdg";
+        wch,clken = board_wwdg_clock_enable;
+        wch,pretimeout-irq;
+    };
+};

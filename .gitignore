@@ -33,8 +33,6 @@ obj/
 *.elf
 *.hex
 *.bin
-# lwIP ships binary packet samples as test inputs.
-!/3party/lwip/lwip/test/fuzz/inputs/**/*.bin
 *.map
 *.lst
 
@@ -54,12 +52,13 @@ htmlcov/
 mr_config.h
 mr_hardgen.h
 /.platform/
+/.mrx-ci.lock
 /platform/*
 !/platform/.gitkeep
-modules/rpc/idl.c
+modules/xrpc/idl.c
 include/mrX/mr_config.h
 include/mrX/mr_hardgen.h
-include/mrX/modules/rpc/mr_rpc_idl.h
+include/mrX/modules/xrpc/mr_xrpc_idl.h
 include/mrX/platform/*
 !include/mrX/platform/.gitkeep
 

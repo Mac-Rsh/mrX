@@ -97,7 +97,9 @@ static const mr_dma_ops_t dma_ops = {
 
 static mr_driver_t *dma_create(mr_uint64_t exist_mask,
                                const mr_dma_ops_t *ops) {
-    mr_dma_data_t *data = mr_malloc(sizeof(*data));
+    mr_dma_data_t *data;
+
+    data = mr_malloc(sizeof(*data));
 
     if (data == MR_NULL) {
         return MR_NULL;
@@ -107,8 +109,17 @@ static mr_driver_t *dma_create(mr_uint64_t exist_mask,
 }
 
 MR_TEST(dma, channel_operations_and_bounds) {
+    mr_dma_config_t config;
+    mr_dma_config_t saved;
     mr_driver_t *drv;
-    mr_dma_config_t config = {
+    mr_uint8_t src[4] = {0};
+    mr_uint8_t dst[4] = {0};
+    mr_dma_transfer_t transfer;
+    mr_size_t offset;
+    mr_bool_t busy;
+
+    /* Init test data */
+    config = (mr_dma_config_t){
         .src_width = MR_DMA_WIDTH_16,
         .dst_width = MR_DMA_WIDTH_32,
         .src_adj = MR_DMA_ADJ_INC,
@@ -117,17 +128,14 @@ MR_TEST(dma, channel_operations_and_bounds) {
         .dst_burst = MR_DMA_BURST_8,
         .direction = MR_DMA_DIR_M2P,
     };
-    mr_dma_config_t saved = {0};
-    mr_uint8_t src[4] = {0};
-    mr_uint8_t dst[4] = {0};
-    mr_dma_transfer_t transfer = {
+    saved = (mr_dma_config_t){0};
+    transfer = (mr_dma_transfer_t){
         .count = sizeof(src),
         .src = src,
         .dst = dst,
     };
-    mr_bool_t busy;
-    mr_size_t offset;
 
+    /* Create DMA */
     dma_busy = MR_TRUE;
     dma_transfer_offset = 3U;
     dma_transfer = MR_NULL;
@@ -135,6 +143,7 @@ MR_TEST(dma, channel_operations_and_bounds) {
     MR_TEST_ASSERT_NE_PTR(drv, MR_NULL);
     MR_TEST_ASSERT_EQ_INT(mr_driver_setup(drv), 0);
 
+    /* Configure DMA */
     MR_TEST_ASSERT_EQ_INT(mr_dma_configure(drv, 1U, &config), -MR_EINVAL);
     MR_TEST_ASSERT_EQ_INT(mr_dma_configure(drv, 64U, &config), -MR_EINVAL);
     MR_TEST_ASSERT_EQ_INT(mr_dma_configure(drv, 2U, &config), 0);
@@ -149,14 +158,20 @@ MR_TEST(dma, channel_operations_and_bounds) {
     MR_TEST_ASSERT_EQ_UINT(offset, 3U);
     MR_TEST_ASSERT_EQ_INT(mr_dma_stop(drv, 2U), 0);
     MR_TEST_ASSERT_EQ_UINT(dma_channel, 2U);
+
+    /* Delete DMA driver */
     MR_TEST_ASSERT_EQ_INT(mr_dma_del(drv), 0);
 }
 
 MR_TEST(dma, event_paths) {
-    mr_driver_t *drv;
-    mr_dma_ops_t optional_ops = dma_ops;
+    mr_dma_ops_t optional_ops;
     mr_waiter_t waiter;
+    mr_driver_t *drv;
 
+    /* Prepare test data */
+    optional_ops = dma_ops;
+
+    /* Create DMA */
     dma_event_attach_count = 0;
     drv = dma_create(1ULL << 3, &dma_ops);
     MR_TEST_ASSERT_NE_PTR(drv, MR_NULL);
@@ -171,6 +186,7 @@ MR_TEST(dma, event_paths) {
     MR_TEST_ASSERT_EQ_INT(mr_dma_event_enable(drv, 4U, MR_DMA_WAIT_DONE),
                           -MR_EINVAL);
 
+    /* Delete DMA */
     optional_ops.event_attach = MR_NULL;
     optional_ops.event_control = MR_NULL;
     drv->ops = (mr_ptr_t)&optional_ops;
@@ -178,25 +194,42 @@ MR_TEST(dma, event_paths) {
     MR_TEST_ASSERT_EQ_INT(mr_dma_event_enable(drv, 3U, MR_DMA_WAIT_DONE),
                           -MR_ENOSYS);
     drv->ops = (mr_ptr_t)&dma_ops;
+
+    /* Delete DMA driver */
     mr_dma_del(drv);
 }
 
 MR_TEST(dma, hardtree_specification) {
-    mr_dma_data_t data = MR_DMA_DATA_INIT(1ULL << 5);
+    mr_dma_data_t data;
     const mr_dma_config_t config = {.direction = MR_DMA_DIR_M2M};
-    mr_dma_config_t saved = {0};
-    mr_uint8_t src = 1U, dst = 0U;
-    mr_dma_transfer_t transfer = {.count = 1U, .src = &src, .dst = &dst};
+    mr_dma_config_t saved;
+    mr_uint8_t src, dst;
+    mr_dma_transfer_t transfer;
+    mr_ht_dma_spec_t spec;
+    mr_waiter_t waiter;
+    mr_size_t offset;
     mr_driver_t drv;
-    mr_ht_dma_spec_t spec = {.drv = &drv, .channel = 5U};
-    mr_waiter_t waiter = {0};
-    mr_size_t offset = 0U;
-    mr_bool_t busy = MR_FALSE;
+    mr_bool_t busy;
 
+    /* Prepare test data */
+    src = 1U;
+    dst = 0U;
+
+    /* Check hardtree specification */
+    data = (mr_dma_data_t)MR_DMA_DATA_INIT(1ULL << 5);
+    saved = (mr_dma_config_t){0};
+    transfer = (mr_dma_transfer_t){.count = 1U, .src = &src, .dst = &dst};
+    spec = (mr_ht_dma_spec_t){.drv = &drv, .channel = 5U};
+    waiter = (mr_waiter_t){0};
+    offset = 0U;
+    busy = MR_FALSE;
+
+    /* Init DMA */
     MR_TEST_ASSERT_EQ_INT(
         mr_dma_init(&drv, &data, MR_NULL, (mr_dma_ops_t *)&dma_ops), 0);
     MR_TEST_ASSERT_EQ_INT(mr_driver_setup(&drv), 0);
 
+    /* Configure DMA spec */
     MR_TEST_EXPECT_EQ_INT(mr_ht_dma_configure(&spec, &config), 0);
     MR_TEST_EXPECT_EQ_UINT(dma_channel, 5U);
     MR_TEST_EXPECT_EQ_INT(mr_ht_dma_configuration(&spec, &saved), 0);
@@ -211,6 +244,7 @@ MR_TEST(dma, hardtree_specification) {
     MR_TEST_EXPECT_EQ_UINT(offset, 1U);
     MR_TEST_EXPECT_EQ_INT(mr_ht_dma_stop(&spec), 0);
 
+    /* Attach DMA event */
     dma_event_attach_count = 0;
     MR_TEST_EXPECT_EQ_INT(mr_ht_dma_event_attach(&spec, &waiter), 0);
     MR_TEST_EXPECT_EQ_INT(dma_event_attach_count, 1);
@@ -224,7 +258,7 @@ MR_TEST(dma, hardtree_specification) {
     MR_TEST_EXPECT_EQ_INT(mr_ht_dma_start(&spec, &transfer), -MR_EINVAL);
     MR_TEST_EXPECT_EQ_UINT(dma_channel, 5U);
 
+    /* Delete DMA */
     MR_TEST_EXPECT_EQ_INT(mr_dma_del(&drv), 0);
 }
-
 #endif /* defined(MR_USE_TEST) && defined(MR_USE_DRIVER_DMA) */

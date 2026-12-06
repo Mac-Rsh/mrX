@@ -226,7 +226,7 @@ class Diagnostics:
             with open(file_path, "r", encoding="utf-8") as handle:
                 for index, line in enumerate(handle, start=1):
                     if index == line_number:
-                        return line.rstrip("\r\n")
+                        return line.rstrip("\n")
         except OSError:
             return None
         return None

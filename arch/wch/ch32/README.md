@@ -19,6 +19,8 @@ IRQ 和 DMA 请求。每个物理控制器只声明一个节点，IRQ 编号与�
 
 ## 接入 EVT 工程
 
+PR 检查 CH32V003；推送到 `main`、`master` 或 `develop`、每日定时（`schedule`）和手动运行检查 CH32V003、CH32V203RBT6 和 CH32V307。PR、push 与默认手动运行使用固定 WCH EVT 版本，每日定时与手动勾选 `upstream_sdk`（本地加 `--upstream-sdk`）使用官方仓库默认分支最新 `HEAD` 检查上游兼容性；本地命令见 [CI 说明](../../../ci/README.md#4-芯片平台编译检查)。
+
 1. 在包含 `scripts/cli.py` 的 mrX 目录运行下列命令，然后在 Platform 菜单选择 SDK。启用片上驱动时，添加板级 HardTree 节点并用 `htc -i` 生成 `mr_hardgen.h`。
 
    ```powershell

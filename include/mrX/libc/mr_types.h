@@ -12,10 +12,10 @@
 #include <mrX/mr_config.h>
 #if defined(MR_USE_TYPES_STD)
 #include <stdbool.h>
-#include <stddef.h>
 #include <stdint.h>
 #endif /* defined(MR_USE_TYPES_STD) */
 #include <stdarg.h>
+#include <stddef.h>
 
 #ifdef __cplusplus
 extern "C" {

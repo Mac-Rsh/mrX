@@ -44,7 +44,7 @@ typedef struct mr_initcall {
  */
 #define MR_INIT_EXPORT(_entry, _level)                                         \
     MR_USED const mr_initcall_t MR_CAT(__mr_initcall_, _entry)                 \
-        MR_SECTION_ALIGN("mr_initcall." _level)                                \
+        MR_SECTION_SORT("mr_initcall", _level)                                 \
         = {.name = MR_STR(_entry), .entry = (_entry)}
 
 /**

@@ -110,23 +110,23 @@ typedef void(mr_xbus_notify_t)(struct mr_xbus_sub *sub, void *param);
 typedef int(mr_xbus_topic_iter_t)(struct mr_xbus_topic *topic, void *param);
 
 /* XBus topic configuration type */
-typedef struct mr_xbus_topic_cfg {
+typedef struct mr_xbus_topic_config {
     mr_xbus_acl_t read_mask;
     mr_xbus_acl_t write_mask;
     mr_uint16_t max_size;
     mr_uint16_t type_id;
     mr_uint8_t flags;
-} mr_xbus_topic_cfg_t;
+} mr_xbus_topic_config_t;
 
 /* XBus subscription configuration type */
-typedef struct mr_xbus_sub_cfg {
+typedef struct mr_xbus_sub_config {
     mr_xbus_notify_t *notify;
     void *param;
     mr_uint16_t queue_depth;
     mr_uint16_t msg_size;
     mr_uint8_t mode;
     mr_uint8_t flags;
-} mr_xbus_sub_cfg_t;
+} mr_xbus_sub_config_t;
 
 /* XBus domain type */
 MR_CLAZZES_EXPORT(xbus_domain);
@@ -326,21 +326,21 @@ MR_INLINE mr_bool_t mr_xbus_domain_put(mr_xbus_domain_t *domain) {
  *
  * @param topic The topic.
  * @param path The topic path.
- * @param cfg The topic configuration.
+ * @param config The topic configuration.
  * @return 0 on success, a negative error code on failure.
  */
 mr_err_t mr_xbus_topic_init(mr_xbus_topic_t *topic, const char *path,
-                            const mr_xbus_topic_cfg_t *cfg);
+                            const mr_xbus_topic_config_t *config);
 
 /**
  * @brief This function creates a topic in the current domain.
  *
  * @param path The topic path.
- * @param cfg The topic configuration.
+ * @param config The topic configuration.
  * @return The topic on success, MR_NULL on failure.
  */
 mr_xbus_topic_t *mr_xbus_topic_create(const char *path,
-                                      const mr_xbus_topic_cfg_t *cfg);
+                                      const mr_xbus_topic_config_t *config);
 
 /**
  * @brief This function deletes a topic.
@@ -485,21 +485,21 @@ MR_INLINE mr_bool_t mr_xbus_topic_put(mr_xbus_topic_t *topic) {
  *
  * @param sub The subscription.
  * @param pattern The topic path or wildcard pattern.
- * @param cfg The subscription configuration.
+ * @param config The subscription configuration.
  * @return 0 on success, a negative error code on failure.
  */
 mr_err_t mr_xbus_sub_init(mr_xbus_sub_t *sub, const char *pattern,
-                          const mr_xbus_sub_cfg_t *cfg);
+                          const mr_xbus_sub_config_t *config);
 
 /**
  * @brief This function creates a subscription in the current domain.
  *
  * @param pattern The topic path or wildcard pattern.
- * @param cfg The subscription configuration.
+ * @param config The subscription configuration.
  * @return The subscription on success, MR_NULL on failure.
  */
 mr_xbus_sub_t *mr_xbus_sub_create(const char *pattern,
-                                  const mr_xbus_sub_cfg_t *cfg);
+                                  const mr_xbus_sub_config_t *config);
 
 /**
  * @brief This function deletes a subscription.

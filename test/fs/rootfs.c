@@ -10,8 +10,6 @@
 #if defined(MR_USE_TEST) && defined(MR_USE_FS) && defined(MR_USE_FS_ROOTFS)
 #include <mrX.h>
 #include <mrX/test/fs/fs_test.h>
-#include <mrX/fs/mr_fs_dentry.h>
-#include <mrX/fs/mr_fs_struct.h>
 
 static void rootfs_expect(volatile mr_uint32_t *__test_status, const char *name,
                           mr_int64_t actual, mr_int64_t expected) {
@@ -35,12 +33,17 @@ static void rootfs_stat_expect(volatile mr_uint32_t *__test_status,
 }
 
 static void rootfs_directory_expect(volatile mr_uint32_t *__test_status) {
-    mr_file_t directory = MR_FILE_INIT(directory);
-    mr_bool_t found_services = MR_FALSE;
-    mr_bool_t found_console = MR_FALSE;
-    mr_bool_t found_config = MR_FALSE;
+    mr_bool_t found_services;
+    mr_bool_t found_console;
+    mr_bool_t found_config;
+    mr_file_t directory;
     mr_dirent_t dirent;
     mr_err_t ret;
+
+    directory = (mr_file_t)MR_FILE_INIT(directory);
+    found_services = MR_FALSE;
+    found_console = MR_FALSE;
+    found_config = MR_FALSE;
 
     /* Open the directory */
     ret = mr_fs_open(&directory, "/system", MR_O_RDONLY | MR_O_DIRECTORY);
@@ -73,15 +76,24 @@ static void rootfs_directory_expect(volatile mr_uint32_t *__test_status) {
 }
 
 MR_TEST(fs, rootfs) {
-    mr_file_t file = MR_FILE_INIT(file);
+    mr_file_t file;
+
+    /* Check RootFS operations */
+    file = (mr_file_t)MR_FILE_INIT(file);
+
+#if defined(MR_USE_MALLOC)
     mr_heap_info_t heap_before;
     mr_heap_info_t heap_after;
+#endif /* defined(MR_USE_MALLOC) */
     char buffer[4];
     int metadata;
     mr_err_t ret;
 
     /* Record heap state and mount RootFS */
+#if defined(MR_USE_MALLOC)
+    /* Check heap information */
     heap_before = mr_heap_information(MR_TRUE);
+#endif /* defined(MR_USE_MALLOC) */
     ret = fs_test_mount_root("rootfs", 0, MR_NULL);
     rootfs_expect(__test_status, "mount rootfs", ret, 0);
     if (ret != 0) {
@@ -119,6 +131,7 @@ MR_TEST(fs, rootfs) {
                       0);
     }
 
+    /* Check node creation */
     rootfs_expect(__test_status, "mknod rootfs directory",
                   mr_fs_mknod("/system/devices", MR_INODE_DIR, MR_NULL), 0);
     rootfs_stat_expect(__test_status, "/system/devices", 0, MR_INODE_DIR);
@@ -166,63 +179,231 @@ MR_TEST(fs, rootfs) {
 
     /* Unmount and verify all namespace allocations were released */
     rootfs_expect(__test_status, "umount rootfs", mr_fs_umount("/"), 0);
+#if defined(MR_USE_MALLOC)
+    /* Check heap information */
     heap_after = mr_heap_information(MR_TRUE);
     rootfs_expect(__test_status, "rootfs heap restored",
                   heap_after.used_bytes == heap_before.used_bytes, MR_TRUE);
+#endif /* defined(MR_USE_MALLOC) */
     return;
 }
-MR_TEST(fs, nsp_init_root_get_failure) {
-    mr_fs_struct_t *current;
-    mr_fs_struct_t fs_struct = {0};
-    mr_atomic_t saved;
+
+MR_TEST(fs, rootfs_deep_mount_twice) {
     mr_err_t ret;
 
-    /* Get the active namespace and preserve the root reference */
-    current = mr_fs_struct_current();
-    MR_TEST_ASSERT_NE_PTR(current, MR_NULL);
-    MR_TEST_ASSERT_NE_PTR(current->root, MR_NULL);
-    saved = mr_atomic_load(&current->root->parent.magic_ref);
+    /* Mount RootFS at the namespace root */
+    ret = fs_test_mount_root("rootfs", 0, MR_NULL);
+    rootfs_expect(__test_status, "mount rootfs", ret, 0);
+    if (ret != 0) {
+        return;
+    }
 
-    /* Force the first root reference acquisition to fail */
-    mr_atomic_store(&current->root->parent.magic_ref, MR_REF_MAGIC);
-    ret = mr_fs_struct_init(&fs_struct);
-    MR_TEST_ASSERT_EQ_INT(ret, -MR_EINVAL);
-    MR_TEST_ASSERT_EQ_PTR(fs_struct.root, MR_NULL);
-    MR_TEST_ASSERT_EQ_PTR(fs_struct.cwd, MR_NULL);
+    /* Mounting another super block over the root is refused */
+    rootfs_expect(__test_status, "repeat root mount",
+                  mr_fs_mount_root(MR_NULL, "rootfs", 0, MR_NULL), -MR_EBUSY);
 
-    /* Restore the active namespace root reference */
-    mr_atomic_store(&current->root->parent.magic_ref, saved);
+    /* The same rule applies to a nested RootFS mount point */
+    rootfs_expect(__test_status, "mkdir mount dir", mr_fs_mkdir("/rf-m"), 0);
+    rootfs_expect(__test_status, "mount nested rootfs",
+                  mr_fs_mount(MR_NULL, "/rf-m", "rootfs", 0, MR_NULL), 0);
+    rootfs_expect(__test_status, "repeat nested mount",
+                  mr_fs_mount(MR_NULL, "/rf-m", "rootfs", 0, MR_NULL),
+                  -MR_EBUSY);
+    rootfs_expect(__test_status, "mkdir nested child",
+                  mr_fs_mkdir("/rf-m/child"), 0);
+    rootfs_stat_expect(__test_status, "/rf-m/child", 0, MR_INODE_DIR);
+    rootfs_expect(__test_status, "umount nested rootfs", mr_fs_umount("/rf-m"),
+                  0);
+    rootfs_expect(__test_status, "rmdir mount dir", mr_fs_rmdir("/rf-m"), 0);
+
+    /* Best-effort teardown so a failure never blocks the root unmount */
+    mr_fs_umount("/rf-m");
+    mr_fs_rmdir("/rf-m");
+    rootfs_expect(__test_status, "umount rootfs", mr_fs_umount("/"), 0);
+    return;
 }
 
-MR_TEST(fs, nsp_root_lock_and_init) {
-    mr_dentry_t *root;
-    mr_fs_struct_t *current;
-    mr_fs_struct_t fs_struct = {0};
+MR_TEST(fs, rootfs_deep_fifo_mknod) {
+    mr_file_t file;
+    mr_stat_t stat;
+    char buffer[4];
     mr_err_t ret;
-    int mask;
 
-    root = mr_fs_struct_root();
-    MR_TEST_ASSERT_NE_PTR(root, MR_NULL);
-    MR_TEST_ASSERT_EQ_INT(mr_dentry_is_root(root), MR_TRUE);
-    MR_TEST_ASSERT_EQ_INT(mr_dentry_is_root(MR_NULL), MR_FALSE);
+    /* Check RootFS fifo mknod */
+    file = (mr_file_t)MR_FILE_INIT(file);
 
-    current = mr_fs_struct_current();
-    MR_TEST_ASSERT_NE_PTR(current, MR_NULL);
-    MR_TEST_ASSERT_EQ_PTR(current->root, root);
-
-    mask = mr_fs_struct_lock();
-    mr_fs_struct_unlock(mask);
-
-    ret = mr_fs_struct_init(&fs_struct);
-    MR_TEST_ASSERT_EQ_INT(ret, 0);
-    MR_TEST_ASSERT_EQ_PTR(fs_struct.root, root);
-    MR_TEST_ASSERT_EQ_PTR(fs_struct.cwd, root);
-    if (fs_struct.root != MR_NULL) {
-        mr_dentry_put(fs_struct.root);
+    /* Mount RootFS */
+    ret = fs_test_mount_root("rootfs", 0, MR_NULL);
+    rootfs_expect(__test_status, "mount rootfs", ret, 0);
+    if (ret != 0) {
+        return;
     }
-    if (fs_struct.cwd != MR_NULL) {
-        mr_dentry_put(fs_struct.cwd);
+
+    /* mknod accepts a FIFO type even though RootFS has no file hooks */
+    rootfs_expect(__test_status, "mkdir device dir", mr_fs_mkdir("/rf-dev"), 0);
+    rootfs_expect(__test_status, "mknod fifo", mr_fs_mkfifo("/rf-dev/pipe"), 0);
+    ret = fs_test_stat("/rf-dev/pipe", &stat);
+    rootfs_expect(__test_status, "stat fifo node", ret, 0);
+    if (ret == 0) {
+        rootfs_expect(__test_status, "fifo node type", stat.type,
+                      MR_INODE_FIFO);
+        rootfs_expect(__test_status, "fifo node size", stat.size, 0);
     }
+
+    /* The node opens but every data operation is unsupported */
+    ret = mr_fs_open(&file, "/rf-dev/pipe", MR_O_RDWR);
+    rootfs_expect(__test_status, "open fifo node", ret, 0);
+    if (ret == 0) {
+        rootfs_expect(__test_status, "read fifo node",
+                      mr_fs_read(&file, buffer, sizeof(buffer)), -MR_ENOSYS);
+        rootfs_expect(__test_status, "write fifo node",
+                      mr_fs_write(&file, buffer, sizeof(buffer)), -MR_ENOSYS);
+        rootfs_expect(__test_status, "seek fifo node",
+                      mr_fs_lseek(&file, 4, MR_SEEK_SET), 4);
+        rootfs_expect(__test_status, "truncate fifo node",
+                      mr_fs_ftruncate(&file, 0), -MR_EINVAL);
+        rootfs_expect(__test_status, "sync fifo node", mr_fs_fsync(&file),
+                      -MR_ENOSYS);
+        rootfs_expect(__test_status, "ioctl fifo node",
+                      mr_fs_ioctl(&file, 1, MR_NULL), -MR_ENOSYS);
+        rootfs_expect(__test_status, "close fifo node", mr_fs_close(&file), 0);
+    }
+
+    /* The node removes like any other namespace entry */
+    rootfs_expect(__test_status, "unlink fifo node",
+                  mr_fs_unlink("/rf-dev/pipe"), 0);
+    rootfs_expect(__test_status, "rmdir device dir", mr_fs_rmdir("/rf-dev"), 0);
+    rootfs_expect(__test_status, "umount rootfs", mr_fs_umount("/"), 0);
+    return;
+}
+
+MR_TEST(fs, rootfs_deep_node_ops) {
+#if defined(MR_USE_MALLOC)
+    mr_heap_info_t heap_before;
+    mr_heap_info_t heap_after;
+#endif /* defined(MR_USE_MALLOC) */
+    mr_file_t file;
+    mr_file_t dir;
+    mr_dirent_t dirent;
+    mr_stat_t stat;
+    int metadata;
+    mr_bool_t found;
+    mr_bool_t extra;
+    mr_err_t ret;
+
+    /* Init test state */
+    file = (mr_file_t)MR_FILE_INIT(file);
+    dir = (mr_file_t)MR_FILE_INIT(dir);
+    found = MR_FALSE;
+    extra = MR_FALSE;
+
+    /* Snapshot the heap and mount RootFS */
+#if defined(MR_USE_MALLOC)
+    /* Check heap information */
+    heap_before = mr_heap_information(MR_TRUE);
+#endif /* defined(MR_USE_MALLOC) */
+    ret = fs_test_mount_root("rootfs", 0, MR_NULL);
+    rootfs_expect(__test_status, "mount rootfs", ret, 0);
+    if (ret != 0) {
+        return;
+    }
+
+    /* A fresh RootFS root enumerates as empty */
+    ret = mr_fs_open(&dir, "/", MR_O_RDONLY | MR_O_DIRECTORY);
+    rootfs_expect(__test_status, "open rootfs root", ret, 0);
+    if (ret == 0) {
+        rootfs_expect(__test_status, "root empty", mr_fs_readdir(&dir, &dirent),
+                      0);
+        rootfs_expect(__test_status, "close rootfs root", mr_fs_close(&dir), 0);
+    }
+
+    /* Exactly one entry appears after a creation */
+    rootfs_expect(__test_status, "mkdir node dir", mr_fs_mkdir("/rf-node"), 0);
+    ret = mr_fs_open(&dir, "/", MR_O_RDONLY | MR_O_DIRECTORY);
+    rootfs_expect(__test_status, "reopen rootfs root", ret, 0);
+    if (ret == 0) {
+        while ((ret = mr_fs_readdir(&dir, &dirent)) > 0) {
+            if ((mr_strcmp(dirent.name, "rf-node") == 0)
+                && (dirent.type == MR_INODE_DIR)) {
+                found = MR_TRUE;
+            } else {
+                extra = MR_TRUE;
+            }
+        }
+        rootfs_expect(__test_status, "finish readdir", ret, 0);
+        rootfs_expect(__test_status, "found node dir", found, MR_TRUE);
+        rootfs_expect(__test_status, "no unexpected entries", extra, MR_FALSE);
+        rootfs_expect(__test_status, "close rootfs root", mr_fs_close(&dir), 0);
+    }
+
+    /* A mknod node keeps its private pointer and reports generic status */
+    rootfs_expect(__test_status, "mknod reg node",
+                  mr_fs_mknod("/rf-node/data", MR_INODE_REG, &metadata), 0);
+    ret = mr_fs_open(&file, "/rf-node/data", MR_O_RDWR);
+    rootfs_expect(__test_status, "open reg node", ret, 0);
+    if (ret == 0) {
+        rootfs_expect(__test_status, "reg node private",
+                      file.inode->priv == &metadata, MR_TRUE);
+        rootfs_expect(__test_status, "seek reg node end",
+                      mr_fs_lseek(&file, 0, MR_SEEK_END), 0);
+        rootfs_expect(__test_status, "seek reg node set",
+                      mr_fs_lseek(&file, 7, MR_SEEK_SET), 7);
+        rootfs_expect(__test_status, "seek reg node cur",
+                      mr_fs_lseek(&file, 0, MR_SEEK_CUR), 7);
+        ret = mr_fs_fstat(&file, &stat);
+        rootfs_expect(__test_status, "stat reg node", ret, 0);
+        if (ret == 0) {
+            rootfs_expect(__test_status, "reg node size", stat.size, 0);
+            rootfs_expect(__test_status, "reg node type", stat.type,
+                          MR_INODE_REG);
+        }
+        rootfs_expect(__test_status, "close reg node", mr_fs_close(&file), 0);
+    }
+
+    /* Clean up */
+    rootfs_expect(__test_status, "unlink reg node",
+                  mr_fs_unlink("/rf-node/data"), 0);
+    rootfs_expect(__test_status, "rmdir node dir", mr_fs_rmdir("/rf-node"), 0);
+    rootfs_expect(__test_status, "umount rootfs", mr_fs_umount("/"), 0);
+#if defined(MR_USE_MALLOC)
+    /* Check heap information */
+    heap_after = mr_heap_information(MR_TRUE);
+    rootfs_expect(__test_status, "rootfs heap restored",
+                  heap_after.used_bytes == heap_before.used_bytes, MR_TRUE);
+#endif /* defined(MR_USE_MALLOC) */
+    return;
+}
+
+MR_TEST(fs, rootfs_deep_umount_lifecycle) {
+    mr_err_t ret;
+
+    /* Mount RootFS and confirm the root is a directory */
+    ret = fs_test_mount_root("rootfs", 0, MR_NULL);
+    rootfs_expect(__test_status, "mount rootfs", ret, 0);
+    if (ret != 0) {
+        return;
+    }
+    rootfs_stat_expect(__test_status, "/", 0, MR_INODE_DIR);
+
+    /* Unmounting twice reports the missing mount once */
+    rootfs_expect(__test_status, "umount rootfs", mr_fs_umount("/"), 0);
+    rootfs_expect(__test_status, "umount unmounted", mr_fs_umount("/"),
+                  -MR_ENOENT);
+
+    /* A fresh RootFS mounts cleanly over the bare root again */
+    ret = fs_test_mount_root("rootfs", 0, MR_NULL);
+    rootfs_expect(__test_status, "remount rootfs", ret, 0);
+    if (ret != 0) {
+        return;
+    }
+    rootfs_expect(__test_status, "mkdir after remount",
+                  mr_fs_mkdir("/rf-again"), 0);
+    rootfs_stat_expect(__test_status, "/rf-again", 0, MR_INODE_DIR);
+    rootfs_expect(__test_status, "rmdir after remount",
+                  mr_fs_rmdir("/rf-again"), 0);
+    rootfs_expect(__test_status, "umount remounted rootfs", mr_fs_umount("/"),
+                  0);
+    return;
 }
 
 #endif /* defined(MR_USE_TEST) && defined(MR_USE_FS) &&                        \

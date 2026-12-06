@@ -19,6 +19,12 @@ Flash 要求 128 位 quadword 编程和扇区擦除（如 STM32H5）；ETH 要�
 | `MR_CFG_STM32_XTRACE_RTT_UP_SIZE` | XTrace RTT 上行缓冲区大小（字节），默认 1024，范围 64–16384 |
 | `MR_CFG_STM32_XTRACE_RTT_DOWN_SIZE` | XTrace RTT 下行缓冲区大小（字节），默认 32，范围 16–1024 |
 
+## CI 编译检查
+
+PR 检查 STM32F407 和 STM32H563；推送到 `main`、`master` 或 `develop`、每日定时（`schedule`）和手动运行还检查 STM32F103 和 STM32H743。各型号的 SDK 版本和 HardTree 配置在 `ci/platforms/stm32/`。PR、push 与默认手动运行临时获取脚本中固定的 Cube 提交对应的 HAL/CMSIS 头文件，将选定的平台源码编译为目标文件；每日定时与手动勾选 `upstream_sdk` 则拉取官方仓库默认分支最新 `HEAD`（对应子模块由该提交指定）检查上游兼容性。检查不链接固件，也不依赖开发板。
+
+配置好 Arm GNU Toolchain 和 `scripts/requirements.txt` 后，可在已安装 STM32 平台的检出中运行 `python ci/platforms/stm32/compile.py h563`（加 `--upstream-sdk` 可本地复现上游最新检查），更多说明见 [CI 说明](../../../ci/README.md#4-芯片平台编译检查)。F103 配置覆盖 GPIO/EXTI、Channel DMA 和 IWDG。
+
 ## 接入 Cube 工程
 
 1. 在包含 `scripts/cli.py` 的 mrX 目录运行下列命令安装平台，然后在 Kconfig 中把
@@ -176,7 +182,7 @@ ADC 的 `st,ref` 填写本实例使用的参考源编号；DAC 未提供 `st,ref
 由后端配置为模拟输入/输出。
 
 ADC 的 `oversample` 字段用作采样时间编码（0–7），映射到所选芯片的采样时间档位表，由 HAL
-宏选择；H7 的异构 ADC3 和 U5 的 ADC4 按实例使用独立档位。`mr_adc_channel_configure()` 使用
+宏选择；H7 的异构 ADC3 和 U5 的 ADC4 按实例使用独立档位。`mr_adc_configure()` 使用
 最长采样时间。硬件只有共享采样时间时，同一序列内的通道共用所选档位。每次轮询转换独立
 启动 ADC 并等待，超时 100 ms。L1 使用 ADC 专用 HSI 四分频；U5 使用异步 ADC 时钟四分频，
 内核时钟源须由板级配置。

@@ -31,6 +31,7 @@ static mr_spinlock_t __work_lock = MR_SPINLOCK_INIT();
 
 #if defined(MR_USE_WORKQUEUE_HOOK)
 static void queue_wakeup(mr_workqueue_t *queue) {
+    const mr_workqueue_hook_t *hook;
     mr_atomic_t last;
 
     /* Increase depth */
@@ -44,8 +45,9 @@ static void queue_wakeup(mr_workqueue_t *queue) {
     MR_TRACE_EVENT("wakeup", queue);
 
     /* Wakeup workqueue */
-    if (queue->hook && queue->hook->wakeup) {
-        queue->hook->wakeup(queue, queue->hook->param);
+    hook = queue->hook;
+    if (hook && hook->wakeup) {
+        hook->wakeup(queue, hook->param);
     }
 }
 #endif /* defined(MR_USE_WORKQUEUE_HOOK) */
@@ -135,11 +137,16 @@ static mr_err_t workqueue_init(mr_workqueue_t *queue, const mr_clazz_t *clazz) {
     return 0;
 }
 
-mr_err_t mr_workqueue_init(mr_workqueue_t *queue) {
-    const mr_clazz_t *clazz = MR_CLAZZES_STATIK(workqueue);
-
+mr_err_t mr_workqueue_derive_init(mr_workqueue_t *queue,
+                                  const mr_clazz_t *clazz) {
     /* Check parameter */
     MR_ASSERT(queue != MR_NULL);
+    MR_ASSERT(clazz != MR_NULL);
+
+    /* Check clazz */
+    if (!mr_clazz_is_kind_of(clazz, MR_CLAZZES_STATIK(workqueue))) {
+        return -MR_EINVAL;
+    }
 
     /* Init workqueue */
     return workqueue_init(queue, clazz);
@@ -180,6 +187,7 @@ mr_err_t mr_workqueue_del(mr_workqueue_t *queue) {
 
 #if defined(MR_USE_WORKQUEUE_HOOK)
 static void queue_suspend(mr_workqueue_t *queue) {
+    const mr_workqueue_hook_t *hook;
     mr_atomic_t last;
 
     /* Decrease depth */
@@ -193,17 +201,19 @@ static void queue_suspend(mr_workqueue_t *queue) {
     MR_TRACE_EVENT("suspend", queue);
 
     /* Suspend workqueue */
-    if (queue->hook && queue->hook->suspend) {
-        queue->hook->suspend(queue, queue->hook->param);
+    hook = queue->hook;
+    if (hook && hook->suspend) {
+        hook->suspend(queue, hook->param);
     }
 }
 #endif /* defined(MR_USE_WORKQUEUE_HOOK) */
 
 mr_err_t mr_workqueue_execute(mr_workqueue_t *queue) {
-    mr_work_entry_t *entry;
 #if defined(MR_USE_WORKQUEUE_HOOK)
+    const mr_workqueue_hook_t *hook;
     mr_bool_t pending;
 #endif /* defined(MR_USE_WORKQUEUE_HOOK) */
+    mr_work_entry_t *entry;
     mr_list_t oplist;
     mr_work_t *work;
     void *param;
@@ -214,9 +224,12 @@ mr_err_t mr_workqueue_execute(mr_workqueue_t *queue) {
     MR_ASSERT(MR_OBJECT_IS_CLAZZES(queue, workqueue));
 
     /* Reduce unnecessary lock operations */
+#if defined(MR_USE_WORKQUEUE_HOOK)
+    hook = queue->hook;
+#endif /* defined(MR_USE_WORKQUEUE_HOOK) */
     if (mr_list_is_empty(&queue->list)
 #if defined(MR_USE_WORKQUEUE_HOOK)
-        && ((!queue->hook) || (!queue->hook->suspend))
+        && ((!hook) || (!hook->suspend))
 #endif /* defined(MR_USE_WORKQUEUE_HOOK) */
     ) {
         return 0;
@@ -475,7 +488,11 @@ static mr_err_t work_init(mr_work_t *work, const mr_clazz_t *clazz,
                           mr_ptr_t entry, mr_ptr_t param) {
     /* Init work */
     mr_list_init(&work->list);
+#if defined(MR_USE_WORK_MULTIUSER)
+    work->queue = mr_workqueue_current();
+#else
     work->queue = MR_NULL;
+#endif /* defined(MR_USE_WORK_MULTIUSER) */
     work->entry = entry;
     work->param = param;
 
@@ -483,12 +500,17 @@ static mr_err_t work_init(mr_work_t *work, const mr_clazz_t *clazz,
     return mr_object_init((mr_object_t *)work, clazz);
 }
 
-mr_err_t mr_work_init(mr_work_t *work, mr_work_entry_t *entry, void *param) {
-    const mr_clazz_t *clazz = MR_CLAZZES_STATIK(work);
-
+mr_err_t mr_work_derive_init(mr_work_t *work, const mr_clazz_t *clazz,
+                             mr_work_entry_t *entry, void *param) {
     /* Check parameter */
     MR_ASSERT(work != MR_NULL);
+    MR_ASSERT(clazz != MR_NULL);
     MR_ASSERT(entry != MR_NULL);
+
+    /* Check clazz */
+    if (!mr_clazz_is_kind_of(clazz, MR_CLAZZES_STATIK(work))) {
+        return -MR_EINVAL;
+    }
 
     /* Init work */
     return work_init(work, clazz, entry, param);

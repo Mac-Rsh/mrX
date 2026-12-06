@@ -64,12 +64,27 @@ typedef struct mr_work {
 typedef void(mr_work_entry_t)(struct mr_work *work, void *param);
 
 /**
+ * @brief This function initializes a workqueue with a derived class.
+ *
+ * @param queue The workqueue.
+ * @param clazz A class derived from the static workqueue class.
+ * @return 0 on success, a negative error code on failure.
+ */
+mr_err_t mr_workqueue_derive_init(mr_workqueue_t *queue,
+                                  const mr_clazz_t *clazz);
+
+/**
  * @brief This function initializes a workqueue.
  *
  * @param queue The workqueue.
  * @return 0 on success, a negative error code on failure.
  */
-mr_err_t mr_workqueue_init(mr_workqueue_t *queue);
+MR_INLINE mr_err_t mr_workqueue_init(mr_workqueue_t *queue) {
+    const mr_clazz_t *clazz = MR_CLAZZES_STATIK(workqueue);
+
+    /* Init workqueue */
+    return mr_workqueue_derive_init(queue, clazz);
+}
 
 /**
  * @brief This function creates a workqueue.
@@ -137,6 +152,19 @@ MR_INLINE mr_err_t mr_workqueue_hook_set(mr_workqueue_t *queue,
 }
 #endif /* defined(MR_USE_WORKQUEUE_HOOK) */
 
+#if defined(MR_USE_WORK_MULTIUSER)
+/**
+ * @brief This function gets the current workqueue.
+ *
+ * @return The current workqueue, or MR_NULL if unavailable.
+ *
+ * @note When MR_USE_WORK_MULTIUSER is enabled, the platform must provide this
+ * function. Newly initialized or created work items are bound to the returned
+ * workqueue by default and can be overridden via mr_work_bind().
+ */
+mr_workqueue_t *mr_workqueue_current(void);
+#endif /* defined(MR_USE_WORK_MULTIUSER) */
+
 /**
  * @brief This function gets a workqueue.
  *
@@ -188,6 +216,18 @@ MR_INLINE mr_bool_t mr_workqueue_put(mr_workqueue_t *queue) {
     MR_WORK_DERIVE_INIT((_work), MR_CLAZZES_STATIK(work), (_entry), (_param))
 
 /**
+ * @brief This function initializes a work with a derived class.
+ *
+ * @param work The work.
+ * @param clazz A class derived from the static work class.
+ * @param entry The work entry.
+ * @param param The entry parameter.
+ * @return 0 on success, a negative error code on failure.
+ */
+mr_err_t mr_work_derive_init(mr_work_t *work, const mr_clazz_t *clazz,
+                             mr_work_entry_t *entry, void *param);
+
+/**
  * @brief This function initializes a work.
  *
  * @param work The work.
@@ -195,7 +235,13 @@ MR_INLINE mr_bool_t mr_workqueue_put(mr_workqueue_t *queue) {
  * @param param The entry parameter.
  * @return 0 on success, a negative error code on failure.
  */
-mr_err_t mr_work_init(mr_work_t *work, mr_work_entry_t *entry, void *param);
+MR_INLINE mr_err_t mr_work_init(mr_work_t *work, mr_work_entry_t *entry,
+                                void *param) {
+    const mr_clazz_t *clazz = MR_CLAZZES_STATIK(work);
+
+    /* Init work */
+    return mr_work_derive_init(work, clazz, entry, param);
+}
 
 /**
  * @brief This function creates a work.

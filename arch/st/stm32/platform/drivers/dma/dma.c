@@ -1380,7 +1380,13 @@ static mr_err_t dma_stop(const mr_driver_t *drv, mr_uint32_t channel) {
     }
 
     /* Recover errored channel */
+#if defined(__STM32F1xx_HAL_DMA_H)
+    /* F1 HAL returns to READY and records a transfer error separately. */
+    if ((state == HAL_DMA_STATE_READY)
+        && ((HAL_DMA_GetError(&dma_channel->handle) & HAL_DMA_ERROR_TE) != 0U)) {
+#else
     if (state == HAL_DMA_STATE_ERROR) {
+#endif /* defined(__STM32F1xx_HAL_DMA_H) */
         /* Snapshot observable progress */
         count = dma_current_count(dma_channel);
         offset = dma_count_offset(dma_channel, count);

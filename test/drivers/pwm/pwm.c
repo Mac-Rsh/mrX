@@ -32,7 +32,9 @@ typedef struct test_pwm_context {
 
 static mr_err_t test_pwm_configure(const mr_driver_t *drv,
                                    const mr_pwm_config_t *config) {
-    test_pwm_context_t *ctx = MR_DRIVER_PRIV(drv);
+    test_pwm_context_t *ctx;
+
+    ctx = MR_DRIVER_PRIV(drv);
 
     ctx->config = *config;
     return 0;
@@ -40,7 +42,9 @@ static mr_err_t test_pwm_configure(const mr_driver_t *drv,
 
 static mr_err_t test_pwm_configuration(const mr_driver_t *drv,
                                        mr_pwm_config_t *config) {
-    test_pwm_context_t *ctx = MR_DRIVER_PRIV(drv);
+    test_pwm_context_t *ctx;
+
+    ctx = MR_DRIVER_PRIV(drv);
 
     *config = ctx->config;
     return 0;
@@ -49,7 +53,9 @@ static mr_err_t test_pwm_configuration(const mr_driver_t *drv,
 static mr_err_t
     test_pwm_channel_configure(const mr_driver_t *drv, mr_uint32_t channel,
                                const mr_pwm_channel_config_t *config) {
-    test_pwm_context_t *ctx = MR_DRIVER_PRIV(drv);
+    test_pwm_context_t *ctx;
+
+    ctx = MR_DRIVER_PRIV(drv);
 
     ctx->channel = channel;
     ctx->channel_config = *config;
@@ -59,7 +65,9 @@ static mr_err_t
 static mr_err_t
     test_pwm_channel_configuration(const mr_driver_t *drv, mr_uint32_t channel,
                                    mr_pwm_channel_config_t *config) {
-    test_pwm_context_t *ctx = MR_DRIVER_PRIV(drv);
+    test_pwm_context_t *ctx;
+
+    ctx = MR_DRIVER_PRIV(drv);
 
     ctx->channel = channel;
     *config = ctx->channel_config;
@@ -69,7 +77,9 @@ static mr_err_t
 static mr_err_t test_pwm_update(const mr_driver_t *drv,
                                 const mr_pwm_update_t *updates,
                                 mr_size_t count) {
-    test_pwm_context_t *ctx = MR_DRIVER_PRIV(drv);
+    test_pwm_context_t *ctx;
+
+    ctx = MR_DRIVER_PRIV(drv);
 
     ctx->update_calls++;
     ctx->update_count = count;
@@ -80,14 +90,18 @@ static mr_err_t test_pwm_update(const mr_driver_t *drv,
 }
 
 static mr_err_t test_pwm_start(const mr_driver_t *drv, mr_uint32_t channels) {
-    test_pwm_context_t *ctx = MR_DRIVER_PRIV(drv);
+    test_pwm_context_t *ctx;
+
+    ctx = MR_DRIVER_PRIV(drv);
 
     ctx->state.running_mask |= channels;
     return 0;
 }
 
 static mr_err_t test_pwm_stop(const mr_driver_t *drv, mr_uint32_t channels) {
-    test_pwm_context_t *ctx = MR_DRIVER_PRIV(drv);
+    test_pwm_context_t *ctx;
+
+    ctx = MR_DRIVER_PRIV(drv);
 
     ctx->stop_mask = channels;
     ctx->state.running_mask &= ~channels;
@@ -95,7 +109,9 @@ static mr_err_t test_pwm_stop(const mr_driver_t *drv, mr_uint32_t channels) {
 }
 
 static mr_err_t test_pwm_state(const mr_driver_t *drv, mr_pwm_state_t *state) {
-    test_pwm_context_t *ctx = MR_DRIVER_PRIV(drv);
+    test_pwm_context_t *ctx;
+
+    ctx = MR_DRIVER_PRIV(drv);
 
     if (ctx->state_error == 0) {
         *state = ctx->state;
@@ -106,7 +122,9 @@ static mr_err_t test_pwm_state(const mr_driver_t *drv, mr_pwm_state_t *state) {
 static mr_err_t test_pwm_fault_configure(const mr_driver_t *drv,
                                          mr_uint32_t fault,
                                          const mr_pwm_fault_config_t *config) {
-    test_pwm_context_t *ctx = MR_DRIVER_PRIV(drv);
+    test_pwm_context_t *ctx;
+
+    ctx = MR_DRIVER_PRIV(drv);
 
     ctx->fault = fault;
     ctx->fault_config = *config;
@@ -116,7 +134,9 @@ static mr_err_t test_pwm_fault_configure(const mr_driver_t *drv,
 static mr_err_t test_pwm_fault_configuration(const mr_driver_t *drv,
                                              mr_uint32_t fault,
                                              mr_pwm_fault_config_t *config) {
-    test_pwm_context_t *ctx = MR_DRIVER_PRIV(drv);
+    test_pwm_context_t *ctx;
+
+    ctx = MR_DRIVER_PRIV(drv);
 
     ctx->fault = fault;
     *config = ctx->fault_config;
@@ -125,7 +145,9 @@ static mr_err_t test_pwm_fault_configuration(const mr_driver_t *drv,
 
 static mr_err_t test_pwm_fault_clear(const mr_driver_t *drv,
                                      mr_uint32_t faults) {
-    test_pwm_context_t *ctx = MR_DRIVER_PRIV(drv);
+    test_pwm_context_t *ctx;
+
+    ctx = MR_DRIVER_PRIV(drv);
 
     ctx->state.fault_mask &= ~faults;
     return 0;
@@ -134,7 +156,9 @@ static mr_err_t test_pwm_fault_clear(const mr_driver_t *drv,
 static mr_err_t
     test_pwm_signal_configure(const mr_driver_t *drv, mr_pwm_signal_t signal,
                               const mr_pwm_signal_config_t *config) {
-    test_pwm_context_t *ctx = MR_DRIVER_PRIV(drv);
+    test_pwm_context_t *ctx;
+
+    ctx = MR_DRIVER_PRIV(drv);
 
     ctx->signal = signal;
     ctx->signal_config = *config;
@@ -144,7 +168,9 @@ static mr_err_t
 static mr_err_t test_pwm_signal_configuration(const mr_driver_t *drv,
                                               mr_pwm_signal_t signal,
                                               mr_pwm_signal_config_t *config) {
-    test_pwm_context_t *ctx = MR_DRIVER_PRIV(drv);
+    test_pwm_context_t *ctx;
+
+    ctx = MR_DRIVER_PRIV(drv);
 
     ctx->signal = signal;
     *config = ctx->signal_config;
@@ -154,7 +180,9 @@ static mr_err_t test_pwm_signal_configuration(const mr_driver_t *drv,
 static mr_err_t test_pwm_signal_control(const mr_driver_t *drv,
                                         mr_pwm_signal_t signal,
                                         mr_bool_t enable) {
-    test_pwm_context_t *ctx = MR_DRIVER_PRIV(drv);
+    test_pwm_context_t *ctx;
+
+    ctx = MR_DRIVER_PRIV(drv);
 
     ctx->signal = signal;
     ctx->signal_enabled = enable;
@@ -163,7 +191,9 @@ static mr_err_t test_pwm_signal_control(const mr_driver_t *drv,
 
 static mr_err_t test_pwm_event_control(const mr_driver_t *drv,
                                        mr_uint32_t events, mr_bool_t enable) {
-    test_pwm_context_t *ctx = MR_DRIVER_PRIV(drv);
+    test_pwm_context_t *ctx;
+
+    ctx = MR_DRIVER_PRIV(drv);
 
     ctx->events = events;
     ctx->event_enabled = enable;
@@ -172,8 +202,11 @@ static mr_err_t test_pwm_event_control(const mr_driver_t *drv,
 
 static void test_pwm_waiter(mr_waiter_t *waiter, void *param,
                             mr_wait_event_t event, const void *data) {
-    const mr_pwm_event_data_t *payload = data;
-    test_pwm_context_t *ctx = param;
+    const mr_pwm_event_data_t *payload;
+    test_pwm_context_t *ctx;
+
+    payload = data;
+    ctx = param;
 
     MR_IGNORE(waiter);
     ctx->event_count++;
@@ -216,6 +249,7 @@ MR_TEST(pwm, controller_and_channel_configuration) {
     mr_pwm_data_t data;
     mr_driver_t drv;
 
+    /* Init PWM */
     data = (mr_pwm_data_t)MR_PWM_DATA_INIT(5U, 4U, 2U);
     ctx = (test_pwm_context_t){0};
     config = (mr_pwm_config_t){.period = 1000U,
@@ -232,6 +266,8 @@ MR_TEST(pwm, controller_and_channel_configuration) {
     state = (mr_pwm_state_t){0};
     MR_TEST_ASSERT_EQ_INT(
         mr_pwm_init(&drv, &data, &ctx, (mr_pwm_ops_t *)&__test_pwm_ops), 0);
+
+    /* Setup driver */
     MR_TEST_ASSERT_EQ_INT(mr_driver_setup(&drv), 0);
     MR_TEST_EXPECT_EQ_INT(mr_pwm_configure(&drv, &config), 0);
     MR_TEST_EXPECT_EQ_INT(mr_pwm_configuration(&drv, &saved), 0);
@@ -240,12 +276,15 @@ MR_TEST(pwm, controller_and_channel_configuration) {
     MR_TEST_EXPECT_EQ_UINT(saved.alignment, MR_PWM_ALIGN_CENTER);
     MR_TEST_EXPECT_EQ_UINT(saved.update_mode, MR_PWM_UPDATE_PERIOD);
     config.period = 0U;
+
+    /* Configure PWM */
     MR_TEST_EXPECT_EQ_INT(mr_pwm_configure(&drv, &config), -MR_EINVAL);
     config.period = 2000U;
     config.alignment = 3U;
     MR_TEST_EXPECT_EQ_INT(mr_pwm_configure(&drv, &config), -MR_EINVAL);
     config.alignment = MR_PWM_ALIGN_EDGE_UP;
 
+    /* Get PWM channel config */
     MR_TEST_EXPECT_EQ_INT(mr_pwm_channel_configure(&drv, 2U, &channel), 0);
     MR_TEST_EXPECT_EQ_UINT(ctx.channel, 2U);
     MR_TEST_EXPECT_EQ_INT(
@@ -253,6 +292,8 @@ MR_TEST(pwm, controller_and_channel_configuration) {
     MR_TEST_EXPECT_EQ_UINT(saved_channel.pulse, 500U);
     MR_TEST_EXPECT_EQ_UINT(saved_channel.phase, 10U);
     MR_TEST_EXPECT_EQ_UINT(saved_channel.comp, 1U);
+
+    /* Configure PWM channel */
     MR_TEST_EXPECT_EQ_INT(mr_pwm_channel_configure(&drv, 0U, &channel),
                           -MR_ENOSYS);
     MR_TEST_EXPECT_EQ_INT(mr_pwm_channel_configure(&drv, 1U, &channel),
@@ -264,6 +305,7 @@ MR_TEST(pwm, controller_and_channel_configuration) {
                           -MR_EINVAL);
     channel.comp_idle = MR_PWM_IDLE_HIGH_Z;
 
+    /* Check PWM state */
     ctx.state_error = -MR_EIO;
     MR_TEST_EXPECT_EQ_INT(mr_pwm_state(&drv, &state), -MR_EIO);
     MR_TEST_EXPECT_EQ_INT(mr_pwm_configure(&drv, &config), -MR_EIO);
@@ -271,6 +313,8 @@ MR_TEST(pwm, controller_and_channel_configuration) {
                           -MR_EIO);
     ctx.state_error = 0;
     MR_TEST_EXPECT_EQ_INT(mr_pwm_start(&drv, 4U), 0);
+
+    /* Configure PWM */
     MR_TEST_EXPECT_EQ_INT(mr_pwm_configure(&drv, &config), -MR_EBUSY);
     MR_TEST_EXPECT_EQ_UINT(ctx.config.period, 1000U);
     MR_TEST_EXPECT_EQ_INT(mr_pwm_channel_configure(&drv, 2U, &channel),
@@ -288,6 +332,7 @@ MR_TEST(pwm, update_and_run_mask) {
     mr_pwm_data_t data;
     mr_driver_t drv;
 
+    /* Init PWM */
     data = (mr_pwm_data_t)MR_PWM_DATA_INIT(0U, 0U, 0U);
     ctx = (test_pwm_context_t){0};
     state = (mr_pwm_state_t){0};
@@ -295,6 +340,8 @@ MR_TEST(pwm, update_and_run_mask) {
     updates[1] = (mr_pwm_update_t){.channel = 32U, .pulse = 200U};
     MR_TEST_ASSERT_EQ_INT(
         mr_pwm_init(&drv, &data, &ctx, (mr_pwm_ops_t *)&__test_pwm_ops), 0);
+
+    /* Setup driver */
     MR_TEST_EXPECT_EQ_INT(mr_driver_setup(&drv), -MR_EINVAL);
     data.channel_mask = 5U;
     data.comp_mask = 2U;
@@ -302,6 +349,7 @@ MR_TEST(pwm, update_and_run_mask) {
     data.comp_mask = 4U;
     MR_TEST_ASSERT_EQ_INT(mr_driver_setup(&drv), 0);
 
+    /* Update PWM */
     MR_TEST_EXPECT_EQ_INT(mr_pwm_update(&drv, MR_NULL, 0U), 0);
     MR_TEST_EXPECT_EQ_INT(mr_pwm_update(&drv, updates, MR_ARRAY_SIZE(updates)),
                           -MR_EINVAL);
@@ -314,6 +362,7 @@ MR_TEST(pwm, update_and_run_mask) {
     MR_TEST_EXPECT_EQ_UINT(ctx.update.channel, 2U);
     MR_TEST_EXPECT_EQ_UINT(ctx.update.pulse, 200U);
 
+    /* Start PWM */
     MR_TEST_EXPECT_EQ_INT(mr_pwm_start(&drv, 0U), -MR_EINVAL);
     MR_TEST_EXPECT_EQ_INT(mr_pwm_start(&drv, 3U), -MR_EINVAL);
     MR_TEST_EXPECT_EQ_INT(mr_pwm_stop(&drv, 0U), -MR_EINVAL);
@@ -322,6 +371,8 @@ MR_TEST(pwm, update_and_run_mask) {
     MR_TEST_EXPECT_EQ_INT(mr_pwm_start(&drv, 4U), -MR_EIO);
     MR_TEST_EXPECT_EQ_INT(mr_pwm_stop(&drv, 4U), -MR_EIO);
     ctx.state_error = 0;
+
+    /* Start PWM output */
     MR_TEST_EXPECT_EQ_INT(mr_pwm_start(&drv, 4U), 0);
     MR_TEST_EXPECT_EQ_INT(mr_pwm_start(&drv, 5U), -MR_EBUSY);
     MR_TEST_EXPECT_EQ_INT(mr_pwm_state(&drv, &state), 0);
@@ -331,6 +382,8 @@ MR_TEST(pwm, update_and_run_mask) {
     ctx.stop_mask = 0U;
     MR_TEST_EXPECT_EQ_INT(mr_pwm_stop(&drv, 4U), 0);
     MR_TEST_EXPECT_EQ_UINT(ctx.stop_mask, 0U);
+
+    /* Delete PWM driver */
     MR_TEST_EXPECT_EQ_INT(mr_pwm_del(&drv), 0);
 }
 
@@ -346,6 +399,7 @@ MR_TEST(pwm, faults_signals_events_and_references) {
     mr_driver_t *drv;
     mr_err_t ret;
 
+    /* Init test data */
     ctx = (test_pwm_context_t){0};
     ctx.state.fault_mask = 2U;
     fault = (mr_pwm_fault_config_t){
@@ -363,6 +417,8 @@ MR_TEST(pwm, faults_signals_events_and_references) {
         mr_free(data);
         MR_TEST_ASSERT_NE_PTR(drv, MR_NULL);
     }
+
+    /* Setup driver */
     ret = mr_driver_setup(drv);
     MR_TEST_EXPECT_EQ_INT(ret, 0);
     if (ret != 0) {
@@ -370,6 +426,7 @@ MR_TEST(pwm, faults_signals_events_and_references) {
     }
     spec = (mr_ht_pwm_spec_t){.drv = drv, .channel = 2U};
 
+    /* Configure PWM fault */
     MR_TEST_EXPECT_EQ_INT(mr_pwm_fault_configure(drv, 0U, &fault), -MR_EINVAL);
     MR_TEST_EXPECT_EQ_INT(mr_pwm_fault_configure(drv, 1U, &fault), 0);
     MR_TEST_EXPECT_EQ_UINT(ctx.fault, 1U);
@@ -385,6 +442,7 @@ MR_TEST(pwm, faults_signals_events_and_references) {
     MR_TEST_EXPECT_EQ_INT(mr_pwm_state(drv, &state), 0);
     MR_TEST_EXPECT_EQ_UINT(state.fault_mask, 0U);
 
+    /* Configure PWM signal */
     MR_TEST_EXPECT_EQ_INT(
         mr_pwm_signal_configure(drv, MR_PWM_SIGNAL_PERIOD, &signal),
         -MR_EINVAL);
@@ -408,6 +466,7 @@ MR_TEST(pwm, faults_signals_events_and_references) {
     MR_TEST_EXPECT_EQ_INT(ctx.signal, MR_PWM_SIGNAL_PERIOD);
     MR_TEST_EXPECT_EQ_INT(ctx.signal_enabled, MR_FALSE);
 
+    /* Init waiter */
     ret = mr_waiter_init(&waiter, test_pwm_waiter, &ctx, MR_PWM_WAIT_FAULT);
     MR_TEST_EXPECT_EQ_INT(ret, 0);
     if (ret != 0) {
@@ -434,18 +493,20 @@ MR_TEST(pwm, faults_signals_events_and_references) {
     MR_TEST_EXPECT_EQ_INT(ctx.event_enabled, MR_FALSE);
     MR_TEST_EXPECT_EQ_INT(mr_waiter_del(&waiter), 0);
 
+    /* Check PWM faults and events */
     MR_TEST_EXPECT_EQ_PTR(mr_pwm_get(drv), drv);
     MR_TEST_EXPECT_EQ_INT(mr_pwm_put(drv), MR_FALSE);
-
 _exit:
+    /* Delete PWM */
     MR_TEST_EXPECT_EQ_INT(mr_pwm_del(drv), 0);
 }
 
 MR_TEST(pwm, optional_operations) {
     mr_pwm_signal_config_t signal;
-    mr_pwm_fault_config_t fault;
     mr_driver_t *drv, *registered;
+    mr_pwm_fault_config_t fault;
 
+    /* Init test data */
     signal = (mr_pwm_signal_config_t){0};
     fault = (mr_pwm_fault_config_t){0};
     drv = MR_DRIVER_FIND(test_pwm_defined);
@@ -453,9 +514,12 @@ MR_TEST(pwm, optional_operations) {
     registered = mr_driver_find("test_pwm_installed");
     MR_TEST_ASSERT_NE_PTR(registered, MR_NULL);
     MR_TEST_EXPECT_EQ_PTR(registered, MR_DRIVER_FIND(test_pwm_installed));
+
+    /* Check driver readiness */
     MR_TEST_EXPECT_EQ_INT(mr_driver_is_ready(registered), MR_FALSE);
     MR_TEST_EXPECT_EQ_INT(mr_pwm_put(registered), MR_FALSE);
 
+    /* Configure PWM signal */
     MR_TEST_ASSERT_EQ_INT(mr_driver_setup(drv), 0);
     MR_TEST_EXPECT_EQ_INT(mr_pwm_update(drv, MR_NULL, 0U), -MR_ENOSYS);
     MR_TEST_EXPECT_EQ_INT(mr_pwm_fault_configure(drv, 1U, &fault), -MR_ENOSYS);
@@ -476,10 +540,12 @@ MR_TEST(pwm, optional_operations) {
                           -MR_ENOSYS);
     MR_TEST_EXPECT_EQ_INT(mr_pwm_event_disable(drv, MR_PWM_WAIT_PERIOD),
                           -MR_ENOSYS);
+
+    /* Shut down driver */
     MR_TEST_EXPECT_EQ_INT(mr_driver_shutdown(drv), 0);
 }
 
-#define MR_HT_COMPAT test_driver_pwm
+#define MR_HT_COMPAT                    test_driver_pwm
 #if MR_HT_HAS_DRIVER()
 static test_pwm_context_t __test_pwm_hardtree_ctx;
 
@@ -496,6 +562,7 @@ MR_TEST(pwm, hardtree_specifications) {
     mr_ht_pwm_spec_t spec, *comp;
     mr_pwm_state_t state;
 
+    /* Init test data */
     __test_pwm_hardtree_ctx = (test_pwm_context_t){0};
     spec = (mr_ht_pwm_spec_t)MR_HT_PWM_SPEC(0, specs);
     comp = &__test_pwm_specs[1];
@@ -510,8 +577,11 @@ MR_TEST(pwm, hardtree_specifications) {
     MR_TEST_EXPECT_EQ_UINT(spec.channel, 0U);
     MR_TEST_EXPECT_EQ_UINT(__test_pwm_specs[0].channel, 0U);
     MR_TEST_EXPECT_EQ_UINT(comp->channel, 2U);
+
+    /* Setup driver */
     MR_TEST_ASSERT_EQ_INT(mr_driver_setup(spec.drv), 0);
 
+    /* Configure PWM spec */
     MR_TEST_EXPECT_EQ_INT(mr_ht_pwm_configure(&spec, &config), 0);
     MR_TEST_EXPECT_EQ_INT(mr_ht_pwm_configuration(comp, &saved), 0);
     MR_TEST_EXPECT_EQ_UINT(saved.period, 1000U);
@@ -533,9 +603,10 @@ MR_TEST(pwm, hardtree_specifications) {
     spec.channel = 32U;
     MR_TEST_EXPECT_EQ_INT(mr_ht_pwm_start(&spec), -MR_EINVAL);
     MR_TEST_EXPECT_EQ_INT(mr_ht_pwm_stop(&spec), -MR_EINVAL);
+
+    /* Shut down driver */
     MR_TEST_EXPECT_EQ_INT(mr_driver_shutdown(spec.drv), 0);
 }
 #endif /* MR_HT_HAS_DRIVER() */
 #undef MR_HT_COMPAT
-
 #endif /* defined(MR_USE_TEST) && defined(MR_USE_DRIVER_PWM) */

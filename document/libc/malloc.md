@@ -48,7 +48,7 @@ void example(void) {
 
 ## 核心机制与约束
 
-- **分配与对齐**：分配块按机器字长（`sizeof(void *)`）对齐，实际可用大小可能大于请求值，可通过
+- **分配与对齐**：分配块按 `MR_HEAP_ALIGN_SIZE`（至少 8 字节）对齐，实际可用大小可能大于请求值，可通过
   `mr_malloc_usable_size` 查询。`mr_malloc(0)` 或空间不足返回 `MR_NULL`，空间不足同时递增
   `fail_count`。
 - **清零与重分配**：`mr_calloc(num, size)` 仅清零请求的 `num * size`
@@ -109,7 +109,7 @@ __heap_blk_head --> [ free_blk (magic=~MR_HEAP_MAGIC) ] --> [ free_blk ] --> NUL
 
 - **块头结构（`mr_heap_block_t`）**：包含 `magic`（已分配为 `MR_HEAP_MAGIC` 即
   `0x6d725800`，空闲为其按位取反）、`next`（空闲链表指针）与 `size`（可用负载字节数）。
-- **分配与拆分**：`mr_malloc` 将请求长度按 `MR_ALIGN_SIZE` 向上对齐，从
+- **分配与拆分**：`mr_malloc` 将请求长度按 `MR_HEAP_ALIGN_SIZE` 向上对齐，从
   `__heap_blk_head` 顺序查找首个满足大小的空闲块；若剩余空间大于
   `HEAP_SPLIT_THRESHOLD`（4 个块头大小）则拆出新空闲块插回链表，否则整块交付。
 - **释放与合并**：`mr_free` 由负载指针反推块头并校验 `magic`，置为空闲后经

@@ -137,11 +137,11 @@ static mr_err_t fs_lookup(mr_fs_struct_t *fs_struct, const char *path,
 
     /* Copy the path because components are temporarily terminated */
     pending = mr_malloc(len + 1U);
-    if (!pending) {
+    if (pending) {
+        mr_memcpy(pending, path, len + 1U);
+    } else {
         return -MR_ENOMEM;
     }
-    mr_strncpy(pending, path, len);
-    pending[len] = '\0';
 
     /* Snapshot lookup context */
     ret = fs_struct_snapshot(fs_struct, path, &current, &root);

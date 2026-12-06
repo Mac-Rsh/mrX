@@ -82,12 +82,26 @@ typedef void(mr_waiter_entry_t)(mr_waiter_t *waiter, void *param,
     MR_WAITABLE_DERIVE_INIT((_able), MR_CLAZZES_STATIK(waitable))
 
 /**
+ * @brief This function initializes a waitable with a derived class.
+ *
+ * @param able The waitable.
+ * @param clazz A class derived from the static waitable class.
+ * @return 0 on success, a negative error code on failure.
+ */
+mr_err_t mr_waitable_derive_init(mr_waitable_t *able, const mr_clazz_t *clazz);
+
+/**
  * @brief This function initializes a waitable.
  *
  * @param able The waitable.
  * @return 0 on success, a negative error code on failure.
  */
-mr_err_t mr_waitable_init(mr_waitable_t *able);
+MR_INLINE mr_err_t mr_waitable_init(mr_waitable_t *able) {
+    const mr_clazz_t *clazz = MR_CLAZZES_STATIK(waitable);
+
+    /* Init waitable */
+    return mr_waitable_derive_init(able, clazz);
+}
 
 /**
  * @brief This function creates a waitable.
@@ -181,6 +195,20 @@ MR_INLINE mr_bool_t mr_waitable_put(mr_waitable_t *able) {
                           (_param), (_event))
 
 /**
+ * @brief This function initializes a waiter with a derived class.
+ *
+ * @param wait The waiter.
+ * @param clazz A class derived from the static waiter class.
+ * @param entry The wait entry.
+ * @param param The entry parameter.
+ * @param event The wait event.
+ * @return 0 on success, a negative error code on failure.
+ */
+mr_err_t mr_waiter_derive_init(mr_waiter_t *wait, const mr_clazz_t *clazz,
+                               mr_waiter_entry_t *entry, void *param,
+                               mr_wait_event_t event);
+
+/**
  * @brief This function initializes a waiter.
  *
  * @param wait The waiter.
@@ -189,8 +217,13 @@ MR_INLINE mr_bool_t mr_waitable_put(mr_waitable_t *able) {
  * @param event The wait event.
  * @return 0 on success, a negative error code on failure.
  */
-mr_err_t mr_waiter_init(mr_waiter_t *wait, mr_waiter_entry_t *entry,
-                        void *param, mr_wait_event_t event);
+MR_INLINE mr_err_t mr_waiter_init(mr_waiter_t *wait, mr_waiter_entry_t *entry,
+                                  void *param, mr_wait_event_t event) {
+    const mr_clazz_t *clazz = MR_CLAZZES_STATIK(waiter);
+
+    /* Init waiter */
+    return mr_waiter_derive_init(wait, clazz, entry, param, event);
+}
 
 /**
  * @brief This function creates a waiter.

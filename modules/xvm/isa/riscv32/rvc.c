@@ -60,6 +60,7 @@ MR_INLINE mr_uint32_t rvc_enc_j(mr_uint32_t imm, mr_uint32_t rd,
 MR_INLINE mr_uint32_t rvc_sext(mr_uint32_t val, mr_uint32_t bits) {
     mr_uint32_t sign;
 
+    /* Sign-extend value from bit width */
     sign = 1U << (bits - 1U);
     return (val ^ sign) - sign;
 }
@@ -88,6 +89,7 @@ MR_INLINE mr_uint32_t rvc_cb_imm(mr_uint32_t c) {
 static int rvc_expand_q0(mr_uint32_t c, mr_uint32_t *out) {
     mr_uint32_t funct3, rd, rs1, rs2, imm;
 
+    /* Decode quadrant 0 instruction */
     funct3 = (c >> 13) & 0x7U;
     switch (funct3) {
         /* C.ADDI4SPN -> ADDI rd', x2, nzuimm */
@@ -128,6 +130,7 @@ static int rvc_expand_q0(mr_uint32_t c, mr_uint32_t *out) {
 static int rvc_expand_q1(mr_uint32_t c, mr_uint32_t *out) {
     mr_uint32_t funct3, funct2, sub_op, rd, rs1, rs2, imm, shamt;
 
+    /* Decode quadrant 1 instruction */
     funct3 = (c >> 13) & 0x7U;
     switch (funct3) {
         /* C.NOP / C.ADDI -> ADDI rd, rd, nzimm */
@@ -264,6 +267,7 @@ static int rvc_expand_q1(mr_uint32_t c, mr_uint32_t *out) {
 static int rvc_expand_q2(mr_uint32_t c, mr_uint32_t *out) {
     mr_uint32_t funct3, bit12, rd, rs2, imm, shamt;
 
+    /* Decode quadrant 2 instruction */
     funct3 = (c >> 13) & 0x7U;
     switch (funct3) {
         /* C.SLLI -> SLLI rd, rd, shamt */
@@ -335,6 +339,7 @@ static int rvc_expand_q2(mr_uint32_t c, mr_uint32_t *out) {
 int xvm_riscv32_rvc_expand(mr_uint16_t half, mr_uint32_t *out) {
     mr_uint32_t c;
 
+    /* Dispatch 16-bit compressed instruction by quadrant */
     c = (mr_uint32_t)half;
     switch (c & 0x3U) {
         /* Quadrant 0 */

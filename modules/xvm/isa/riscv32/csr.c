@@ -11,6 +11,7 @@
 #include <mrX/modules/xvm/isa/riscv32/trap.h>
 
 int xvm_riscv32_csr_load(core_t *core, mr_uint32_t addr, mr_uint32_t *val) {
+    /* Read CSR by address */
     switch (addr) {
         case REG_CSR_MSTATUS: {
             *val = CORE_REG_MSTATUS(core);
@@ -52,21 +53,25 @@ int xvm_riscv32_csr_load(core_t *core, mr_uint32_t addr, mr_uint32_t *val) {
         }
         case REG_CSR_MCYCLE:
         case REG_CSR_CYCLE: {
+            /* Return low 32 bits of cycle counter */
             *val = (mr_uint32_t)CORE_REG_MCYCLE(core);
             break;
         }
         case REG_CSR_MCYCLEH:
         case REG_CSR_CYCLEH: {
+            /* Return high 32 bits of cycle counter */
             *val = (mr_uint32_t)(CORE_REG_MCYCLE(core) >> 32);
             break;
         }
         case REG_CSR_MINSTRET:
         case REG_CSR_INSTRET: {
+            /* Return low 32 bits of retired instruction counter */
             *val = (mr_uint32_t)CORE_REG_MINSTRET(core);
             break;
         }
         case REG_CSR_MINSTRETH:
         case REG_CSR_INSTRETH: {
+            /* Return high 32 bits of retired instruction counter */
             *val = (mr_uint32_t)(CORE_REG_MINSTRET(core) >> 32);
             break;
         }
@@ -74,6 +79,7 @@ int xvm_riscv32_csr_load(core_t *core, mr_uint32_t addr, mr_uint32_t *val) {
         case REG_CSR_MARCHID:
         case REG_CSR_MIMPID:
         case REG_CSR_MHARTID: {
+            /* Fixed read-only machine IDs */
             *val = 0U;
             break;
         }
@@ -90,6 +96,7 @@ int xvm_riscv32_csr_store(core_t *core, mr_uint32_t addr, mr_uint32_t val) {
         return -MR_XVM_EXCEPT_NR_ILLEGAL;
     }
 
+    /* Write writable CSR by address */
     switch (addr) {
         case REG_CSR_MSTATUS: {
             CORE_REG_MSTATUS(core) = val;

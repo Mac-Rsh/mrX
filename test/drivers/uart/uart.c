@@ -152,18 +152,11 @@ static const mr_uart_ops_t uart_ops = {
     .event_control = uart_event_control,
 };
 
-static mr_driver_t *uart_create(const mr_uart_ops_t *ops) {
-    mr_uart_data_t *data = mr_malloc(sizeof(*data));
-
-    if (data == MR_NULL) {
-        return MR_NULL;
-    }
-    return mr_uart_create(data, MR_NULL, (mr_uart_ops_t *)ops);
-}
-
 static void uart_waiter_entry(mr_waiter_t *waiter, void *param,
                               mr_wait_event_t event, const void *data) {
-    int *count = (int *)param;
+    int *count;
+
+    count = (int *)param;
 
     MR_IGNORE(waiter);
     MR_IGNORE(event);
@@ -171,9 +164,25 @@ static void uart_waiter_entry(mr_waiter_t *waiter, void *param,
     (*count)++;
 }
 
+static mr_driver_t *uart_create(const mr_uart_ops_t *ops) {
+    mr_uart_data_t *data;
+
+    data = mr_malloc(sizeof(*data));
+
+    if (data == MR_NULL) {
+        return MR_NULL;
+    }
+    return mr_uart_create(data, MR_NULL, (mr_uart_ops_t *)ops);
+}
+
 MR_TEST(uart, configuration_and_direct_io) {
+    mr_uart_config_t config;
+    mr_uart_config_t saved;
     mr_driver_t *drv;
-    mr_uart_config_t config = {
+    mr_uint8_t value;
+
+    /* Init test data */
+    config = (mr_uart_config_t){
         .baud_rate = 115200U,
         .data_bits = MR_UART_DATA_BITS_8,
         .stop_bits = MR_UART_STOP_BITS_1,
@@ -181,9 +190,10 @@ MR_TEST(uart, configuration_and_direct_io) {
         .flow_ctrl = MR_UART_FLOW_CTRL_NONE,
         .mode = MR_UART_MODE_TX_RX,
     };
-    mr_uart_config_t saved = {0};
-    mr_uint8_t value = 0x11U;
+    saved = (mr_uart_config_t){0};
+    value = 0x11U;
 
+    /* Create UART */
     uart_rx_size = 99U;
     uart_tx_size = 99U;
     drv = uart_create(&uart_ops);
@@ -192,6 +202,8 @@ MR_TEST(uart, configuration_and_direct_io) {
     MR_TEST_ASSERT_EQ_INT(mr_uart_configure(drv, &config), 0);
     MR_TEST_ASSERT_EQ_INT(mr_uart_configuration(drv, &saved), 0);
     MR_TEST_ASSERT_EQ_UINT(saved.baud_rate, 115200U);
+
+    /* Write UART data */
     MR_TEST_ASSERT_EQ_INT(mr_uart_write(drv, &value, 1U), 1);
     MR_TEST_ASSERT_EQ_UINT(uart_tx_size, 1U);
     MR_TEST_ASSERT_EQ_INT(mr_uart_read(drv, &value, 1U), 1);
@@ -200,19 +212,27 @@ MR_TEST(uart, configuration_and_direct_io) {
     MR_TEST_ASSERT_EQ_INT(mr_uart_getchar(drv, &value), 1);
     MR_TEST_ASSERT_EQ_INT(mr_uart_write(drv, MR_NULL, 0U), 0);
     MR_TEST_ASSERT_EQ_INT(mr_uart_read(drv, MR_NULL, 0U), 0);
+
+    /* Delete UART driver */
     mr_uart_del(drv);
 }
 
 #if defined(MR_USE_DRIVER_UART_STREAM)
 MR_TEST(uart, stream_paths_and_optional_operations) {
+    mr_uart_ops_t optional_ops;
     mr_driver_t *drv;
-    mr_uart_ops_t optional_ops = uart_ops;
     mr_uint8_t buffer[8] = {0};
-    mr_uart_rx_stream_config_t rx_config = {.circular = MR_TRUE};
-    mr_uart_tx_stream_config_t tx_config = {.circular = MR_FALSE};
-    mr_bool_t busy;
+    mr_uart_rx_stream_config_t rx_config;
+    mr_uart_tx_stream_config_t tx_config;
     mr_size_t offset;
+    mr_bool_t busy;
 
+    /* Prepare test data */
+    optional_ops = uart_ops;
+    rx_config = (mr_uart_rx_stream_config_t){.circular = MR_TRUE};
+    tx_config = (mr_uart_tx_stream_config_t){.circular = MR_FALSE};
+
+    /* Create UART */
     uart_rx_busy = MR_FALSE;
     uart_tx_busy = MR_FALSE;
     uart_rx_offset = 3U;
@@ -223,6 +243,8 @@ MR_TEST(uart, stream_paths_and_optional_operations) {
     uart_tx_stream_stop_count = 0;
     drv = uart_create(&uart_ops);
     MR_TEST_ASSERT_NE_PTR(drv, MR_NULL);
+
+    /* Setup driver */
     MR_TEST_ASSERT_EQ_INT(mr_driver_setup(drv), 0);
     MR_TEST_ASSERT_EQ_INT(
         mr_uart_rx_stream_start(drv, buffer, sizeof(buffer), &rx_config), 0);
@@ -236,9 +258,12 @@ MR_TEST(uart, stream_paths_and_optional_operations) {
     MR_TEST_ASSERT_EQ_UINT(offset, 3U);
     MR_TEST_ASSERT_EQ_INT(mr_uart_tx_stream_offset(drv, &offset), 0);
     MR_TEST_ASSERT_EQ_UINT(offset, 5U);
+
+    /* Stop UART RX stream */
     MR_TEST_ASSERT_EQ_INT(mr_uart_rx_stream_stop(drv), 0);
     MR_TEST_ASSERT_EQ_INT(mr_uart_tx_stream_stop(drv), 0);
 
+    /* Start UART RX stream */
     optional_ops.rx_stream_start = MR_NULL;
     optional_ops.tx_stream_start = MR_NULL;
     drv->ops = (mr_ptr_t)&optional_ops;
@@ -249,12 +274,15 @@ MR_TEST(uart, stream_paths_and_optional_operations) {
         mr_uart_tx_stream_start(drv, buffer, sizeof(buffer), &tx_config),
         -MR_ENOSYS);
     drv->ops = (mr_ptr_t)&uart_ops;
+
+    /* Delete UART driver */
     mr_uart_del(drv);
 }
 
 MR_TEST(uart, stream_stop_errors_on_shutdown_and_delete) {
     mr_driver_t *drv;
 
+    /* Create UART */
     uart_rx_stream_stop_ret = -MR_EIO;
     uart_tx_stream_stop_ret = 0;
     uart_rx_stream_stop_count = 0;
@@ -292,10 +320,15 @@ MR_TEST(uart, stream_stop_errors_on_shutdown_and_delete) {
 #endif /* defined(MR_USE_DRIVER_UART_STREAM) */
 
 MR_TEST(uart, static_reference) {
-    mr_uart_ops_t ops = uart_ops;
-    mr_uart_data_t data = {0};
+    mr_uart_data_t data;
+    mr_uart_ops_t ops;
     mr_driver_t drv;
 
+    /* Prepare test data */
+    ops = uart_ops;
+    data = (mr_uart_data_t){0};
+
+    /* Init UART */
     uart_rx_busy = MR_FALSE;
     uart_tx_busy = MR_FALSE;
     uart_rx_stream_stop_ret = 0;
@@ -309,11 +342,16 @@ MR_TEST(uart, static_reference) {
 }
 
 MR_TEST(uart, event_paths) {
-    mr_driver_t *drv;
-    mr_uart_ops_t optional_ops = uart_ops;
+    mr_uart_ops_t optional_ops;
     mr_waiter_t waiter;
-    int event_count = 0;
+    mr_driver_t *drv;
+    int event_count;
 
+    /* Prepare test data */
+    optional_ops = uart_ops;
+    event_count = 0;
+
+    /* Create UART */
     drv = uart_create(&uart_ops);
     MR_TEST_ASSERT_NE_PTR(drv, MR_NULL);
     MR_TEST_ASSERT_EQ_INT(mr_driver_setup(drv), 0);
@@ -336,7 +374,8 @@ MR_TEST(uart, event_paths) {
     MR_TEST_ASSERT_EQ_INT(mr_uart_event_enable(drv, MR_UART_WAIT_RX_READY),
                           -MR_ENOSYS);
     drv->ops = (mr_ptr_t)&uart_ops;
+
+    /* Delete UART driver */
     mr_uart_del(drv);
 }
-
 #endif /* defined(MR_USE_TEST) && defined(MR_USE_DRIVER_UART) */

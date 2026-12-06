@@ -7,8 +7,8 @@
 | 项目   | 说明                                                                                                                 |
 |--------|----------------------------------------------------------------------------------------------------------------------|
 | 功能宏 | `MR_USE_MODULE_XVM`（内置后端 `MR_USE_MODULE_XVM_RISCV32`）                                                          |
-| 头文件 | `<mrX/modules/xvm/mr_xvm.h>`（自动引入 `mr_xvm_isa.h`，调试开启时引入 `mr_xvm_debug.h`）                             |
-| 依赖   | [对象系统](../../kernel/object.md)、[内存分配](../../libc/malloc.md)（仅 `mr_xvm_create`）、[调试器](dbg.md)（可选） |
+| 头文件 | `<mrX/modules/xvm/mr_xvm.h>`（自动引入 `mr_xvm_isa.h`，开启对应功能时引入 `mr_xvm_mmio.h` 与 `mr_xvm_debug.h`）      |
+| 依赖   | [对象系统](../../kernel/object.md)、[内存分配](../../libc/malloc.md)（仅 `mr_xvm_create`）、[调试器](debug.md)（可选） |
 | 测试   | `test/modules/xvm/xvm.c`                                                                                             |
 | 工具链 | [xvm-isa-riscv32](https://gitee.com/MacRsh/xvm-isa-riscv32)（RISC-V32 客户机固件模板与配套 GCC 工具链）              |
 
@@ -18,6 +18,8 @@
 |-----------------------------------------|------|--------|------------------------------------------------------------------------------|
 | `MR_USE_MODULE_XVM`                     | bool | n      | 启用 XVM 核心                                                                |
 | `MR_CFG_XVM_SYSCALL_PARAM_NUM`          | int  | 7      | 系统调用事件的参数指针槽数，范围 1~64                                        |
+| `MR_USE_MODULE_XVM_MMIO`                | bool | n      | 启用可扩展 MMIO 外设区域映射接口                                             |
+| `MR_CFG_XVM_MMIO_NUM`                   | int  | 8      | 单个虚拟机实例最多注册的 MMIO 区域数，范围 1~64                              |
 | `MR_USE_MODULE_XVM_RISCV32`             | bool | n      | 启用 RISCV32（RV32IM）ISA 后端，注册名为 `"riscv32"`                         |
 | `MR_USE_MODULE_XVM_RISCV32_C`           | bool | n      | 启用 RV32C 压缩指令扩展（16/32 位混合取指）                                  |
 | `MR_USE_MODULE_XVM_RISCV32_LOOP_ACCEL`  | bool | y      | 启用 RISCV32 紧循环预解码加速（模板识别、通用热循环预解码与静态叶函数内联）  |
@@ -90,7 +92,7 @@ void run_guest(void) {
   `A0`。
 - **异常与中断**：RISCV32 对多数取指/执行异常先尝试进入客户机 `mtvec`
   trap，无有效向量时上报 `MR_XVM_EXCEPT`（`BREAK` 直接上报不进
-  trap）。启用 [调试器](dbg.md) probe 后，所有 `MR_XVM_EXCEPT` 都会被调试层拦截并改写为
+  trap）。启用 [调试器](debug.md) probe 后，所有 `MR_XVM_EXCEPT` 都会被调试层拦截并改写为
   `MR_XVM_NONE`。`MR_XVM_EXCEPT_NR_DIV0` 预留给除零陷入的 ISA（RISCV32 除零不触发异常）。
 
 ### 内存布局与安全性边界
@@ -103,27 +105,27 @@ void run_guest(void) {
   遇到跨区边界时会截断到当前映射区末尾，调用方需按返回字节数分段推进。
 - **安全定位**：XVM 限制客户机只能访问显式映射区域，但当前实现未声明为面向恶意代码的安全沙箱，不可仅凭此层假定任意不可信输入均具备强隔离边界。
 
-### 异步处理 Syscall（与 RPC 协同）
+### 异步处理 Syscall（与 Xrpc 协同）
 
-当 XVM 与 [RPC](../rpc/rpc.md) 运行在不同工作线程或 workqueue 中时，可通过外部
-RPC session 异步处理需要等待响应的系统调用：
+当 XVM 与 [Xrpc](../xrpc/xrpc.md) 运行在不同工作线程或 workqueue 中时，可通过外部
+Xrpc session 异步处理需要等待响应的系统调用：
 
 ```mermaid
 sequenceDiagram
     participant Guest as 客户机
     participant XVM as XVM 线程/Work
-    participant RPC as RPC 线程/Work
+    participant Xrpc as Xrpc 线程/Work
     Guest ->> XVM: ECALL (XVM 自动 PAUSED)
     Note over XVM: 初始化外部 session，拷贝请求，登记等待上下文
-    XVM ->> RPC: mr_rpc_submit (先于等待建立同步状态)
-    RPC ->> RPC: mr_rpc_execute 处理请求
-    RPC -->> XVM: complete 回调发布结果并唤醒
+    XVM ->> Xrpc: mr_xrpc_submit (先于等待建立同步状态)
+    Xrpc ->> Xrpc: mr_xrpc_execute 处理请求
+    Xrpc -->> XVM: complete 回调发布结果并唤醒
     Note over XVM: 写回响应至客户机 RAM 及 *syscall.ret
-    XVM ->> XVM: mr_rpc_session_consume (触发 release 回收)
+    XVM ->> XVM: mr_xrpc_session_consume (触发 release 回收)
     XVM ->> Guest: mr_xvm_resume 继续执行
 ```
 
-- **时序契约**：`mr_rpc_submit()` 返回前 `complete` 可能已经触发，须先保存上下文与等待状态再提交；禁止在
+- **时序契约**：`mr_xrpc_submit()` 返回前 `complete` 可能已经触发，须先保存上下文与等待状态再提交；禁止在
   XVM work 内阻塞等待，应在收到通知后重新调度写回与 `mr_xvm_resume()`；
   `event.syscall` 内的指针在本次调用结束前不可重载镜像或删除 XVM。
 
@@ -138,20 +140,40 @@ sequenceDiagram
 
 ## API 速查
 
-| 分组        | API                                           | 说明                                                       |
-|-------------|-----------------------------------------------|------------------------------------------------------------|
-| 生命周期    | `mr_xvm_init(xvm, isa_name, data, data_size)` | 初始化静态虚拟机并绑定 ISA（找不到 ISA 返回 `-MR_ENOENT`） |
-| 生命周期    | `mr_xvm_create(isa_name, data_size)`          | 在堆上一次性分配对象与 RAM                                 |
-| 生命周期    | `mr_xvm_del(xvm)`                             | 置 `DYING` 标记并归还初始引用                              |
-| 生命周期    | `mr_xvm_get(xvm)` / `mr_xvm_put(xvm)`         | 增加 / 释放对象引用计数                                    |
-| 执行控制    | `mr_xvm_load(xvm, image, image_size, entry)`  | 清零 RAM、复位 ISA、清空断点并置 `RUNNING`                 |
-| 执行控制    | `mr_xvm_execute(xvm, event, step)`            | 执行最多 `step` 预算，返回停机类型并填充 `event`           |
-| 执行控制    | `mr_xvm_pause(xvm)` / `mr_xvm_resume(xvm)`    | `RUNNING` → `PAUSED` / `PAUSED` 或 `EXCEPT` → `RUNNING`    |
-| 执行控制    | `mr_xvm_status(xvm)`                          | 原子读取当前虚拟机状态                                     |
-| 执行控制    | `mr_xvm_interrupt(xvm, irq, active)`          | 断言或撤销外部中断（RISCV32 支持 `irq` 0~31）              |
-| 寄存器/内存 | `mr_xvm_reg_load(xvm, nr, val)` / `reg_store` | 读写寄存器（RISCV32：0~31 为 `x0~x31`，32 为 `PC`）        |
-| 寄存器/内存 | `mr_xvm_datamem_load` / `store` / `map`       | 按客户机地址读写或直接映射宿主指针                         |
-| 宏          | `MR_XVM_DATAMEM(xvm)` / `MR_XVM_BIN(xvm)`     | 获取数据内存或镜像描述符指针                               |
+| 分组        | API                                                                   | 说明                                                            |
+|-------------|-----------------------------------------------------------------------|-----------------------------------------------------------------|
+| 生命周期    | `mr_xvm_init(xvm, isa_name, data, data_size)`                         | 初始化静态虚拟机并绑定 ISA（找不到 ISA 返回 `-MR_ENOENT`）      |
+| 生命周期    | `mr_xvm_create(isa_name, data_size)`                                  | 在堆上一次性分配对象与 RAM                                      |
+| 生命周期    | `mr_xvm_del(xvm)`                                                     | 置 `DYING` 标记并归还初始引用                                   |
+| 生命周期    | `mr_xvm_get(xvm)` / `mr_xvm_put(xvm)`                                 | 增加 / 释放对象引用计数                                         |
+| 执行控制    | `mr_xvm_load(xvm, image, image_size, entry)`                          | 清零 RAM、复位 ISA、清空断点并置 `RUNNING`                      |
+| 执行控制    | `mr_xvm_execute(xvm, event, step)`                                    | 执行最多 `step` 预算，返回停机类型并填充 `event`                |
+| 执行控制    | `mr_xvm_pause(xvm)` / `mr_xvm_resume(xvm)`                            | `RUNNING` → `PAUSED` / `PAUSED` 或 `EXCEPT` → `RUNNING`         |
+| 执行控制    | `mr_xvm_status(xvm)`                                                  | 原子读取当前虚拟机状态                                          |
+| 执行控制    | `mr_xvm_interrupt(xvm, irq, active)`                                  | 断言或撤销外部中断（RISCV32 支持 `irq` 0~31）                   |
+| 寄存器/内存 | `mr_xvm_reg_load(xvm, nr, val)` / `mr_xvm_reg_store`                  | 读写寄存器（RISCV32：0~31 为 `x0~x31`，32 为 `PC`）             |
+| 寄存器/内存 | `mr_xvm_datamem_load` / `mr_xvm_datamem_store` / `mr_xvm_datamem_map` | 按客户机地址读写或直接映射宿主指针                              |
+| MMIO        | `mr_xvm_mmio_register` / `mr_xvm_mmio_unregister`                     | 注册/注销客户机 MMIO 区域（绑定 `mr_xvm_mmio_ops_t`）           |
+| MMIO        | `mr_xvm_mmio_load` / `mr_xvm_mmio_store`                              | 按客户机 MMIO 地址读写外设寄存器（需 `MR_USE_MODULE_XVM_MMIO`） |
+| ISA 管理    | `mr_xvm_isa_init(isa, name, ops, target)` / `mr_xvm_isa_del(isa)`     | 初始化或删除静态 ISA 描述对象（静态构造可用 `MR_XVM_ISA_INIT`） |
+| ISA 管理    | `mr_xvm_isa_register(isa)` / `mr_xvm_isa_unregister(isa)`             | 注册或注销 ISA 后端                                             |
+| ISA 管理    | `mr_xvm_isa_find(name)` / `mr_xvm_isa_target(isa)`                    | 按名称查找 ISA（返回带引用的对象）或读取目标描述                |
+| ISA 管理    | `mr_xvm_isa_get(isa)` / `mr_xvm_isa_put(isa)`                         | 增减 ISA 对象引用计数                                           |
+| 宏          | `MR_XVM_DATAMEM(xvm)` / `MR_XVM_BIN(xvm)`                             | 获取数据内存或镜像描述符指针                                    |
+
+## 上游 RV32 指令测试
+
+Windows CI 用同一批上游 `rv32ui`、`rv32um` 和 `rv32uc` 用例分别验证纯解释执行、共享循环缓存和私有循环缓存。每个上游用例注册为 `xvm_riscv_tests` 套件中的独立测试，失败时输出客户机 PC 和上游子用例编号 `TESTNUM`。
+
+在已安装 MinGW-w64 GCC、`riscv64-unknown-elf-gcc` / `objcopy` 和 `scripts/requirements.txt` 中 Python 依赖的终端中，可以单独运行该套件：
+
+```sh
+git clone https://github.com/riscv-software-src/riscv-tests.git build/upstream/riscv-tests
+git -C build/upstream/riscv-tests checkout 9117a35d5a906a1380d50d4d6b87be5e6d29be82
+python ci/run.py --skip-scripts --target win64 --config ci/win/configs/xvm_ctf.config --riscv-tests build/upstream/riscv-tests --riscv-tests-loop private --suite xvm_riscv_tests --coverage
+```
+
+`--riscv-tests-loop` 也可设为 `shared` 或 `off`；对比报告时使用不同的 `--build-dir`。适配层用 XVM syscall 接收结果，并将 `rv32uc` 的可写数据移到客户机 RAM，保留跨页取指位置。`fence_i` 依赖从可写内存执行自修改代码，`ma_data` 依赖非对齐数据访存成功；这两个用例会明确报告跳过。
 
 ## 内部实现
 

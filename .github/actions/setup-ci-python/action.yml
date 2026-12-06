@@ -1,0 +1,25 @@
+name: Setup mrX CI Python
+description: Install constrained mrX Python dependencies and an optional coverage tool
+inputs:
+  coverage-tool:
+    description: Additional package to install (coverage or gcovr)
+    default: ''
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+      with:
+        # CPython no longer ships Windows binaries for the 3.12 security releases.
+        python-version: ${{ runner.os == 'Windows' && '3.12.10' || '3.12.16' }}
+        cache: pip
+        cache-dependency-path: |
+          scripts/requirements.txt
+          ci/constraints.txt
+
+    - name: Install Python dependencies
+      shell: bash
+      env:
+        COVERAGE_TOOL: ${{ inputs.coverage-tool }}
+      run: |
+        python -m pip install --only-binary=:all: -c ci/constraints.txt \
+          -r scripts/requirements.txt ${COVERAGE_TOOL:+"$COVERAGE_TOOL"}

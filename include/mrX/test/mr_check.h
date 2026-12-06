@@ -31,13 +31,13 @@ extern "C" {
 /* Test printf macro definition */
 #define __MR_TEST_PRINTF(_desc, _a_str, _a, _b_str, _b, _fmt)                  \
     do {                                                                       \
-        mr_printf("%s:%d\r\n", __FILE__, __LINE__);                            \
+        mr_printf("%s:%d\n", __FILE__, __LINE__);                            \
         mr_printf("Expectation failed: %s\n", _desc);                          \
         mr_printf("  %s = "_fmt                                                \
-                  "\r\n",                                                      \
+                  "\n",                                                      \
                   (_a_str), (_a));                                             \
         mr_printf("  %s = "_fmt                                                \
-                  "\r\n",                                                      \
+                  "\n",                                                      \
                   (_b_str), (_b));                                             \
     } while (0)
 

@@ -8,7 +8,7 @@
 | 功能宏 | 无（始终编译）                                             |
 | 头文件 | `<mrX/kernel/mr_hashmap.h>`                                |
 | 依赖   | [内核基础工具（Foundation）](foundation.md)（`mr_list.h`） |
-| 测试   | `test/kernel/hashmap.c`、`test/kernel/hashmap_deep.c`      |
+| 测试   | `test/kernel/hashmap.c`                                    |
 
 ## 快速上手
 

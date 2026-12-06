@@ -23,9 +23,9 @@ sort = true
 comment = "Driver"
 
 [[section]]
-name = "rpc"
-input = "mr_rpc.*"
+name = "xrpc"
+input = "mr_xrpc.*"
 output = ".text"
 keep = true
 sort = true
-comment = "Rpc"
+comment = "xrpc"

@@ -8,7 +8,7 @@
 | 功能宏 | 无（始终编译）                                                 |
 | 头文件 | `<mrX/kernel/mr_hook.h>`                                       |
 | 依赖   | [内核基础工具（Foundation）](foundation.md)（`mr_spinlock.h`） |
-| 测试   | `test/kernel/hook.c`、`test/kernel/hook_deep.c`                |
+| 测试   | `test/kernel/hook.c`                                          |
 
 ## 快速上手
 

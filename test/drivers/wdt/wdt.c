@@ -75,18 +75,11 @@ static const mr_wdt_ops_t wdt_ops = {
     .event_control = wdt_event_control,
 };
 
-static mr_driver_t *wdt_create(const mr_wdt_ops_t *ops) {
-    mr_wdt_data_t *data = mr_malloc(sizeof(*data));
-
-    if (data == MR_NULL) {
-        return MR_NULL;
-    }
-    return mr_wdt_create(data, MR_NULL, (mr_wdt_ops_t *)ops);
-}
-
 static void wdt_waiter_entry(mr_waiter_t *waiter, void *param,
                              mr_wait_event_t event, const void *data) {
-    int *count = (int *)param;
+    int *count;
+
+    count = (int *)param;
 
     MR_IGNORE(waiter);
     MR_IGNORE(event);
@@ -94,16 +87,33 @@ static void wdt_waiter_entry(mr_waiter_t *waiter, void *param,
     (*count)++;
 }
 
+static mr_driver_t *wdt_create(const mr_wdt_ops_t *ops) {
+    mr_wdt_data_t *data;
+
+    data = mr_malloc(sizeof(*data));
+
+    if (data == MR_NULL) {
+        return MR_NULL;
+    }
+    return mr_wdt_create(data, MR_NULL, (mr_wdt_ops_t *)ops);
+}
+
 MR_TEST(wdt, configuration_and_state_transitions) {
+    mr_wdt_config_t config;
+    mr_wdt_config_t saved;
     mr_driver_t *drv;
-    mr_wdt_config_t config = {
+    mr_bool_t busy;
+
+    /* Init test data */
+    config = (mr_wdt_config_t){
         .feed_min = 10U,
         .feed_max = 1000U,
         .pretimeout = 900U,
     };
-    mr_wdt_config_t saved = {0};
-    mr_bool_t busy = MR_FALSE;
+    saved = (mr_wdt_config_t){0};
+    busy = MR_FALSE;
 
+    /* Create WDT */
     wdt_busy = MR_FALSE;
     wdt_start_count = 0;
     wdt_stop_count = 0;
@@ -111,6 +121,8 @@ MR_TEST(wdt, configuration_and_state_transitions) {
     drv = wdt_create(&wdt_ops);
     MR_TEST_ASSERT_NE_PTR(drv, MR_NULL);
     MR_TEST_ASSERT_EQ_INT(mr_driver_setup(drv), 0);
+
+    /* Configure watchdog */
     MR_TEST_ASSERT_EQ_INT(mr_wdt_configure(drv, &config), 0);
     MR_TEST_ASSERT_EQ_INT(mr_wdt_configuration(drv, &saved), 0);
     MR_TEST_ASSERT_EQ_UINT(saved.feed_max, 1000U);
@@ -120,6 +132,8 @@ MR_TEST(wdt, configuration_and_state_transitions) {
     MR_TEST_ASSERT_EQ_INT(mr_wdt_start(drv), 0);
     MR_TEST_EXPECT_EQ_INT(mr_wdt_is_busy(drv, &busy), 0);
     MR_TEST_EXPECT_EQ_INT(busy, MR_TRUE);
+
+    /* Start watchdog */
     MR_TEST_ASSERT_EQ_INT(mr_wdt_start(drv), -MR_EBUSY);
     MR_TEST_ASSERT_EQ_INT(mr_wdt_configure(drv, &config), -MR_EBUSY);
     MR_TEST_ASSERT_EQ_INT(mr_wdt_feed(drv), 0);
@@ -131,10 +145,15 @@ MR_TEST(wdt, configuration_and_state_transitions) {
 }
 
 MR_TEST(wdt, static_reference) {
-    mr_wdt_ops_t ops = wdt_ops;
-    mr_wdt_data_t data = {0};
+    mr_wdt_data_t data;
+    mr_wdt_ops_t ops;
     mr_driver_t drv;
 
+    /* Prepare test data */
+    ops = wdt_ops;
+    data = (mr_wdt_data_t){0};
+
+    /* Init WDT */
     MR_TEST_ASSERT_EQ_INT(mr_wdt_init(&drv, &data, MR_NULL, &ops), 0);
     MR_TEST_ASSERT_EQ_INT(mr_driver_setup(&drv), 0);
     MR_TEST_ASSERT_EQ_PTR(mr_wdt_get(&drv), &drv);
@@ -144,11 +163,16 @@ MR_TEST(wdt, static_reference) {
 }
 
 MR_TEST(wdt, optional_stop_and_event_paths) {
-    mr_driver_t *drv;
-    mr_wdt_ops_t optional_ops = wdt_ops;
+    mr_wdt_ops_t optional_ops;
     mr_waiter_t waiter;
-    int event_count = 0;
+    mr_driver_t *drv;
+    int event_count;
 
+    /* Prepare test data */
+    optional_ops = wdt_ops;
+    event_count = 0;
+
+    /* Create WDT */
     wdt_busy = MR_FALSE;
     drv = wdt_create(&wdt_ops);
     MR_TEST_ASSERT_NE_PTR(drv, MR_NULL);
@@ -157,6 +181,8 @@ MR_TEST(wdt, optional_stop_and_event_paths) {
     optional_ops.stop = MR_NULL;
     optional_ops.event_control = MR_NULL;
     drv->ops = (mr_ptr_t)&optional_ops;
+
+    /* Stop watchdog */
     MR_TEST_ASSERT_EQ_INT(mr_wdt_stop(drv), -MR_ENOSYS);
     MR_TEST_ASSERT_EQ_INT(mr_wdt_event_enable(drv, MR_WDT_WAIT_PRETIMEOUT),
                           -MR_ENOSYS);
@@ -173,7 +199,8 @@ MR_TEST(wdt, optional_stop_and_event_paths) {
     MR_TEST_ASSERT_EQ_INT(mr_wdt_event_raise(drv, MR_WDT_WAIT_PRETIMEOUT), 0);
     MR_TEST_ASSERT_EQ_INT(event_count, 1);
     MR_TEST_ASSERT_EQ_INT(mr_waiter_del(&waiter), 0);
+
+    /* Delete watchdog */
     mr_wdt_del(drv);
 }
-
 #endif /* defined(MR_USE_TEST) && defined(MR_USE_DRIVER_WDT) */

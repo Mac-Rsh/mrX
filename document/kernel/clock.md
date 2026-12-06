@@ -8,7 +8,7 @@
 | 功能宏 | `MR_USE_CLOCK_HIRES`（仅门控高分辨率扩展，默认开启；核心时钟始终编译） |
 | 头文件 | `<mrX/kernel/mr_clock.h>`                                              |
 | 依赖   | [钩子（Hook）](hook.md)                                                |
-| 测试   | `test/kernel/clock.c`、`test/kernel/clock_deep.c`                      |
+| 测试   | `test/kernel/clock.c`                                                 |
 
 ## 配置
 
@@ -20,6 +20,7 @@
 | `MR_CFG_CLOCK_HOOK_SIZE`       | int  | 2       | 时钟钩子表容量（范围 2~128，小于 2 编译报错）        |
 | `MR_CFG_TICK_PER_SECOND`       | int  | 1000    | 系统节拍频率（Hz）                                   |
 | `MR_USE_CLOCK_HIRES`           | bool | y       | 启用高分辨率时钟扩展                                 |
+| `MR_USE_CLOCK_TRACE`           | bool | n       | 启用时钟内核跟踪事件（依赖 `MR_USE_TRACE`）          |
 | `MR_CFG_HIRES_TICK_PER_SECOND` | int  | 1000000 | 高分辨率 tick 频率（Hz，上限 1000000，超出编译报错） |
 
 ## 快速上手
@@ -54,8 +55,10 @@ void clock_demo(void) {
 - **tickless 汇总**：每个钩子返回“距下次需要被调度的剩余 tick 数”（`0` 和
   `MR_TICK_MAX` 均不参与最小值竞争），`mr_clock_tickless()`
   会重新执行整条钩子链并返回最小正值；若无有效返回值则返回 `MR_TICK_MAX`。
-- **并发与可重入**：`mr_clock_tick()` 与 `mr_clock_uptime()` 无锁且可在任意上下文调用。
-  `mr_hook_add()` 仅保护注册过程，遍历钩子链时不持锁，建议在初始化阶段完成注册；若
+- **并发与可重入**：`mr_clock_increase()`、`mr_clock_tick()` 与
+  `mr_clock_uptime()` 均通过平台 IRQ
+  临界区（`mr_port_irq_disable()` / `mr_port_irq_enable()`）保护计数更新与快照读取，可在任意上下文调用。
+  `mr_clock_hook_add()` 仅保护注册过程，遍历钩子链时不持锁，建议在初始化阶段完成注册；若
   `mr_clock_tickless()` 与 `mr_clock_increase()` 并发调用，钩子函数需自行保证可重入。
 - **高分辨率时间与时区**：`mr_clock_hires_tick()` 的零点基准由平台移植层决定。
   `mr_hires_tick2timestamp()` 固定将输入解释为自 `1970-01-01 00:00:00 UTC`
@@ -97,14 +100,15 @@ void clock_demo(void) {
 
 ```text
 mr_clock_increase(tick)
-  ├─ __clock_gen++ (奇数: 写进行中)
+  ├─ mr_port_irq_disable()
   ├─ __clock_tick += tick (若回绕则 __clock_uptime++)
-  ├─ __clock_gen++ (偶数: 写完成)
+  ├─ mr_port_irq_enable(mask)
   └─ clock_hook() 遍历 __clock_hook 汇总最小正返回值
 ```
 
-- **无锁一致性快照**：`mr_clock_uptime()` 采用 seqlock 机制，通过原子代数计数器
-  `__clock_gen` 确保读取到的高位回绕次数 `__clock_uptime` 与低位 `__clock_tick`
-  属于同一时刻，避免 32 位回绕边界读出撕裂值。
+- **临界区一致性快照**：`mr_clock_uptime()` 在 `mr_port_irq_disable()`
+  关中断临界区内同时读取
+  高位回绕次数 `__clock_uptime` 与低位 `__clock_tick`，保证两者属于同一时刻，避免
+  32 位回绕边界读出撕裂值。
 - **防溢出缩放**：`clock_scale_floor()` 在换算毫秒和微秒时先拆分商与余数再分别乘除，避免
   `tick * scale` 溢出 `uint64_t`，超出范围时饱和返回 `MR_UINT64_MAX`。

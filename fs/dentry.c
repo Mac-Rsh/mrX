@@ -141,8 +141,7 @@ static mr_err_t dentry_name_alloc(mr_dentry_t *dentry, const char *name,
     }
 
     /* Copy and hash name using the given ops (NULL = default djb2) */
-    mr_strncpy(s, name, len);
-    s[len] = '\0';
+    mr_memcpy(s, name, len + 1U);
     dentry_name_hash(&dentry->name, s, ops, &lword);
     return 0;
 }

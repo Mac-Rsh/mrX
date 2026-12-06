@@ -1,0 +1,21 @@
+/dts-v1/;
+/ {
+    gpio-a {
+        compatible = "st,stm32-gpio";
+        st,gpiox = GPIOA;
+        st,clken = board_gpioa_clock_enable;
+        st,irq-handler-0 = EXTI0_IRQHandler;
+    };
+    dma-1 {
+        compatible = "st,stm32-dma";
+        st,dmax = DMA1;
+        st,clken = board_dma1_clock_enable;
+        st,requests = <0>, <0>, <0>, <0>, <0>, <0>, <0>;
+        st,irqn-0 = DMA1_Channel1_IRQn;
+        st,irq-handler-0 = DMA1_Channel1_IRQHandler;
+    };
+    watchdog {
+        compatible = "st,stm32-wdt";
+        st,iwdgx = IWDG;
+    };
+};

@@ -8,7 +8,7 @@
 | 功能宏 | 无，始终编译                                    |
 | 头文件 | `<mrX/kernel/mr_slab.h>`                        |
 | 依赖   | 无（内部使用 `mr_atomic` 与 `mr_ffs64`）        |
-| 测试   | `test/kernel/slab.c`、`test/kernel/slab_deep.c` |
+| 测试   | `test/kernel/slab.c`                          |
 
 ## 快速上手
 

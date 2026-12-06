@@ -25,7 +25,7 @@ python ./scripts/cli.py kconfig
 支持三种工作模式：
 
 - **Stdio 模式（默认，`MR_SIM_UART_MODE_STDIO`）**：`write` 输出到 `stdout` 并立即刷新，后台线程非阻塞读取 `stdin` 到接收环形缓冲并上报 `MR_UART_WAIT_RX_READY`。
-- **TCP 监听模式（`MR_SIM_UART_MODE_TCP`）**：自动监听 `host:port`（默认 `127.0.0.1`），接受主机端工具（如 RPC 客户端、调试终端等）直连，断线后自动接受下一次重连；`port = 0` 时由系统分配临时端口，可通过 `mr_sim_uart_tcp_port()` 查询。
+- **TCP 监听模式（`MR_SIM_UART_MODE_TCP`）**：自动监听 `host:port`（默认 `127.0.0.1`），接受主机端工具（如 Xrpc 客户端、调试终端等）直连，断线后自动接受下一次重连；`port = 0` 时由系统分配临时端口，可通过 `mr_sim_uart_tcp_port()` 查询。
 - **内存缓冲模式（`MR_SIM_UART_MODE_MEM`）**：纯内存收发环形缓冲，配合 `mr_sim_uart_rx_push()` / `mr_sim_uart_tx_pop()` 在单元测试中无阻塞验证协议栈。
 
 TX stream 完整写入后才上报完成。内存模式下，请求超过发送环形缓冲容量时返回
@@ -46,7 +46,7 @@ HardTree 属性（均可选）：
 使用宿主文件持久化模拟 NOR Flash：
 
 - **真实擦写规则**：新建或扩容文件自动以 `erased_byte`（默认 `0xFF`）填充；`erase` 强制 `erase_size` 对齐；`program` 强制 `program_size` 对齐且不隐式擦除——`0xFF` 擦除态下只允许 `1 -> 0` 位翻转，`strict = MR_TRUE` 时非法 `0 -> 1` 编程返回 `-MR_EIO`。
-- **掉电注入（Boot 测试）**：调用 `mr_sim_flash_power_loss_arm(drv, op_countdown, partial_bytes, cb, user_data)` 可在第 N 次写/擦除时仅落盘前 `partial_bytes` 字节后触发掉电，支持注册回调（如在回调中 `longjmp` 模拟瞬间复位）或返回 `-MR_EIO`。
+- **掉电注入（Xboot 测试）**：调用 `mr_sim_flash_power_loss_arm(drv, op_countdown, partial_bytes, cb, user_data)` 可在第 N 次写/擦除时仅落盘前 `partial_bytes` 字节后触发掉电，支持注册回调（如在回调中 `longjmp` 模拟瞬间复位）或返回 `-MR_EIO`。
 
 HardTree 属性（均可选）：`win,path`（默认 `"win_flash.bin"`）、`win,size`（默认 256 KiB）、`win,erase_size`（默认 4096）、`win,program_size`（默认 4）、`win,page_size`（默认 256）、`win,erased_byte`（默认 `0xFF`）、`win,strict`（默认 `MR_TRUE`）。
 

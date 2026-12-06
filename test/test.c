@@ -24,36 +24,41 @@ static void end(volatile mr_uint32_t *__test_status) {
 __MR_TEST_EXPORT(sys, end, end, "1.end");
 
 static mr_bool_t testcase_run(const mr_testcase_t *cs) {
-    volatile mr_uint32_t status = __MR_TEST_MAGIC_PASS;
+    volatile mr_uint32_t status;
+
+    /* Init test status */
+    status = __MR_TEST_MAGIC_PASS;
 
     /* Check parameter */
     MR_ASSERT(cs->entry != MR_NULL);
 
     /* Test case begin */
-    mr_printf("[ RUN      ] %s.%s\r\n", cs->suite, cs->name);
+    mr_printf("[ RUN      ] %s.%s\n", cs->suite, cs->name);
 
     /* Call test entry */
     cs->entry(&status);
 
     /* Test case end */
     if (status == __MR_TEST_MAGIC_PASS) {
-        mr_printf("[       " MR_COLOR(MR_COLOR_GREEN, "OK") " ] %s.%s\r\n",
+        mr_printf("[       " MR_COLOR(MR_COLOR_GREEN, "OK") " ] %s.%s\n",
                   cs->suite, cs->name);
         return MR_TRUE;
     } else {
-        mr_printf("[  " MR_COLOR(MR_COLOR_RED, "FAILED") "  ] %s.%s\r\n",
+        mr_printf("[  " MR_COLOR(MR_COLOR_RED, "FAILED") "  ] %s.%s\n",
                   cs->suite, cs->name);
         return MR_FALSE;
     }
 }
 
 mr_bool_t mr_testcase_run(const char *suite, const char *name) {
-    mr_uintptr_t start = (mr_uintptr_t)&__mr_testcase_sys_start;
-    mr_uintptr_t end = (mr_uintptr_t)&__mr_testcase_sys_end;
     const mr_testcase_t *cs;
+    mr_uintptr_t start;
     mr_uintptr_t addr;
+    mr_uintptr_t end;
 
     /* Check link address */
+    start = (mr_uintptr_t)&__mr_testcase_sys_start;
+    end = (mr_uintptr_t)&__mr_testcase_sys_end;
     MR_ASSERT(start < end);
 
     /* Each test cases */
@@ -73,23 +78,25 @@ mr_bool_t mr_testcase_run(const char *suite, const char *name) {
     }
 
     /* Report a missing testcase */
-    mr_printf("[ NOT FOUND ] %s.%s\r\n", suite, name);
+    mr_printf("[ NOT FOUND ] %s.%s\n", suite, name);
     return MR_FALSE;
 }
 
 mr_bool_t mr_testsuite_run(const char *suite) {
-    mr_uintptr_t start = (mr_uintptr_t)&__mr_testcase_sys_start;
-    mr_uintptr_t end = (mr_uintptr_t)&__mr_testcase_sys_end;
     const mr_testcase_t *cs;
+    mr_uintptr_t start;
     mr_uintptr_t addr;
+    mr_uintptr_t end;
     int pass, fail;
     mr_bool_t ret;
 
     /* Check link address */
+    start = (mr_uintptr_t)&__mr_testcase_sys_start;
+    end = (mr_uintptr_t)&__mr_testcase_sys_end;
     MR_ASSERT(start < end);
 
     /* Test begin */
-    mr_printf("[==========] Running '%s' suite\r\n", suite);
+    mr_printf("[==========] Running '%s' suite\n", suite);
 
     /* Each test cases */
     for (pass = fail = 0, addr = start + sizeof(*cs); addr < end;
@@ -110,30 +117,32 @@ mr_bool_t mr_testsuite_run(const char *suite) {
     }
 
     /* Test summary */
-    mr_printf("[==========]\r\n");
-    mr_printf("[  PASSED  ] %d tests\r\n", pass);
-    mr_printf("[  FAILED  ] %d tests\r\n", fail);
+    mr_printf("[==========]\n");
+    mr_printf("[  PASSED  ] %d tests\n", pass);
+    mr_printf("[  FAILED  ] %d tests\n", fail);
 
     if ((pass + fail) == 0) {
-        mr_printf("[ NOT FOUND ] %s\r\n", suite);
+        mr_printf("[ NOT FOUND ] %s\n", suite);
         return MR_FALSE;
     }
     return (fail == 0) ? MR_TRUE : MR_FALSE;
 }
 
 mr_bool_t mr_test_run(void) {
-    mr_uintptr_t start = (mr_uintptr_t)&__mr_testcase_sys_start;
-    mr_uintptr_t end = (mr_uintptr_t)&__mr_testcase_sys_end;
     const mr_testcase_t *cs;
+    mr_uintptr_t start;
     mr_uintptr_t addr;
+    mr_uintptr_t end;
     int pass, fail;
     mr_bool_t ret;
 
     /* Check link address */
+    start = (mr_uintptr_t)&__mr_testcase_sys_start;
+    end = (mr_uintptr_t)&__mr_testcase_sys_end;
     MR_ASSERT(start < end);
 
     /* Test begin */
-    mr_printf("[==========] Running 'all' tests\r\n");
+    mr_printf("[==========] Running 'all' tests\n");
 
     /* Each test cases */
     for (pass = fail = 0, addr = start + sizeof(*cs); addr < end;
@@ -149,11 +158,15 @@ mr_bool_t mr_test_run(void) {
     }
 
     /* Test summary */
-    mr_printf("[==========]\r\n");
-    mr_printf("[  PASSED  ] %d tests\r\n", pass);
-    mr_printf("[  FAILED  ] %d tests\r\n", fail);
+    mr_printf("[==========]\n");
+    mr_printf("[  PASSED  ] %d tests\n", pass);
+    mr_printf("[  FAILED  ] %d tests\n", fail);
 
-    /* Return result */
+    /* Reject an empty test registry. */
+    if ((pass + fail) == 0) {
+        mr_printf("[ NOT FOUND ] No test cases\n");
+        return MR_FALSE;
+    }
     return (fail == 0) ? MR_TRUE : MR_FALSE;
 }
 #endif /* defined(MR_USE_TEST) */

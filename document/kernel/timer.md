@@ -8,13 +8,14 @@ tick 数。
 | 功能宏 | `MR_USE_TIMER`（`MR_USE_WORK` 会自动选中）        |
 | 头文件 | `<mrX/kernel/mr_timer.h>`                         |
 | 依赖   | [对象系统](object.md)、[时钟](clock.md)           |
-| 测试   | `test/kernel/timer.c`、`test/kernel/timer_deep.c` |
+| 测试   | `test/kernel/timer.c`                            |
 
 ## 配置
 
 | 配置项                   | 类型 | 默认值 | 说明                                                   |
 |--------------------------|------|--------|--------------------------------------------------------|
 | `MR_USE_TIMER`           | bool | y      | 启用软定时器模块                                       |
+| `MR_USE_TIMER_TRACE`     | bool | n      | 启用软定时器内核跟踪事件（依赖 `MR_USE_TRACE`）        |
 | `MR_CFG_TICK_PER_SECOND` | int  | 1000   | 系统 tick 频率（Hz），决定定时最小粒度（时钟模块配置） |
 
 ## 快速上手
@@ -44,8 +45,9 @@ void timer_demo(void) {
   中断）。回调应保持短小且严禁阻塞；耗时或需睡眠的逻辑应投递到 [工作队列](work.md)。
 - **单次与周期模式**：`tick` 参数按位或 `MR_TIMER_PERIODIC`（bit
   31）为周期模式，否则为单次模式。去掉标志位后的有效 tick 数必须大于 0（否则触发
-  `MR_ASSERT`）。周期定时器在回调返回后以 **当前 `mr_clock_tick()`**
-  为基准重新插入，因此回调耗时会导致相位顺延。
+  `MR_ASSERT`）。周期定时器在回调返回后以 `timer->ttick + period`
+  为下一拍目标时间重新插入以保持固定相位；仅当下一拍已落后于本轮检查入口的 `tick`
+  （发生超期）时，才重锚定为 `tick + period`。
 - **回调内自操作**：回调执行期间，定时器被临时移出全局计时链表，因此回调内可安全调用
   `mr_timer_start()`（自重启）、`mr_timer_stop()`、`mr_timer_tick_set()` 或
   `mr_timer_del()`（自销毁）。若回调已对自身执行上述操作，框架不会再为其自动重装。

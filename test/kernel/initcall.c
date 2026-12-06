@@ -3,7 +3,7 @@
  *
  * @license SPDX-License-Identifier: Apache-2.0
  *
- * @date 2026-09-05        MacRsh        First version
+ * @date 2024-09-06        MacRsh        First version
  */
 
 #include <mrX/test/mr_test.h>
@@ -37,27 +37,31 @@ static void initcall_test_user_high(void) {
 MR_INIT_EXPORT(initcall_test_user_high, MR_INIT_LEVEL_USER("1"));
 
 MR_TEST(initcall, kernel_level_ran) {
+    /* Check kernel initcalls */
     MR_TEST_ASSERT_EQ_INT(initcall_kernel_ran, 1);
 }
 
 MR_TEST(initcall, user_level_ran) {
+    /* Check user initcalls */
     MR_TEST_ASSERT_EQ_INT(initcall_user_ran, 1);
 }
 
 MR_TEST(initcall, level_order) {
+    /* Check initcall order */
     MR_TEST_ASSERT_EQ_INT(initcall_kernel_before_user, 1);
     MR_TEST_ASSERT_EQ_INT(initcall_low_before_high, 1);
 }
 
 MR_TEST(initcall, kernel_init_idempotent) {
+    /* Run kernel initcalls */
     mr_kernel_init();
     MR_TEST_ASSERT_EQ_INT(initcall_kernel_ran, 1);
 }
 
 MR_TEST(initcall, user_init_idempotent) {
+    /* Run user initcalls */
     mr_user_init();
     MR_TEST_ASSERT_EQ_INT(initcall_user_ran, 1);
     MR_TEST_ASSERT_EQ_INT(initcall_low_before_high, 1);
 }
-
 #endif /* defined(MR_USE_TEST) */

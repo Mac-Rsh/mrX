@@ -1731,8 +1731,7 @@ static void eth_irq_handle(const mr_driver_t *drv) {
         .irq_priority = MR_HT_DRIVER_PROP(_id, st_irq_priority),               \
     },
 #define __ST_HT_ETH_STREAM_IRQ(_id)                                            \
-    MR_STATIC_ASSERT(eth_requires_st_irq_handler,                              \
-                     MR_HT_DRIVER_HAS_PROP(_id, st_irq_handler));              \
+    MR_STATIC_ASSERT(MR_HT_DRIVER_HAS_PROP(_id, st_irq_handler));               \
     void MR_HT_DRIVER_PROP(_id, st_irq_handler)(void) {                        \
         eth_irq_handle(MR_HT_DRIVER_FIND(MR_HT_DRIVER(_id)));                  \
     }

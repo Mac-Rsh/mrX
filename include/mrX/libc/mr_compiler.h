@@ -32,6 +32,12 @@ extern "C" {
 #error "Compiler not supported"
 #endif /* defined(__GNUC__) || defined(__clang__) || defined(__ARMCC_VERSION) */
 #define MR_SECTION_ALIGN(_x)            MR_ALIGN(MR_ALIGN_SIZE) MR_SECTION(_x)
+/* Sorted section naming */
+#if defined(__COFF_DOLLAR_SECTIONS__)
+#define MR_SECTION_SORT(_name, _level)  MR_SECTION_ALIGN(_name "$" _level)
+#else
+#define MR_SECTION_SORT(_name, _level)  MR_SECTION_ALIGN(_name "." _level)
+#endif /* defined(__COFF_DOLLAR_SECTIONS__) */
 #define MR_ALIGN_SIZE                   (sizeof(void *))
 #define MR_IGNORE(_x)                   (void)(_x)
 

@@ -142,11 +142,11 @@ config MR_CFG_LOG_LEVEL
     help
         Maximum log level to output. Messages above this level are filtered out.
         Levels:
-            0 - NONE: Disable all logging
-            1 - ERROR: Error conditions only
-            2 - WARN: Warning and error messages
-            3 - INFO: Informational messages (default)
-            4 - DEBUG: Detailed debugging messages
+            0 - ERR: Error conditions only
+            1 - WRN: Warnings and errors
+            2 - INF: Informational messages, warnings and errors
+            3 - DBG: Detailed debugging messages
+            4 - TRC: Verbose trace messages (default)
 
 config MR_CFG_LOG_TIME_ZONE
     depends on MR_USE_CLOCK_HIRES
@@ -160,6 +160,17 @@ config MR_CFG_LOG_TIME_ZONE
             0 - UTC (GMT)
             8 - UTC+8 (Beijing, Shanghai)
             -5 - UTC-5 (New York, EST)
+
+config MR_USE_LOG_HOOK
+    depends on MR_USE_LOG
+    bool "Use log hook"
+    default n
+    help
+        Enable prefix and serialization hooks for logging.
+        prefix: Returns a prefix string (e.g. thread name or "ISR") printed
+        after the timestamp.
+        lock/unlock: Called around each log output to serialize multi-threaded
+        logging.
 
 # ==================================
 # TIMER
@@ -204,6 +215,16 @@ config MR_USE_WORKQUEUE_HOOK
         wakeup: Called when workqueue transitions from idle to running.
         suspend: Called when workqueue transitions from running to idle.
         Useful for custom scheduling, power management, or runtime monitoring.
+
+config MR_USE_WORK_MULTIUSER
+    depends on MR_USE_WORK
+    bool "Use work multi-user"
+    default n
+    help
+        Bind newly initialized or created work items to the workqueue returned
+        by the platform-supplied mr_workqueue_current() hook.
+        When disabled, work items start unbound(MR_NULL) and must be bound
+        explicitly via mr_work_bind() or submitted via mr_workqueue_work().
 
 config MR_USE_WORK_TRACE
     depends on MR_USE_WORK

@@ -39,7 +39,7 @@ python ./scripts/cli.py kconfig
 static void heartbeat(mr_timer_t *timer, void *param) {
     MR_IGNORE(timer);
     MR_IGNORE(param);
-    mr_printf("uptime = %llu ms\r\n", mr_clock_uptime());
+    mr_printf("uptime = %llu ms\n", mr_clock_uptime());
 }
 
 int main(void) {
@@ -58,7 +58,8 @@ int main(void) {
 仓库内置 `arch/win/` 作为宿主验证平台：普通 tick 线程基于高精度性能计数器推进并在调度延迟后补发；启用
 `MR_USE_CLOCK_HIRES` 时以启动 UTC 时间为基准按性能计数器推进。在 Kconfig 的
 `Libc: Standard library` 中可将 `Atomic` 选为 `3RD`（`MR_USE_ATOMIC_3RD`，基于
-`__atomic` 内建函数）或将 `Assertion` 选为 `3RD`（`MR_USE_ASSERT_3RD`）。
+`__atomic` 内建函数），将 `Assertion` 选为 `STD`（`MR_USE_ASSERT_STD`）或 `INT`（
+`MR_USE_ASSERT`）。
 
 ## 核心机制与约束
 
@@ -127,7 +128,7 @@ dst = "platform"
 ```
 
 2. 在 `platform/port/` 下实现 `clock.c`、`irq.c`、`output.c`、`assert.c`（以及可选的
-   `cache.c`）。
+   `cache.c`、`trace.c`）。
 3. 在 `platform/platform.c` 中实现 `mr_platform_init()`，按依赖顺序初始化时钟源、中断和输出通道；如启用
    `MR_USE_IRQ_DEFER`，在 `platform/irq/` 完成延迟中断接线。
 4. 在平台目录下补充 `README.md`，记录该芯片特有的运行期语义（如时间量化、中断顺序与硬件限制）。

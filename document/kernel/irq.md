@@ -7,7 +7,7 @@
 | 功能宏 | `MR_USE_IRQ`（默认开启）、`MR_USE_IRQ_DEFER`（默认开启）、`MR_USE_IRQ_DEFER_HOOK`（默认关闭） |
 | 头文件 | `<mrX/kernel/mr_irq.h>`                                                                       |
 | 依赖   | [对象系统（Object）](object.md)、[工作队列（Work）](work.md)（启用 `MR_USE_IRQ_DEFER` 时）    |
-| 测试   | `test/kernel/irq.c`、`test/kernel/irq_deep.c`                                                 |
+| 测试   | `test/kernel/irq.c`                                                                           |
 
 ## 配置
 
@@ -17,6 +17,7 @@
 | `MR_CFG_IRQ_TABLE_SIZE` | int  | 16     | 全局中断描述符表大小（范围 2~1024；未定义时 `kernel/irq.c` 兜底为 32） |
 | `MR_USE_IRQ_DEFER`      | bool | y      | 启用中断下半部延迟执行（自动选中 `MR_USE_WORK`）                       |
 | `MR_USE_IRQ_DEFER_HOOK` | bool | n      | 启用下半部工作队列的挂起/唤醒钩子（自动选中 `MR_USE_WORKQUEUE_HOOK`）  |
+| `MR_USE_IRQ_TRACE`      | bool | n      | 启用中断管理内核跟踪事件（依赖 `MR_USE_TRACE`）                        |
 
 ## 快速上手
 
@@ -69,8 +70,12 @@ void gpio_isr(void) {
   `depth`（初始为 `1` 关闭态）。仅在 `1 -> 0` 跃迁时调用硬件 `unmask + enable`，
   `0 -> 1` 跃迁时调用 `disable + mask`。申请动作隐含一次 `enable`，释放最后一个动作隐含一次
   `disable`；无动作时多余的 `disable` 会将 `depth` 钳回 `1`。
-- **中断分发与自释放**：`mr_irq_handle()` 先调用 `ops->mask`，再按注册顺序调用动作回调。返回
-  `MR_IRQ_HANDLED` 即停止分发；返回 `MR_IRQ_NONE` 则继续下一动作；分发结束时若
+- **中断分发与自释放**：`mr_irq_handle()` 先调用 `ops->mask`
+  ，再按注册顺序调用动作回调。对于非共享中断（未设置
+  `MR_IRQ_SHARED`），返回 `MR_IRQ_HANDLED` 或 `MR_IRQ_DEFERRED` 即停止分发；对于
+  `MR_IRQ_SHARED`
+  共享中断，无论回调返回什么都会继续调用后续动作；返回 `MR_IRQ_NONE`
+  时继续下一动作。分发结束时若
   `depth == 0` 则 `ops->unmask`。动作回调在锁外执行，支持在回调内部调用
   `mr_irq_free()` 释放自身（框架通过 `pending` 计数延迟回收内存）。
 - **下半部（defer）**：使用 `mr_irq_defer_request()` 注册 `defer_entry`，当顶半部返回
