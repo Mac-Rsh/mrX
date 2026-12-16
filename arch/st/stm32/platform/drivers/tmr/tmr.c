@@ -139,7 +139,7 @@ static mr_err_t tmr_configure(const mr_driver_t *drv,
     mr_err_t ret;
 
     /* Check parameter */
-    if ((config->period == 0ULL) || (config->mode > MR_TMR_MODE_ONESHOT)) {
+    if (config->period == 0ULL) {
         return -MR_EINVAL;
     }
 

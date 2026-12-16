@@ -13,9 +13,10 @@ completed, including alias resolution and reference validation.
 """
 
 from ..common import ArrayMode, ArrayValue, Diagnostics, ErrorCode, \
-    ExpressionValue, ReferenceValue, SourceSpan, STATUS_DISABLED, \
+    ExpressionValue, ReferenceValue, SourceSpan, \
     StringValue, ValueExpr, NumberValue, FloatValue
 from ..semantic import HardTree, ReferenceResolver
+from ..common.syntax import iter_references
 from ..semantic.paths import normalize_node_path
 from ..backend.names import MacroNames
 
@@ -24,11 +25,12 @@ class TreeValidator:
     """Validates a hardware tree and fills derived symbol tables."""
 
     NODE_ALIASES_PATH = "/aliases"
-    STATUS_DISABLED = STATUS_DISABLED
 
-    def __init__(self, diagnostics: Diagnostics) -> None:
+    def __init__(self, diagnostics: Diagnostics, *,
+                 emit_disabled_nodes: bool = False) -> None:
         """Initialize the validator with a shared diagnostic sink."""
         self.diagnostics = diagnostics
+        self.emit_disabled_nodes = emit_disabled_nodes
 
     def validate(self, tree: HardTree) -> None:
         """Run all post-build semantic validation passes on a tree."""
@@ -91,7 +93,7 @@ class TreeValidator:
             if node.path == self.NODE_ALIASES_PATH:
                 continue
             for prop in node.properties:
-                for reference in self._iter_references(prop.value):
+                for reference in iter_references(prop.value):
                     # References may resolve through a label or a canonical path
                     target_path, ambiguous = self._lookup_reference_checked(
                         reference, tree)
@@ -105,8 +107,8 @@ class TreeValidator:
 
                     # Disabled targets are omitted from generated C headers
                     target = tree.nodes_by_path[target_path]
-                    if (node.effective_status != self.STATUS_DISABLED
-                            and target.effective_status == self.STATUS_DISABLED):
+                    if (not self.emit_disabled_nodes and node.enabled
+                            and not target.enabled):
                         diagnostic = self.diagnostics.error(
                             ErrorCode.REFERENCE_TO_DISABLED,
                             f"enabled node '{node.path}' references disabled "
@@ -116,8 +118,8 @@ class TreeValidator:
                             diagnostic.with_source_span(reference.span)
                         diagnostic.add_note(
                             "disabled nodes are omitted from generated C "
-                            "headers; enable the target node or disable the "
-                            "referencing node")
+                            "headers; use --emit-disabled-nodes for property "
+                            "queries, or enable the target node")
 
     def _verify_array_modes(self, tree: HardTree) -> None:
         """Verify allowed nesting combinations for array render modes."""
@@ -138,7 +140,7 @@ class TreeValidator:
         seen: dict[str, str] = {}
         for node in tree.nodes:
             if (node.path == self.NODE_ALIASES_PATH
-                    or node.effective_status == self.STATUS_DISABLED
+                    or not node.enabled
                     or not node.compatible):
                 continue
             ident = MacroNames.node_identifier(node.name, node.address)
@@ -192,8 +194,6 @@ class TreeValidator:
         for path, node in tree.nodes_by_path.items():
             seen: dict[str, str] = {}
             for prop in node.properties:
-                if prop.name.startswith("#"):
-                    continue
                 macro_prop = MacroNames.normalize_identifier(prop.name)
                 existing = seen.get(macro_prop)
                 if existing is not None and existing != prop.name:
@@ -224,12 +224,6 @@ class TreeValidator:
                     continue
                 seen[macro_name] = compatible
 
-    def _lookup_reference(self, reference: ReferenceValue,
-                          tree: HardTree) -> str | None:
-        """Resolve a reference value to its canonical semantic path."""
-        return ReferenceResolver.resolve(tree, reference.reference,
-                                         reference.is_path)
-
     def _lookup_reference_checked(self, reference: ReferenceValue,
                                   tree: HardTree) -> tuple[str | None, bool]:
         """Resolve a reference and report ambiguous name-only lookups.
@@ -238,22 +232,20 @@ class TreeValidator:
         error has already been emitted and the caller should not emit a second
         undefined-reference error.
         """
-        if not reference.is_path:
-            label_target = tree.labels.get(reference.reference)
-            short_path = f"/{reference.reference}"
-            if label_target is None and short_path not in tree.nodes_by_path:
-                candidates = ReferenceResolver.find_by_name(
-                    tree, reference.reference)
-                if len(candidates) > 1:
-                    self._error_at(
-                        ErrorCode.UNDEFINED_LABEL,
-                        f"ambiguous reference: &{reference.reference} matches "
-                        f"nodes {', '.join(candidates)}; use a label or "
-                        "&{/full/path} instead",
-                        reference.span,
-                    )
-                    return None, True
-        return self._lookup_reference(reference, tree), False
+        candidates = tree.reference_candidates.get(reference)
+        if candidates is None:
+            candidates = ReferenceResolver.candidates(
+                tree, reference.reference, reference.is_path)
+        if len(candidates) > 1:
+            self._error_at(
+                ErrorCode.UNDEFINED_LABEL,
+                f"ambiguous reference: &{reference.reference} matches "
+                f"nodes {', '.join(candidates)}; use a label or "
+                "&{/full/path} instead",
+                reference.span,
+            )
+            return None, True
+        return (candidates[0] if candidates else None), False
 
     @staticmethod
     def _resolve_string_path(path: str, tree: HardTree) -> str | None:
@@ -265,18 +257,10 @@ class TreeValidator:
         path = normalize_node_path(path)
         return path if path in tree.nodes_by_path else None
 
-    def _iter_references(self, value: ValueExpr):
-        """Yield nested reference values from a value expression tree."""
-        if isinstance(value, ReferenceValue):
-            yield value
-            return
-        if isinstance(value, ArrayValue):
-            for element in value.elements:
-                yield from self._iter_references(element)
-
     def _check_array_modes(self, value: ValueExpr, prop_name: str,
-                           node_path: str, inline_parent: bool = False) -> None:
-        """Validate that inline arrays contain only numeric scalar elements."""
+                           node_path: str, inline_parent: bool = False,
+                           expanded_depth: int = 0) -> None:
+        """Validate allowed array element types and nesting depth."""
         # Inline arrays may contain numbers, floats, expressions, or nested
         # inline arrays
         if inline_parent and not isinstance(value,
@@ -302,11 +286,25 @@ class TreeValidator:
             )
             return
 
+        # Macro backend only indexes two expanded-array levels (_E_i_I_j)
+        next_expanded_depth = expanded_depth
+        if value.mode == ArrayMode.EXPANDED:
+            next_expanded_depth = expanded_depth + 1
+            if next_expanded_depth > 2:
+                self._error_at(
+                    ErrorCode.INVALID_ARRAY,
+                    f"property '{prop_name}' in '{node_path}' cannot nest "
+                    "expanded arrays deeper than 2 levels",
+                    value.span,
+                )
+                return
+
         # Expanded arrays may contain inline arrays
         next_inline_parent = value.mode == ArrayMode.INLINE
         for element in value.elements:
             self._check_array_modes(element, prop_name, node_path,
-                                    inline_parent=next_inline_parent)
+                                    inline_parent=next_inline_parent,
+                                    expanded_depth=next_expanded_depth)
 
     def _error_at(self, code: ErrorCode, message: str,
                   span: SourceSpan | None) -> None:

@@ -1,0 +1,3 @@
+compatible = "win,gpio"
+description = "Windows simulated GPIO port controller"
+include = ["mrx,gpio-controller"]

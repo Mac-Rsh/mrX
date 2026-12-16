@@ -77,25 +77,11 @@ static mr_err_t dma_events_setup(mr_driver_t *dma, mr_uint32_t channel) {
 
 ## 核心机制与约束
 
-- **通道范围与校验**：`mr_dma_data_t` 使用 64 位 `exist_mask` 标记有效通道，通道编号范围为
-  `0`~`63`。所有通道接口均校验 `channel < 64U` 且对应掩码位为 `1`，否则返回
-  `-MR_EINVAL`。公共层不提供动态通道申请/释放接口，通道与外设请求（request/trigger）的绑定由平台集成阶段静态配置。
-- **描述符与缓冲区生命周期**：`mr_dma_start` 仅校验首节点 `transfer != MR_NULL`、
-  `count != 0`、`src != MR_NULL`、`dst != MR_NULL`，不会复制描述符或缓冲区，也不遍历
-  `transfer->next` 链表。调用方必须保证描述符、源/目的缓冲区在整个异步传输期间持续有效（切勿传入局部栈变量），直至传输完成或调用
-  `mr_dma_stop` 确认硬件已停止。
-- **项数与字节偏移语义**：`mr_dma_transfer_t.count`
-  表示逻辑传输项（item）次数，即使源/目的访问宽度不同，每次传输仍计 1 个 item；而
-  `mr_dma_offset` 返回的是源端已处理的字节进度。
-- **配置与事件边界**：`mr_dma_config_t` 支持 8/16/32/64
-  位宽度、地址递增/递减/固定、1~256 突发长度及 `P2M`/`M2P`/`M2M`
-  方向；公共层不校验硬件是否支持特定组合，由 backend 决定。`MR_DMA_WAIT_HALF`/
-  `DONE`/`ERROR` 事件掩码同样原样透传给 backend，若 backend 未实现事件回调则返回
-  `-MR_ENOSYS`。
-- **生命周期与并发**：调用 `mr_dma_create` 传入的 `mr_dma_data_t` 必须由
-  `mr_malloc` 分配，驱动删除时由框架释放。`mr_dma_del` 不会自动停止正在运行的通道，删除前需由调用方显式调用
-  `mr_dma_stop`。公共层无内部互斥锁，同一通道的并发操作安全性与 cache 一致性由
-  backend 保证。
+- **通道范围与校验**：`mr_dma_data_t` 使用 64 位 `exist_mask` 标记有效通道，通道编号范围为 `0`~`63`。所有通道接口均校验 `channel < 64U` 且对应掩码位为 `1`，否则返回 `-MR_EINVAL`。公共层不提供动态通道申请/释放接口，通道与外设请求（request/trigger）的绑定由平台集成阶段静态配置。
+- **描述符与缓冲区生命周期**：`mr_dma_start` 仅校验首节点 `transfer != MR_NULL`、`count != 0`、`src != MR_NULL`、`dst != MR_NULL`，不会复制描述符或缓冲区，也不遍历 `transfer->next` 链表。调用方必须保证描述符、源/目的缓冲区在整个异步传输期间持续有效（切勿传入局部栈变量），直至传输完成或调用 `mr_dma_stop` 确认硬件已停止。
+- **项数与字节偏移语义**：`mr_dma_transfer_t.count` 表示逻辑传输项（item）次数，即使源/目的访问宽度不同，每次传输仍计 1 个 item；而 `mr_dma_offset` 返回的是源端已处理的字节进度。
+- **配置与事件边界**：`mr_dma_config_t` 支持 8/16/32/64 位宽度、地址递增/递减/固定、1~256 突发长度及 `P2M`/`M2P`/`M2M` 方向；公共层不校验硬件是否支持特定组合，由 backend 决定。`MR_DMA_WAIT_HALF`/`DONE`/`ERROR` 事件掩码同样原样透传给 backend，若 backend 未实现事件回调则返回 `-MR_ENOSYS`。
+- **生命周期与并发**：调用 `mr_dma_create` 传入的 `mr_dma_data_t` 必须由 `mr_malloc` 分配，驱动删除时由框架释放。`mr_dma_del` 不会自动停止正在运行的通道，删除前需由调用方显式调用 `mr_dma_stop`。公共层无内部互斥锁，同一通道的并发操作安全性与 cache 一致性由 backend 保证。
 
 ## API 速查
 
@@ -106,7 +92,7 @@ static mr_err_t dma_events_setup(mr_driver_t *dma, mr_uint32_t channel) {
 | `MR_DMA_DATA_INIT(_exist_mask)`                     | 初始化 `mr_dma_data_t`（64 位通道掩码）              |
 | `MR_DMA_DEFINE(_name, _data, _priv, _ops)`          | 静态定义 DMA 驱动实例                                |
 | `MR_DMA_INSTALL(_name, _data, _priv, _ops, _level)` | 静态定义并按初始化级别自动安装驱动                   |
-| `MR_HT_DMA_INSTALL(_id, _priv, _ops)`               | 通过 HardTree 安装实例（自动读取 `exist_mask` 属性） |
+| `MR_HT_DMA_INSTALL(_id, _priv, _ops)`               | 通过 HardTree 安装实例（自动读取 `exist-mask` 属性，默认 `0xffffffffffffffffULL`） |
 | `mr_dma_init(drv, data, priv, ops)`                 | 初始化静态 DMA 驱动                                  |
 | `mr_dma_create(data, priv, ops)`                    | 动态创建 DMA 驱动                                    |
 | `mr_dma_del(drv)`                                   | 删除 DMA 驱动（不自动停止活动通道）                  |
@@ -127,18 +113,15 @@ static mr_err_t dma_events_setup(mr_driver_t *dma, mr_uint32_t channel) {
 
 ### HardTree 规格辅助
 
-`mr_ht_dma_spec_t` 封装 `{drv, channel}`，从 HardTree 属性单元
-`[phandle, channel]` 构造：
+`mr_ht_dma_spec_t` 封装 `{drv, channel}`，从 HardTree 属性单元 `[phandle, channel]` 构造：
 
 | API                                                                                | 说明                                                                                                                      |
 |------------------------------------------------------------------------------------|---------------------------------------------------------------------------------------------------------------------------|
 | `MR_HT_NODE_DMA_SPEC(_node, _prop)` / `MR_HT_DMA_SPEC(_id, _prop)`                 | 生成单个 `mr_ht_dma_spec_t`                                                                                               |
+| `MR_HT_NODE_DMA_SPEC_OR(_node, _prop, ...)` / `MR_HT_DMA_SPEC_OR(_id, _prop, ...)` | 属性存在时生成 `mr_ht_dma_spec_t`，否则返回指定默认值                                                                     |
 | `MR_HT_NODE_DMA_SPEC_FOREACH(_node, _prop)` / `MR_HT_DMA_SPEC_FOREACH(_id, _prop)` | 遍历属性数组生成规格列表                                                                                                  |
 | `mr_ht_dma_*`                                                                      | 对应 `configure`/`configuration`/`start`/`stop`/`is_busy`/`offset`/`event_attach`/`event_enable`/`event_disable` 包装函数 |
 
 ## 内部实现
 
-DMA 驱动类在 `drivers/dma/dma.c` 中仅注册 `release` 回调（用于释放
-`MR_DRIVER_DATA(drv)`），无 `init`/`deinit` 阶段。`mr_dma_configure` 与
-`mr_dma_configuration` 在 `drivers/dma/dma.c` 中实现，其余通道操作与事件接口均在
-`include/mrX/drivers/dma/mr_dma.h` 中内联分发给 `mr_dma_ops_t`。
+DMA 驱动类在 `drivers/dma/dma.c` 中仅注册 `release` 回调（用于释放 `MR_DRIVER_DATA(drv)`），无 `init`/`deinit` 阶段。`mr_dma_configure` 与 `mr_dma_configuration` 在 `drivers/dma/dma.c` 中实现，其余通道操作与事件接口均在 `include/mrX/drivers/dma/mr_dma.h` 中内联分发给 `mr_dma_ops_t`。

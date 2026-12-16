@@ -1,0 +1,3 @@
+compatible = "win,adc"
+description = "Windows simulated ADC controller"
+include = ["mrx,adc-controller"]

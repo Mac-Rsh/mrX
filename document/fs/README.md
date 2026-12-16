@@ -15,5 +15,7 @@
 ## 相关文档
 
 -
+
 动态内存分配与对象引用计数见 [Malloc](../libc/malloc.md)、[Object](../kernel/object.md)。
+
 - 框架接入与编译配置见 [框架使用指南](../usage.md)。

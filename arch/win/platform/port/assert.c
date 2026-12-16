@@ -12,7 +12,10 @@
 #include <stdlib.h>
 
 void mr_port_assert(const char *file, int line, const char *expr) {
+    /* Output the assertion location and failed expression */
     printf("Assert: %s:%d: %s\n", file, line, expr);
+
+    /* Flush diagnostics before terminating the host process */
     fflush(stdout);
     exit(1);
 }

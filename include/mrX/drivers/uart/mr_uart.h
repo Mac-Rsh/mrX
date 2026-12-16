@@ -670,9 +670,11 @@ MR_INLINE mr_bool_t mr_uart_put(mr_driver_t *drv) {
  * @param _ops The UART operations.
  */
 #define MR_HT_UART_INSTALL(_id, _priv, _ops)                                   \
-    static mr_uart_data_t MR_CAT(__mr_uart_data_, _id) = {0};                  \
+    static mr_uart_data_t MR_CAT(__mr_uart_data_, MR_HT_DRIVER_NAME(_id))      \
+        = {0};                                                                 \
     MR_HT_DRIVER_INSTALL(_id, MR_DRIVER_CLAZZES_STATIK(uart),                  \
-                         MR_DRIVER_TYPE_UART, &MR_CAT(__mr_uart_data_, _id),   \
+                         MR_DRIVER_TYPE_UART,                                  \
+                         &MR_CAT(__mr_uart_data_, MR_HT_DRIVER_NAME(_id)),     \
                          _priv, _ops)
 #endif /* defined(MR_USE_DRIVER_UART) */
 

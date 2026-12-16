@@ -98,7 +98,7 @@ static void irq_depth_disable(mr_uint32_t irq, mr_irq_desc_t *desc) {
     desc->irq->ops->mask(irq, desc->irq->priv);
 
     /* Trace irq disable */
-    MR_TRACE_EVENT("disable", irq);
+    MR_TRACE_EVENT("disable", irq, desc->irq);
 }
 
 static void irq_table_remove(mr_irq_t *irq) {
@@ -263,9 +263,9 @@ static void irq_action_defer_entry(mr_work_t *work, void *param) {
 
     /* Call irq action defer entry */
     if (owner) {
-        MR_TRACE_BEGIN("defer", irq, entry, owner);
+        MR_TRACE_BEGIN("defer", irq, action, entry, owner, work);
         entry(irq, owner);
-        MR_TRACE_END("defer", irq, entry);
+        MR_TRACE_END("defer", irq, action, entry, owner, work);
     }
 
     /* Lock */
@@ -357,7 +357,7 @@ static void irq_depth_enable(mr_uint32_t irq, mr_irq_desc_t *desc) {
     desc->irq->ops->enable(irq, desc->irq->priv);
 
     /* Trace irq enable */
-    MR_TRACE_EVENT("enable", irq);
+    MR_TRACE_EVENT("enable", irq, desc->irq);
 }
 
 static mr_err_t irq_request(mr_uint32_t irq, mr_uint16_t flags,
@@ -729,9 +729,9 @@ mr_irq_return_t mr_irq_handle(mr_uint32_t irq) {
         mr_spinlock_unlock_irqrestore(&__irq_lock, mask);
 
         /* Call irq action entry */
-        MR_TRACE_BEGIN("handle", irq, entry, owner);
+        MR_TRACE_BEGIN("handle", irq, action, entry, owner);
         irq_ret = entry(irq, owner);
-        MR_TRACE_END("handle", irq, entry, irq_ret);
+        MR_TRACE_END("handle", irq, action, entry, owner, irq_ret);
 
         /* Lock */
         mask = mr_spinlock_lock_irqsave(&__irq_lock);
@@ -779,9 +779,11 @@ mr_irq_return_t mr_irq_handle(mr_uint32_t irq) {
                 ret = mr_workqueue_work(&__irq_defer_queue, &action->defer);
                 if (ret == 0) {
                     action->pending++;
-                    MR_TRACE_EVENT("defer_queue", irq, action->defer_entry);
+                    MR_TRACE_EVENT("defer_queue", irq, action, &action->defer,
+                                   action->defer_entry, owner);
                 } else {
-                    MR_TRACE_EVENT("defer_busy", irq, action->defer_entry, ret);
+                    MR_TRACE_EVENT("defer_busy", irq, action, &action->defer,
+                                   action->defer_entry, owner, ret);
                 }
             } else
 #endif /* defined(MR_USE_IRQ_DEFER) */
@@ -806,22 +808,19 @@ mr_irq_return_t mr_irq_handle(mr_uint32_t irq) {
     /* Unlock */
     mr_spinlock_unlock_irqrestore(&__irq_lock, mask);
 
+    /* Trace spurious irq */
+    if (ret == MR_IRQ_NONE) {
+        MR_TRACE_EVENT("spurious", irq, irq_obj);
+    }
+
     /* Put irq run-time */
     mr_irq_put(irq_obj);
-
-    /* Trace spurious irq */
-    if (ret == MR_IRQ_NONE) {
-        MR_TRACE_EVENT("spurious", irq);
-    }
     return ret;
 _exit:
+    MR_TRACE_EVENT("spurious", irq, desc->irq);
+
     /* Unlock */
     mr_spinlock_unlock_irqrestore(&__irq_lock, mask);
-
-    /* Trace spurious irq */
-    if (ret == MR_IRQ_NONE) {
-        MR_TRACE_EVENT("spurious", irq);
-    }
     return ret;
 }
 

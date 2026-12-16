@@ -1,0 +1,50 @@
+compatible = "st,stm32-adc"
+description = "STM32 ADC controller"
+include = ["st,stm32-common", "mrx,adc-controller"]
+
+[properties."st,adcx"]
+type = "ident"
+required = true
+description = "CMSIS ADC peripheral identifier (e.g. ADC1)"
+
+[properties."st,ref"]
+type = ["int", "ident"]
+required = true
+description = "Default ADC reference mode"
+
+[properties."st,channels"]
+type = "tuple-array"
+required = true
+min-items = 1
+elements = [
+    { type = ["int", "ident"], description = "ADC channel index or macro" },
+    { type = "ref", target-bus = "gpio", description = "GPIO port reference" },
+    { type = "int", min = 0, max = 15, description = "GPIO pin number" },
+]
+description = "ADC channel-to-GPIO mappings"
+
+[properties."st,dma"]
+type = "tuple"
+elements = [
+    { type = "ref", target-bus = "dma" },
+    { type = "int", min = 0, max = 15 },
+]
+description = "Optional stream DMA specifier <&dma channel>"
+
+[properties."st,trigger"]
+type = ["int", "ident"]
+description = "Optional external conversion trigger"
+
+[properties."st,trigger-edge"]
+type = ["int", "ident"]
+description = "Optional external conversion trigger edge"
+
+[properties."st,irqn"]
+type = "ident"
+requires = ["st,irq-handler"]
+description = "Optional ADC NVIC IRQn identifier"
+
+[properties."st,irq-handler"]
+type = "ident"
+requires = ["st,irqn"]
+description = "Optional ADC IRQ handler function name"

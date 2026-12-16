@@ -1,0 +1,45 @@
+compatible = "st,stm32-dac"
+description = "STM32 DAC controller"
+include = ["st,stm32-common", "mrx,dac-controller"]
+
+[properties."st,dacx"]
+type = "ident"
+required = true
+description = "CMSIS DAC peripheral identifier (e.g. DAC or DAC1)"
+
+[properties."st,channels"]
+type = "tuple-array"
+required = true
+min-items = 1
+elements = [
+    { type = ["int", "ident"], description = "HAL DAC channel macro or index" },
+    { type = "ref", target-bus = "gpio", description = "GPIO port reference" },
+    { type = "int", min = 0, max = 15, description = "GPIO pin number" },
+]
+description = "DAC channel-to-GPIO mappings"
+
+[properties."st,ref"]
+type = ["int", "ident"]
+description = "Optional DAC reference mode"
+
+[properties."st,dma"]
+type = "tuple"
+elements = [
+    { type = "ref", target-bus = "dma" },
+    { type = "int", min = 0, max = 15 },
+]
+description = "Optional stream DMA specifier <&dma channel>"
+
+[properties."st,trigger"]
+type = ["int", "ident"]
+description = "Optional DAC conversion trigger"
+
+[properties."st,irqn"]
+type = "ident"
+requires = ["st,irq-handler"]
+description = "Optional DAC NVIC IRQn identifier"
+
+[properties."st,irq-handler"]
+type = "ident"
+requires = ["st,irqn"]
+description = "Optional DAC IRQ handler function name"

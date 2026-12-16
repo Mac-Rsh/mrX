@@ -6,9 +6,6 @@
 
 #include <mrX.h>
 #include <mrX/test/mr_test.h>
-#if defined(MR_USE_MODULE_XTRACE_PROTO_CTF)
-#include <mrX/modules/xtrace/mr_xtrace.h>
-#endif
 #include <stdio.h>
 
 int main(int argc, char *argv[]) {
@@ -20,14 +17,6 @@ int main(int argc, char *argv[]) {
 
 #if defined(MR_USE_TEST)
     mr_bool_t ok;
-
-#if defined(MR_USE_MODULE_XTRACE_PROTO_CTF)
-    /* The CTF tests read the FIFO directly; stop the Windows file consumer. */
-    if (mr_xtrace_output_unregister() != 0) {
-        fputs("[ci] ERROR: failed to detach CTF file output\n", stderr);
-        return 1;
-    }
-#endif
 
     if (argc == 2) {
         ok = mr_testsuite_run(argv[1]);

@@ -8,7 +8,7 @@
 | 功能宏 | `MR_USE_CLOCK_HIRES`（仅门控高分辨率扩展，默认开启；核心时钟始终编译） |
 | 头文件 | `<mrX/kernel/mr_clock.h>`                                              |
 | 依赖   | [钩子（Hook）](hook.md)                                                |
-| 测试   | `test/kernel/clock.c`                                                 |
+| 测试   | `test/kernel/clock.c`                                                  |
 
 ## 配置
 

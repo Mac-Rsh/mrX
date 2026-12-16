@@ -184,6 +184,36 @@ static mr_err_t uart_configure(const mr_driver_t *drv,
     mr_err_t ret;
     int mask;
 
+    /* Stop controller when baud_rate == 0 */
+    if (config->baud_rate == 0U) {
+        if (priv->base == 0U) {
+            priv->config = *config;
+            return 0;
+        }
+
+        /* Disable interrupt */
+        mask = mr_port_irq_disable();
+
+        if (priv->configured && (priv->config.mode != MR_UART_MODE_RX)
+            && ((XUartPs_ReadReg(priv->base, XUARTPS_SR_OFFSET)
+                 & (XUARTPS_SR_TXEMPTY | XUARTPS_SR_TACTIVE))
+                != XUARTPS_SR_TXEMPTY)
+            && (!MR_DRIVER_IS_DYING(drv))) {
+            ret = -MR_EBUSY;
+            goto _exit;
+        }
+        XUartPs_WriteReg(priv->base, XUARTPS_IDR_OFFSET, XUARTPS_IXR_MASK);
+        __asm__ volatile ("dsb sy" : : : "memory");
+        XUartPs_WriteReg(priv->base, XUARTPS_CR_OFFSET,
+                         XUARTPS_CR_TX_DIS | XUARTPS_CR_RX_DIS);
+        XUartPs_WriteReg(priv->base, XUARTPS_ISR_OFFSET, XUARTPS_IXR_MASK);
+        priv->configured = MR_FALSE;
+        priv->events = 0U;
+        priv->config = *config;
+        ret = 0;
+        goto _exit;
+    }
+
     /* Check UART resources */
     if (priv->device_id > MR_UINT16_MAX) {
         return -MR_EINVAL;

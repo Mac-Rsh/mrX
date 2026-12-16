@@ -11,6 +11,26 @@ Exposes explicit validation passes that run on semantic hardware trees.
 @license SPDX-License-Identifier: Apache-2.0
 """
 
+from .binding_schema import (
+    BINDING_FILE_SUFFIX,
+    BUILTIN_NODE_PROPERTIES,
+    BindingRegistry,
+    BindingSchema,
+    ElementSchema,
+    PatternPropertySchema,
+    PropertySchema,
+)
+from .binding_validator import BindingValidator
 from .tree import TreeValidator
 
-__all__ = ["TreeValidator"]
+__all__ = [
+    "BINDING_FILE_SUFFIX",
+    "BUILTIN_NODE_PROPERTIES",
+    "BindingRegistry",
+    "BindingSchema",
+    "BindingValidator",
+    "ElementSchema",
+    "PatternPropertySchema",
+    "PropertySchema",
+    "TreeValidator",
+]

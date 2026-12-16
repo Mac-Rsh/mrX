@@ -1,0 +1,31 @@
+compatible = ["flash_spi_nor", "flash,spi-nor"]
+description = "Generic JEDEC SPI NOR Flash"
+bus = "flash"
+
+[properties.spi]
+type = "tuple"
+required = true
+elements = [
+    { type = "ref", target-bus = "spi" },
+    { type = "int", min = 0 },
+]
+description = "SPI bus and chip-select specifier <&spi cs>"
+
+[properties.clock-rate]
+type = "int"
+min = 1
+description = "SPI clock frequency in Hz"
+
+[properties.mode]
+type = ["int", "ident"]
+description = "SPI transfer mode (MR_SPI_MODE_0..3)"
+
+[properties.program-timeout-ms]
+type = "int"
+min = 1
+description = "Page program timeout in milliseconds"
+
+[properties.erase-timeout-ms]
+type = "int"
+min = 1
+description = "Sector/block erase timeout in milliseconds"

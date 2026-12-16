@@ -275,7 +275,8 @@ static mr_err_t i2c_configuration(const mr_driver_t *drv,
     return 0;
 }
 
-static mr_err_t i2c_wait(const i2c_priv_t *priv, mr_uint16_t flags) {
+static mr_err_t i2c_wait(const i2c_priv_t *priv, mr_uint16_t flags,
+                         mr_err_t af_err) {
     mr_uint32_t elapsed;
     mr_uint16_t status;
 
@@ -289,7 +290,7 @@ static mr_err_t i2c_wait(const i2c_priv_t *priv, mr_uint16_t flags) {
             return -MR_EIO;
         }
         if (status & I2C_STAR1_AF) {
-            return -MR_EIO;
+            return af_err;
         }
         if ((status & flags) == flags) {
             return 0;
@@ -335,7 +336,7 @@ static mr_err_t i2c_address(const i2c_priv_t *priv, const mr_i2c_msg_t *msg,
     if (!started) {
         bus->CTLR1 |= I2C_CTLR1_START;
     }
-    ret = i2c_wait(priv, I2C_STAR1_SB);
+    ret = i2c_wait(priv, I2C_STAR1_SB, -MR_EIO);
     if (ret != 0) {
         return ret;
     }
@@ -343,18 +344,18 @@ static mr_err_t i2c_address(const i2c_priv_t *priv, const mr_i2c_msg_t *msg,
     bus->CTLR1 = (bus->CTLR1 & ~I2C_CTLR1_POS) | I2C_CTLR1_ACK;
     if ((msg->flags & MR_I2C_MSG_ADDR10) == 0U) {
         bus->DATAR = (msg->addr << 1) | read;
-        return i2c_wait(priv, I2C_STAR1_ADDR);
+        return i2c_wait(priv, I2C_STAR1_ADDR, -MR_ENOENT);
     }
 
     /* Address in ten-bit mode */
     addr = 0xf0U | ((msg->addr >> 7) & 0x6U);
     bus->DATAR = addr;
-    ret = i2c_wait(priv, I2C_STAR1_ADD10);
+    ret = i2c_wait(priv, I2C_STAR1_ADD10, -MR_ENOENT);
     if (ret != 0) {
         return ret;
     }
     bus->DATAR = msg->addr & 0xffU;
-    ret = i2c_wait(priv, I2C_STAR1_ADDR);
+    ret = i2c_wait(priv, I2C_STAR1_ADDR, -MR_ENOENT);
     if ((ret != 0) || (!read)) {
         return ret;
     }
@@ -362,12 +363,12 @@ static mr_err_t i2c_address(const i2c_priv_t *priv, const mr_i2c_msg_t *msg,
     /* Ten-bit reads repeat START and resend the header with R/W set */
     i2c_clear_addr(bus);
     bus->CTLR1 |= I2C_CTLR1_START;
-    ret = i2c_wait(priv, I2C_STAR1_SB);
+    ret = i2c_wait(priv, I2C_STAR1_SB, -MR_EIO);
     if (ret != 0) {
         return ret;
     }
     bus->DATAR = addr | 1U;
-    return i2c_wait(priv, I2C_STAR1_ADDR);
+    return i2c_wait(priv, I2C_STAR1_ADDR, -MR_ENOENT);
 }
 
 static mr_err_t i2c_write(const i2c_priv_t *priv, const mr_i2c_msg_t *msg,
@@ -380,14 +381,14 @@ static mr_err_t i2c_write(const i2c_priv_t *priv, const mr_i2c_msg_t *msg,
     bus = priv->instance;
     i2c_clear_addr(bus);
     for (i = 0U; i < msg->len; i++) {
-        ret = i2c_wait(priv, I2C_STAR1_TXE);
+        ret = i2c_wait(priv, I2C_STAR1_TXE, -MR_EIO);
         if (ret != 0) {
             return ret;
         }
         bus->DATAR = msg->buf[i];
     }
     if (msg->len != 0U) {
-        ret = i2c_wait(priv, I2C_STAR1_BTF);
+        ret = i2c_wait(priv, I2C_STAR1_BTF, -MR_EIO);
         if (ret != 0) {
             return ret;
         }
@@ -427,14 +428,14 @@ static mr_err_t i2c_read(const i2c_priv_t *priv, const mr_i2c_msg_t *msg,
     /* Read message bytes */
     i = 0U;
     while (msg->len - i > 3U) {
-        ret = i2c_wait(priv, I2C_STAR1_BTF);
+        ret = i2c_wait(priv, I2C_STAR1_BTF, -MR_EIO);
         if (ret != 0) {
             return ret;
         }
         msg->buf[i++] = (mr_uint8_t)bus->DATAR;
     }
     if (msg->len - i == 3U) {
-        ret = i2c_wait(priv, I2C_STAR1_BTF);
+        ret = i2c_wait(priv, I2C_STAR1_BTF, -MR_EIO);
         if (ret != 0) {
             return ret;
         }
@@ -442,7 +443,7 @@ static mr_err_t i2c_read(const i2c_priv_t *priv, const mr_i2c_msg_t *msg,
         msg->buf[i++] = (mr_uint8_t)bus->DATAR;
     }
     if (msg->len - i == 2U) {
-        ret = i2c_wait(priv, I2C_STAR1_BTF);
+        ret = i2c_wait(priv, I2C_STAR1_BTF, -MR_EIO);
         if (ret != 0) {
             return ret;
         }
@@ -459,7 +460,7 @@ static mr_err_t i2c_read(const i2c_priv_t *priv, const mr_i2c_msg_t *msg,
         return 0;
     }
 
-    ret = i2c_wait(priv, I2C_STAR1_RXNE);
+    ret = i2c_wait(priv, I2C_STAR1_RXNE, -MR_EIO);
     if (ret == 0) {
         msg->buf[i] = (mr_uint8_t)bus->DATAR;
     }

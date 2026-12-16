@@ -90,6 +90,7 @@ static void mr_fs_rootfs_init(void) {
     /* Mount root */
     ret = mr_fs_mount_root(MR_NULL, "rootfs", 0, MR_NULL);
     MR_ASSERT((ret == 0) || (ret == (-MR_EBUSY)));
+    MR_IGNORE(ret);
 }
 MR_INIT_EXPORT(mr_fs_rootfs_init, MR_INIT_LEVEL_FS);
 #endif /* defined(MR_USE_FS_ROOTFS) */

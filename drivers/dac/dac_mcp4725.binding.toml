@@ -1,0 +1,22 @@
+compatible = ["dac_mcp4725", "dac,mcp4725"]
+description = "Microchip MCP4725 12-bit I2C DAC"
+bus = "dac"
+
+[properties.i2c]
+type = "ref"
+required = true
+target-bus = "i2c"
+description = "Parent I2C bus controller reference"
+
+[properties.addr]
+type = "int"
+required = true
+min = 0x60
+max = 0x67
+description = "7-bit I2C slave address (0x60..0x67)"
+
+[properties.exist-mask]
+type = "int"
+min = 0
+max = 1
+description = "1-bit channel existence mask"

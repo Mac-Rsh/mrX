@@ -25,7 +25,7 @@ class Lexer:
     _FLOAT_PATTERN = re.compile(r"\d+\.\d+(?:[eE][+-]?\d+)?[fFlL]?")
     _DECIMAL_PATTERN = re.compile(r"\d+(?:[uUlL]{1,3})?")
     _IDENTIFIER_PATTERN = re.compile(
-        r"#?[A-Za-z_][A-Za-z0-9_.+-]*(?:,[A-Za-z0-9_.+-]+)*")
+        r"[#A-Za-z_.][A-Za-z0-9_.+-]*(?:,[A-Za-z0-9_.+-]+)*")
     _OPERATORS = {
         "=": TokenType.ASSIGN,
         "<": TokenType.LT,
@@ -51,6 +51,7 @@ class Lexer:
         "~": TokenType.TILDE,
         "!": TokenType.BANG,
         "?": TokenType.QUESTION,
+        "\\": TokenType.BACKSLASH,
     }
 
     def __init__(self, source: str, file_path: str,
@@ -112,7 +113,7 @@ class Lexer:
                 continue
 
             # Identifier with optional leading '#' (DTS property names)
-            if char == "#":
+            if char in "#.":
                 self.tokens.append(self._read_identifier())
                 continue
 
@@ -142,7 +143,7 @@ class Lexer:
                 return Token(TokenType.STRING, "".join(chars),
                              SourceSpan(start, self._location()))
             if char == "\\":
-                escaped = self._read_escape(start)
+                escaped = self._read_escape(start, preserve_byte=True)
                 if escaped is not None:
                     chars.append(escaped)
                 continue
@@ -190,7 +191,8 @@ class Lexer:
         return Token(TokenType.CHAR, f"'{raw_body}'",
                      SourceSpan(start, self._location()))
 
-    def _read_escape(self, start: SourceLocation) -> str | None:
+    def _read_escape(self, start: SourceLocation, *,
+                     preserve_byte: bool = False) -> str | None:
         """Read and decode one backslash escape in a string or char literal."""
         escape_start = self._location()
         self._advance()
@@ -206,12 +208,17 @@ class Lexer:
             "n": "\n",
             "r": "\r",
             "t": "\t",
-            "0": "\0",
             "a": "\a",
             "b": "\b",
             "f": "\f",
             "v": "\v",
         }
+        if char in "01234567":
+            digits = []
+            while len(digits) < 3 and self._peek() in "01234567":
+                digits.append(self._peek())
+                self._advance()
+            return self._escaped_byte(int("".join(digits), 8), preserve_byte)
         if char == "x":
             self._advance()
             hex_digits: list[str] = []
@@ -223,7 +230,7 @@ class Lexer:
                             "invalid hex escape sequence: \\x",
                             SourceSpan(escape_start))
                 return "x"
-            return chr(int("".join(hex_digits), 16))
+            return self._escaped_byte(int("".join(hex_digits), 16), preserve_byte)
         if char not in escapes:
             self._error(ErrorCode.INVALID_ESCAPE,
                         f"invalid escape sequence: \\{char}",
@@ -232,6 +239,12 @@ class Lexer:
             return char
         self._advance()
         return escapes[char]
+
+    @staticmethod
+    def _escaped_byte(value: int, preserve_byte: bool) -> str:
+        """Distinguish escaped high bytes from literal Unicode characters."""
+        value &= 0xff
+        return chr(0xdc00 + value if preserve_byte and value >= 0x80 else value)
 
     def _read_number(self) -> Token | None:
         """Read a broad numeric token and defer semantic validation."""

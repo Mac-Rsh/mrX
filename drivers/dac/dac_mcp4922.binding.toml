@@ -1,0 +1,18 @@
+compatible = ["dac_mcp4922", "dac,mcp4922"]
+description = "Microchip MCP4922 dual 12-bit SPI DAC"
+bus = "dac"
+
+[properties.spi]
+type = "tuple"
+required = true
+elements = [
+    { type = "ref", target-bus = "spi" },
+    { type = "int", min = 0 },
+]
+description = "SPI bus and chip-select specifier <&spi cs>"
+
+[properties.exist-mask]
+type = "int"
+min = 0
+max = 3
+description = "2-bit channel existence mask"

@@ -1,14 +1,12 @@
 """Compile representative CH32 and Zynq-7000 platform objects."""
 
 import argparse
-from concurrent.futures import ThreadPoolExecutor
 import os
 from pathlib import Path
 import re
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
-
 
 ROOT = Path(__file__).resolve().parents[2]
 CH32 = {
@@ -24,34 +22,31 @@ ZYNQ_REVISION = "c9a0ee31b2a14cbcfcb56ca369037319b4ad4847"
 
 
 def checkout_headers(directory, url, revision, includes):
-    print(f"Fetching SDK: {url} ({revision})", flush=True)
-    directory.mkdir()
+    """Materialize selected SDK headers from the shared verified cache."""
+    from ci.sdk_cache import headers
 
-    def git(*args, timeout=15):
-        return subprocess.check_output(["git", *args], cwd=directory, text=True,
-                                       timeout=timeout).strip()
-
-    git("init", "--quiet")
-    git("remote", "add", "origin", url)
-    git("fetch", "--quiet", "--depth=1", "--filter=blob:none", "origin", revision, timeout=300)
-    print(f"SDK: {url} at {git('rev-parse', 'FETCH_HEAD')}", flush=True)
-    git("sparse-checkout", "set", "--no-cone", *(f"/{path}/*.h" for path in includes))
-    git("checkout", "--quiet", "--detach", "FETCH_HEAD", timeout=300)
+    headers(directory, url, revision, tuple(includes))
     return [directory / path for path in includes]
 
 
 def ch32_setup(work, target, upstream):
     repo, revision, family, arch, abi = CH32[target]
     evt = "EVT/EXAM"
-    includes = checkout_headers(work / "evt", f"https://github.com/openwch/{repo}.git",
+    includes = checkout_headers(work / "evt",
+                                f"https://github.com/openwch/{repo}.git",
                                 "HEAD" if upstream else revision, (
-        f"{evt}/SRC/Core", f"{evt}/SRC/Peripheral/inc", f"{evt}/SRC/Debug",
-        f"{evt}/GPIO/GPIO_Toggle/User",
-    ))
+                                    f"{evt}/SRC/Core",
+                                    f"{evt}/SRC/Peripheral/inc",
+                                    f"{evt}/SRC/Debug",
+                                    f"{evt}/GPIO/GPIO_Toggle/User",
+                                ))
     # The pinned V307 EVT header selects CH32V30x_D8C itself.
-    flags = [f"-march={arch}_zicsr_zifencei", f"-mabi={abi}", "-Werror=attributes"]
-    driver_sources = ("gpio/gpio", "uart/uart", "flash/flash", "wdt/wdt", "wdt/wwdg")
-    enabled = [family, "ICACHE", "CH32_DEBUG_OUTPUT", "DRIVER_UART_STREAM"]
+    flags = [f"-march={arch}_zicsr_zifencei", f"-mabi={abi}",
+             "-Werror=attributes"]
+    driver_sources = ("gpio/gpio", "uart/uart", "flash/flash", "wdt/wdt",
+                      "wdt/wwdg")
+    enabled = [family, "ICACHE", "CH32_DEBUG_OUTPUT", "DRIVER_UART_STREAM",
+               "TRACE"]
     if target != "ch32v003":
         driver_sources += ("eth/eth",)
         enabled.append("DRIVER_ETH_STREAM")
@@ -64,22 +59,30 @@ def ch32_setup(work, target, upstream):
 def zynq_setup(work, upstream):
     standalone = "lib/bsp/standalone/src"
     drivers = "XilinxProcessorIPLib/drivers"
-    includes = checkout_headers(work / "embeddedsw", "https://github.com/Xilinx/embeddedsw.git",
+    includes = checkout_headers(work / "embeddedsw",
+                                "https://github.com/Xilinx/embeddedsw.git",
                                 "HEAD" if upstream else ZYNQ_REVISION, (
-        "lib/sw_apps/zynq_fsbl/misc/zed", f"{standalone}/common",
-        f"{standalone}/arm/cortexa9", f"{standalone}/arm/common", f"{standalone}/arm/common/gcc",
-        *(f"{drivers}/{name}/src" for name in
-          ("common", "scugic", "scutimer", "uartps", "gpiops", "ttcps", "scuwdt", "xadcps")),
-    ))
+                                    "lib/sw_apps/zynq_fsbl/misc/zed",
+                                    f"{standalone}/common",
+                                    f"{standalone}/arm/cortexa9",
+                                    f"{standalone}/arm/common",
+                                    f"{standalone}/arm/common/gcc",
+                                    *(f"{drivers}/{name}/src" for name in
+                                      ("common", "scugic", "scutimer", "uartps",
+                                       "gpiops", "ttcps", "scuwdt", "xadcps")),
+                                ))
     flags = ["-mcpu=cortex-a9", "-marm", "-mfpu=vfpv3", "-mfloat-abi=hard"]
     driver_sources = ("gpio/gpio", "tmr/tmr", "wdt/wdt", "adc/adc")
-    enabled = ["MODULE", "MODULE_XTRACE", "MODULE_XTRACE_PROTO_CTF", "TRACE"]
+    enabled = ["TRACE"]
     return includes, flags, driver_sources, enabled
 
 
-def compile_platform(cc, target, work, upstream):
+def compile_platform(cc, target, work, upstream, jobs=None):
+    from ci.build import compile_objects
+
     if target in CH32:
-        includes, flags, driver_sources, enabled = ch32_setup(work, target, upstream)
+        includes, flags, driver_sources, enabled = ch32_setup(work, target,
+                                                              upstream)
         platform_name = "CH32"
         fixture_dir = "ch32"
     else:
@@ -87,7 +90,11 @@ def compile_platform(cc, target, work, upstream):
         platform_name = "ZYNQ7000"
         fixture_dir = "zynq7000"
 
-    enabled.extend(("PLATFORM", platform_name, "CLOCK_HIRES", "IRQ", "IRQ_DEFER", "DRIVER"))
+    if os.environ.get("MRX_CI_PROGRESS"):
+        print("[ci] Progress: Generating configuration", flush=True)
+    enabled.extend(
+        ("PLATFORM", platform_name, "CLOCK_HIRES", "IRQ", "IRQ_DEFER",
+         "DRIVER"))
     enabled.extend(f"DRIVER_{name.upper()}" for name in
                    sorted({source.split("/")[0] for source in driver_sources}))
     config = work / ".config"
@@ -96,56 +103,98 @@ def compile_platform(cc, target, work, upstream):
     generated = work / "mrX"
     generated.mkdir()
     fixture = Path(__file__).resolve().parent / fixture_dir / f"{target}.hts"
-    cli = [sys.executable, "scripts/cli.py"]
+    cli = [sys.executable, "scripts"]
     subprocess.run([*cli, "kconfig", "--no-ui", "-k", "Kconfig", "-c", config,
-                     "-o", generated / "mr_config.h"], cwd=ROOT, check=True, timeout=60)
+                    "-o", generated / "mr_config.h"], cwd=ROOT, check=True,
+                   timeout=60)
     actual = (generated / "mr_config.h").read_text(encoding="utf-8")
-    missing = set(enabled) - set(re.findall(r"^#define MR_USE_(\w+)\b", actual, re.M))
+    missing = set(enabled) - set(
+        re.findall(r"^#define MR_USE_(\w+)\b", actual, re.M))
     if missing:
-        raise RuntimeError(f"Kconfig disabled requested options: {', '.join(sorted(missing))}")
-    subprocess.run([*cli, "htc", "--no-cpp", "-i", fixture, "-o", generated / "mr_hardgen.h"],
-                    cwd=ROOT, check=True, timeout=60)
+        raise RuntimeError(
+            f"Kconfig disabled requested options: {', '.join(sorted(missing))}")
+    subprocess.run([*cli, "htc", "--no-cpp", "-i", fixture, "-o",
+                    generated / "mr_hardgen.h"],
+                   cwd=ROOT, check=True, timeout=60)
 
-    flags.extend(("-std=gnu11", "-Os", "-Wall", "-Wextra", "-ftrack-macro-expansion=0",
-                  "-I", work, "-I", ROOT / "include"))
+    flags.extend(
+        ("-std=gnu11", "-Os", "-Wall", "-Wextra", "-ftrack-macro-expansion=0",
+         "-I", work, "-I", ROOT / "include"))
     for include in includes:
         flags.extend(("-isystem", include))
     platform = Path("platform")
     sources = [platform / "platform.c"]
-    sources.extend(path.relative_to(ROOT) for path in sorted((ROOT / platform / "port").glob("*.c")))
-    sources.extend(platform / "drivers" / f"{source}.c" for source in driver_sources)
+    sources.extend(path.relative_to(ROOT) for path in
+                   sorted((ROOT / platform / "port").glob("*.c")))
+    sources.extend(
+        platform / "drivers" / f"{source}.c" for source in driver_sources)
 
-    def compile_one(source):
-        obj = (work / source).with_suffix(".o")
-        obj.parent.mkdir(parents=True, exist_ok=True)
-        command = [cc, *flags, "-c", source, "-o", obj]
-        try:
-            result = subprocess.run(command, cwd=ROOT, capture_output=True, text=True, timeout=180)
-        except subprocess.TimeoutExpired as exc:
-            result = subprocess.CompletedProcess(command, 1, "",
-                                                 f"Compilation timed out after {exc.timeout}s\n")
-        return source, result
-
-    with ThreadPoolExecutor(max_workers=min(8, os.cpu_count() or 1)) as pool:
-        results = list(pool.map(compile_one, sources))
-    for source, result in results:
-        print(f"{'FAIL' if result.returncode else 'PASS'} {source}")
-        print(result.stdout + result.stderr, end="")
-    passed = sum(result.returncode == 0 for _, result in results)
-    print(f"{passed}/{len(results)} {target} platform objects compiled")
-    return passed == len(results)
+    return compile_objects(ROOT, work, cc, flags, sources, target, jobs)
 
 
-if __name__ == "__main__":
+def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
+    """Parse arguments for one CH32 or Zynq compile job."""
+    from ci.build import add_jobs_argument
+
     parser = argparse.ArgumentParser(description=__doc__)
+    add_jobs_argument(parser)
     parser.add_argument("target", choices=(*CH32, "zed"))
     parser.add_argument("--cc", help="cross compiler executable")
     parser.add_argument("--upstream-sdk", action="store_true",
                         help="Compile against the official SDK repository's default branch HEAD")
-    args = parser.parse_args()
-    cc = args.cc or ("riscv-none-elf-gcc" if args.target in CH32 else "arm-none-eabi-gcc")
+    return parser.parse_args(argv)
+
+
+def _run_job(argv: list[str]) -> int:
+    """Install and compile the selected platform in its private workspace."""
+    from ci.sdk_cache import SDKError
+
+    args = parse_args(argv)
+    ch32 = args.target in CH32
+    cc = args.cc or ("riscv-none-elf-gcc" if ch32 else "arm-none-eabi-gcc")
+    platform = "wch/ch32" if ch32 else "xilinx/zynq7000"
     try:
-        with TemporaryDirectory(prefix=f"{args.target}-", dir=os.environ.get("RUNNER_TEMP")) as directory:
-            sys.exit(0 if compile_platform(cc, args.target, Path(directory), args.upstream_sdk) else 1)
+        if os.environ.get("MRX_CI_PROGRESS"):
+            print("[ci] Progress: Installing platform", flush=True)
+        subprocess.run([
+            sys.executable, "scripts", "platform", "install",
+            "-i", f"arch/{platform}/install.toml",
+        ], cwd=ROOT, check=True, timeout=60)
+        with TemporaryDirectory(prefix=f"{args.target}-",
+                                dir=os.environ.get("RUNNER_TEMP")) as directory:
+            return 0 if compile_platform(
+                cc, args.target, Path(directory), args.upstream_sdk, args.jobs) else 1
+    except SDKError as exc:
+        raise SystemExit(f"[ci] ERROR: {args.target} SDK: {exc}") from None
     except subprocess.TimeoutExpired as exc:
-        sys.exit(f"{args.target}: command timed out after {exc.timeout}s: {exc.cmd}")
+        raise SystemExit(
+            f"{args.target}: command timed out after {exc.timeout}s: {exc.cmd}"
+        ) from exc
+
+
+def main(argv: list[str] | None = None) -> int:
+    """Run one vendor compile job without modifying the source checkout."""
+    from ci.workspace import invoke_job, isolated_workspace
+
+    argv = list(sys.argv[1:] if argv is None else argv)
+    args = parse_args(argv)
+    from ci.install import cached_env
+    from ci.sdk_cache import cache_environment
+    from ci.toolchain import ToolchainError, discover
+
+    try:
+        toolchain = discover(
+            "ch32" if args.target in CH32 else "arm-none-eabi", args.cc,
+            base=cached_env(ROOT, dict(os.environ)))
+    except ToolchainError as exc:
+        raise SystemExit(f"[ci] ERROR: {exc}") from exc
+    argv.extend(("--cc", toolchain.compiler))
+    env = cache_environment(ROOT, toolchain.env)
+    with isolated_workspace(ROOT) as workspace:
+        return invoke_job(workspace, "ci.platforms.compile", argv,
+                          env=env)
+
+
+if __name__ == "__main__":
+    sys.path.insert(0, str(ROOT))
+    raise SystemExit(main())

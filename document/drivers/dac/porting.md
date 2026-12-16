@@ -1,7 +1,6 @@
 # DAC 驱动移植指南
 
-本文面向平台与外设驱动开发者，说明如何实现 `mr_dac_ops_t` 并接入 DAC 驱动框架。公共
-API 与使用方式见 [DAC 驱动](dac.md)。
+本文面向平台与外设驱动开发者，说明如何实现 `mr_dac_ops_t` 并接入 DAC 驱动框架。公共 API 与使用方式见 [DAC 驱动](dac.md)。
 
 ## 移植边界
 
@@ -19,8 +18,7 @@ API 与使用方式见 [DAC 驱动](dac.md)。
 
 ## 操作表（ops）
 
-Backend 需提供 `mr_dac_ops_t` 实例，并挂载到 `MR_DAC_DEFINE` /
-`MR_HT_DAC_INSTALL`。
+Backend 需提供 `mr_dac_ops_t` 实例，并挂载到 `MR_DAC_DEFINE` / `MR_HT_DAC_INSTALL`。
 
 ### 必需回调
 
@@ -32,8 +30,7 @@ Backend 需提供 `mr_dac_ops_t` 实例，并挂载到 `MR_DAC_DEFINE` /
 
 ### 可选回调
 
-`stream_*` 四个成员仅在 `MR_USE_DRIVER_DAC_STREAM` 开启时存在于结构体中，且彼此独立，未实现的成员置
-`MR_NULL`。
+`stream_*` 四个成员仅在 `MR_USE_DRIVER_DAC_STREAM` 开启时存在于结构体中，且彼此独立，未实现的成员置 `MR_NULL`。
 
 | 成员             | 原型要点                                                                     | 约定                                                     |
 |------------------|------------------------------------------------------------------------------|----------------------------------------------------------|
@@ -45,38 +42,26 @@ Backend 需提供 `mr_dac_ops_t` 实例，并挂载到 `MR_DAC_DEFINE` /
 
 ## 关键契约
 
-- **调用上下文**：公共层不切换上下文，所有 `ops` 均在调用者上下文同步执行。事件上报由
-  backend 在 ISR 或传输线程中调用 `mr_dac_event_raise(drv, events)`，不能在 ISR
-  中阻塞。
-- **缓冲区归属**：普通 `write` 返回前若硬件尚未取走数据，backend 必须自行拷贝；
-  `stream_start` 成功后，`seq->buf` 在 `stream_stop`
-  返回或非循环模式完成前归硬件（DMA/ISR）访问，backend 需处理 Cache 一致性（如有）。
-- **DONE 完成语义**：有限流（非循环模式）的 `MR_DAC_WAIT_STREAM_DONE`
-  应在最后一个样本实际交付输出之后发出，避免将最后一次 DMA 请求提交误报为物理输出结束。
-- **外部触发边界**：当 `config->source == MR_DAC_STREAM_SOURCE_EXTERNAL` 时，DAC
-  backend 仅负责将外设武装为外部触发模式；定时器/PWM 等外部触发生产者的配置与启停由应用或对应驱动负责。
-- **Shutdown 交互**：`mr_driver_shutdown` 会调用已实现的 `stream_stop`
-  。若驱动未处于删除流程且 `stream_stop` 返回错误，公共层会中止 shutdown
-  并保留等待队列以便重试。
+- **调用上下文**：公共层不切换上下文，所有 `ops` 均在调用者上下文同步执行。事件上报由 backend 在 ISR 或传输线程中调用 `mr_dac_event_raise(drv, events)`，不能在 ISR 中阻塞。
+- **缓冲区归属**：普通 `write` 返回前若硬件尚未取走数据，backend 必须自行拷贝；`stream_start` 成功后，`seq->buf` 在 `stream_stop` 返回或非循环模式完成前归硬件（DMA/ISR）访问，backend 需处理 Cache 一致性（如有）。
+- **DONE 完成语义**：有限流（非循环模式）的 `MR_DAC_WAIT_STREAM_DONE` 应在最后一个样本实际交付输出之后发出，避免将最后一次 DMA 请求提交误报为物理输出结束。
+- **外部触发边界**：当 `config->source == MR_DAC_STREAM_SOURCE_EXTERNAL` 时，DAC backend 仅负责将外设武装为外部触发模式；定时器/PWM 等外部触发生产者的配置与启停由应用或对应驱动负责。
+- **Shutdown 交互**：`mr_driver_shutdown` 会调用已实现的 `stream_stop`。若驱动未处于删除流程且 `stream_stop` 返回错误，公共层会中止 shutdown 并保留等待队列以便重试。
 
 ## HardTree 安装
 
-使用 `<mrX/drivers/dac/mr_dac.h>` 提供的 `MR_HT_DAC_INSTALL(_id, _priv, _ops)`
-宏安装静态实例。该宏会自动从 HardTree 节点读取以下标准属性初始化 `mr_dac_data_t`：
+使用 `<mrX/drivers/dac/mr_dac.h>` 提供的 `MR_HT_DAC_INSTALL(_id, _priv, _ops)` 宏安装静态实例，对应 `mrx,dac-controller` binding（`drivers/dac/dac-controller.binding.toml`）。该宏会自动从 HardTree 节点读取以下标准属性初始化 `mr_dac_data_t`：
 
-| 属性           | 类型 | 默认值       | 说明                        |
-|----------------|------|--------------|-----------------------------|
-| `ref_internal` | int  | `3300`       | 内部参考电压标称值（mV）    |
-| `exist_mask`   | int  | `0xffffffff` | 存在的物理通道掩码（32 位） |
+| 属性（HardTree / C 标识符）      | 类型 | 默认值       | 说明                        |
+|----------------------------------|------|--------------|-----------------------------|
+| `ref-internal`（`ref_internal`） | int  | `3300`       | 内部参考电压标称值（mV）    |
+| `exist-mask`（`exist_mask`）     | int  | `0xffffffff` | 存在的物理通道掩码（32 位） |
 
-外设寄存器基址、时钟、引脚复用、DMA 通道与 IRQ 号等芯片私有信息由平台自行在节点中定义并填充
-`_priv`。
+外设寄存器基址、时钟、引脚复用、DMA 通道与 IRQ 号等芯片私有信息由平台自行在节点中定义并填充 `_priv`。
 
 ## 验收要点
 
 - [ ] `channel_configure` 拒绝不支持的参考源，且 `channel_configuration` 回读一致。
-- [ ] `write` 对越界码值返回明确错误，`channels == 0` 或 `size == 0` 时安全返回
-  `0`。
-- [ ] 启用流功能时，`stream_start` / `stream_stop` / `stream_is_busy` /
-  `stream_offset` 状态一致；有限流 DONE 与循环流 HALF/DONE 语义准确。
+- [ ] `write` 对越界码值返回明确错误，`channels == 0` 或 `size == 0` 时安全返回 `0`。
+- [ ] 启用流功能时，`stream_start` / `stream_stop` / `stream_is_busy` / `stream_offset` 状态一致；有限流 DONE 与循环流 HALF/DONE 语义准确。
 - [ ] `mr_driver_shutdown` 与 `mr_dac_del` 后硬件已彻底停止，无残留中断或 DMA 访问。

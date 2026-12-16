@@ -1,0 +1,37 @@
+compatible = "win,flash"
+description = "Windows file-backed simulated NOR Flash"
+bus = "flash"
+
+[properties."win,path"]
+type = "string"
+description = "Host backing file path"
+
+[properties."win,size"]
+type = "int"
+min = 1
+description = "Flash total size in bytes"
+
+[properties."win,erase-size"]
+type = "int"
+min = 1
+description = "Erase sector size in bytes"
+
+[properties."win,program-size"]
+type = "int"
+min = 1
+description = "Minimum program unit size in bytes"
+
+[properties."win,page-size"]
+type = "int"
+min = 1
+description = "Program page size in bytes"
+
+[properties."win,erased-byte"]
+type = "int"
+min = 0
+max = 0xff
+description = "Erased byte value (default 0xff)"
+
+[properties."win,strict"]
+type = ["bool", "int", "ident"]
+description = "Enable strict NOR Flash erase/program semantics"

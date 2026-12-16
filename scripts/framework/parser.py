@@ -15,6 +15,8 @@ converted into process exit codes by the application.
 from argparse import Action, ArgumentParser, Namespace
 from argparse import RawDescriptionHelpFormatter
 from dataclasses import dataclass
+from typing import TextIO
+import sys
 
 from .registry import CommandNode
 
@@ -22,10 +24,12 @@ from .registry import CommandNode
 class ParserExit(Exception):
     """Internal non-process exit raised by argparse actions."""
 
-    def __init__(self, status: int) -> None:
-        """Store the requested parser exit status."""
+    def __init__(self, status: int,
+                 output: tuple[tuple[str, bool], ...]) -> None:
+        """Store the exit status and output of the parser that stopped."""
         super().__init__(status)
         self.status = status
+        self.output = output
 
 
 @dataclass(slots=True, frozen=True)
@@ -37,50 +41,38 @@ class ParseOutcome:
     output: tuple[tuple[str, bool], ...] = ()
 
 
-def make_parser(prog: str, description: str = "") -> ArgumentParser:
+class CommandArgumentParser(ArgumentParser):
+    """Capture help and argument errors without exiting the process."""
+
+    def __init__(self, *args, **kwargs) -> None:
+        self._output: list[tuple[str, bool]] = []
+        super().__init__(*args, **kwargs)
+
+    def _print_message(
+            self, message: str | None, file: TextIO | None = None,
+    ) -> None:
+        if message:
+            self._output.append((message, file is sys.stderr))
+
+    def exit(self, status: int = 0, message: str | None = None) -> None:
+        if message:
+            self._output.append((message, status != 0))
+        output = tuple(self._output)
+        self._output.clear()
+        raise ParserExit(status, output)
+
+    def error(self, message: str) -> None:
+        self._print_message(self.format_usage(), sys.stderr)
+        self.exit(2, f"{self.prog}: error: {message}\n")
+
+
+def make_parser(prog: str, description: str = "") -> CommandArgumentParser:
     """Create a command parser with a stable help formatter."""
-    return ArgumentParser(
+    return CommandArgumentParser(
         prog=prog,
         description=description,
         formatter_class=RawDescriptionHelpFormatter,
     )
-
-
-def adopt_parser(parser: ArgumentParser) -> ArgumentParser:
-    """Make an argparse parser capture output instead of exiting."""
-    parser.output = []  # type: ignore[attr-defined]
-
-    def _print_message(message: str | None, file: object = None) -> None:
-        """Capture argparse messages instead of writing them to a stream."""
-        del file
-        if message:
-            parser.output.append((message, False))  # type: ignore[attr-defined]
-
-    def exit_parser(status: int = 0, message: str | None = None) -> None:
-        """Raise a captured parser exit instead of calling sys.exit()."""
-        if message:
-            parser.output.append(
-                (message, status != 0))  # type: ignore[attr-defined]
-        raise ParserExit(status)
-
-    def error(message: str) -> None:
-        """Capture usage plus the argparse error and abort parsing."""
-        parser.output.append(
-            (parser.format_usage(), True))  # type: ignore[attr-defined]
-        parser.output.append((f"{parser.prog}: error: {message}\n",
-                              True))  # type: ignore[attr-defined]
-        raise ParserExit(2)
-
-    parser._print_message = _print_message  # type: ignore[method-assign]
-    parser.exit = exit_parser  # type: ignore[method-assign]
-    parser.error = error  # type: ignore[method-assign]
-    for action in parser._actions:
-        choices = getattr(action, "choices", None)
-        if isinstance(choices, dict):
-            for subparser in choices.values():
-                if isinstance(subparser, ArgumentParser):
-                    adopt_parser(subparser)
-    return parser
 
 
 class CommandParser:
@@ -111,7 +103,7 @@ class CommandParser:
                 f"{subcommand_text}\n\n{parser.epilog}"
                 if parser.epilog else subcommand_text
             )
-        return adopt_parser(parser)
+        return parser
 
     def parse(self, node: CommandNode, arguments: list[str]) -> ParseOutcome:
         """Parse arguments for one resolved command node."""
@@ -122,7 +114,7 @@ class CommandParser:
             return ParseOutcome(
                 arguments=None,
                 exit_code=exc.status,
-                output=tuple(getattr(parser, "output", ())),
+                output=exc.output,
             )
         return ParseOutcome(arguments=namespace)
 

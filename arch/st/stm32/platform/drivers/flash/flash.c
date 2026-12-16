@@ -10,10 +10,7 @@
 #if defined(MR_USE_DRIVER_FLASH)
 #include <mrX/drivers/flash/mr_flash.h>
 #include <mrX/libc/mr_string.h>
-#if defined(MR_USE_DCACHE) || defined(MR_USE_ICACHE)
 #include <mrX/port/mr_port_cache.h>
-#define FLASH_USE_CACHE
-#endif /* defined(MR_USE_DCACHE) || defined(MR_USE_ICACHE) */
 
 /* HardTree compatible */
 #define MR_HT_COMPAT                    st_stm32_flash
@@ -59,17 +56,36 @@ MR_UNUSED static const mr_flash_ops_t __flash_ops = {
 #endif /* defined(STM32H503xx) || defined(STM32H523xx)                         \
         || defined(STM32H533xx) */
 
-#if defined(FLASH_USE_CACHE)
-static void flash_cache_drop(mr_uint32_t addr, mr_uint32_t size) {
-    /* Invalidate cached flash contents */
+static mr_err_t flash_finish(mr_err_t ret, mr_uint32_t addr, mr_uint32_t size) {
+    mr_err_t status;
+
+    /* Lock FLASH, preserving the first error */
+    status = mr_stm32_hal_status(HAL_FLASH_Lock());
+    if (ret == 0) {
+        ret = status;
+    }
+
+    /* Invalidate all modified bytes even after a partial failure */
+    if (size == 0U) {
+        return ret;
+    }
 #if defined(MR_USE_DCACHE)
-    mr_port_dcache_invalidate((const void *)addr, size);
+    status = mr_port_dcache_invalidate((const void *)addr, size);
+    if (ret == 0) {
+        ret = status;
+    }
 #endif /* defined(MR_USE_DCACHE) */
 #if defined(MR_USE_ICACHE)
-    mr_port_icache_invalidate((const void *)addr, size);
+    status = mr_port_icache_invalidate((const void *)addr, size);
+    if (ret == 0) {
+        ret = status;
+    }
 #endif /* defined(MR_USE_ICACHE) */
+#if !defined(MR_USE_DCACHE) && !defined(MR_USE_ICACHE)
+    MR_IGNORE(addr);
+#endif /* !defined(MR_USE_DCACHE) && !defined(MR_USE_ICACHE) */
+    return ret;
 }
-#endif /* defined(FLASH_USE_CACHE) */
 
 static void flash_locate(mr_uint64_t offset, uint32_t *banks,
                          uint32_t *sector) {
@@ -155,9 +171,7 @@ static mr_ssize_t flash_program(const mr_driver_t *drv, mr_uint64_t offset,
                                 const mr_uint8_t *buf, mr_size_t size) {
     uint32_t word[STM32_FLASH_WORD_SIZE / sizeof(uint32_t)];
     mr_uint32_t addr, done, chunk, skip;
-#if defined(FLASH_USE_CACHE)
     mr_uint32_t base;
-#endif /* defined(FLASH_USE_CACHE) */
     mr_err_t ret;
 
     MR_IGNORE(drv);
@@ -167,9 +181,7 @@ static mr_ssize_t flash_program(const mr_driver_t *drv, mr_uint64_t offset,
         return 0;
     }
     addr = FLASH_BASE + (mr_uint32_t)offset;
-#if defined(FLASH_USE_CACHE)
     base = addr;
-#endif /* defined(FLASH_USE_CACHE) */
     done = 0U;
 
     /* Unlock FLASH */
@@ -218,39 +230,14 @@ static mr_ssize_t flash_program(const mr_driver_t *drv, mr_uint64_t offset,
     }
     ret = 0;
 _lock:
-    /* Lock FLASH, preserving the first programming error */
-    if (ret != 0) {
-        HAL_FLASH_Lock();
-#if defined(FLASH_USE_CACHE)
-        if (done != 0U) {
-            flash_cache_drop(base, done);
-        }
-#endif /* defined(FLASH_USE_CACHE) */
-        return (mr_ssize_t)ret;
-    }
-    ret = mr_stm32_hal_status(HAL_FLASH_Lock());
-    if (ret != 0) {
-#if defined(FLASH_USE_CACHE)
-        if (done != 0U) {
-            flash_cache_drop(base, done);
-        }
-#endif /* defined(FLASH_USE_CACHE) */
-        return ret;
-    }
-
-#if defined(FLASH_USE_CACHE)
-    /* Invalidate cached FLASH contents */
-    flash_cache_drop(base, done);
-#endif /* defined(FLASH_USE_CACHE) */
-    return (mr_ssize_t)done;
+    ret = flash_finish(ret, base, done);
+    return (ret != 0) ? ret : (mr_ssize_t)done;
 }
 
 static mr_err_t flash_erase(const mr_driver_t *drv, mr_uint64_t offset,
                             mr_uint64_t size) {
     uint32_t banks, sector, sector_error;
-#if defined(FLASH_USE_CACHE)
     mr_uint32_t base, erased;
-#endif /* defined(FLASH_USE_CACHE) */
     FLASH_EraseInitTypeDef init = {0};
     mr_err_t ret;
 
@@ -267,10 +254,8 @@ static mr_err_t flash_erase(const mr_driver_t *drv, mr_uint64_t offset,
         return 0;
     }
 
-#if defined(FLASH_USE_CACHE)
     base = FLASH_BASE + (mr_uint32_t)offset;
     erased = 0U;
-#endif /* defined(FLASH_USE_CACHE) */
 
     /* Unlock FLASH */
     ret = mr_stm32_hal_status(HAL_FLASH_Unlock());
@@ -292,23 +277,10 @@ static mr_err_t flash_erase(const mr_driver_t *drv, mr_uint64_t offset,
         }
         offset += STM32_FLASH_SECTOR_SIZE;
         size -= STM32_FLASH_SECTOR_SIZE;
-#if defined(FLASH_USE_CACHE)
         erased += STM32_FLASH_SECTOR_SIZE;
-#endif /* defined(FLASH_USE_CACHE) */
     }
 
-    /* Lock FLASH, preserving the first erase error */
-    if (HAL_FLASH_Lock() != HAL_OK) {
-        ret = (ret != 0) ? ret : -MR_EIO;
-    }
-
-#if defined(FLASH_USE_CACHE)
-    /* Invalidate cached FLASH contents for all erased sectors */
-    if (erased != 0U) {
-        flash_cache_drop(base, erased);
-    }
-#endif /* defined(FLASH_USE_CACHE) */
-    return ret;
+    return flash_finish(ret, base, erased);
 }
 
 /* Instance install */

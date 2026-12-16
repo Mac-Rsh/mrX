@@ -1,0 +1,43 @@
+compatible = "st,stm32-dma"
+description = "STM32 DMA / GPDMA controller"
+include = ["st,stm32-common", "mrx,dma-controller"]
+one-of = [["st,dmax", "st,gpdmax"]]
+
+[properties."st,dmax"]
+type = "ident"
+description = "Classic DMA/BDMA controller identifier (e.g. DMA1)"
+
+[properties."st,gpdmax"]
+type = "ident"
+description = "GPDMA controller identifier (e.g. GPDMA1)"
+
+[properties."st,requests"]
+type = "tuple-array"
+required = true
+min-items = 1
+max-items = 16
+elements = [
+    { type = ["int", "ident"], description = "DMA request ID or symbol" },
+    { type = ["int", "ident"], optional = true, description = "Optional GPDMA TriggerMode" },
+    { type = ["int", "ident"], optional = true, description = "Optional GPDMA TriggerPolarity" },
+    { type = ["int", "ident"], optional = true, description = "Optional GPDMA TriggerSelection" },
+]
+description = "Per-channel DMA request routes"
+
+[properties.exist-mask]
+type = "int"
+min = 0
+description = "Bitmask of available DMA channels"
+
+[pattern-properties."^st,irqn-([0-9]|1[0-5])$"]
+type = "ident"
+description = "DMA channel/stream IRQn identifier"
+
+[pattern-properties."^st,irq-handler-([0-9]|1[0-5])$"]
+type = "ident"
+description = "DMA channel/stream IRQ handler function name"
+
+[pattern-properties."^st,irq-mask-([0-9]|1[0-5])$"]
+type = "int"
+min = 0
+description = "Shared IRQ channel dispatch bitmask"

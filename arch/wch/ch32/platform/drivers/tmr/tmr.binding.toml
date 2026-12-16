@@ -1,0 +1,39 @@
+compatible = "wch,ch32-tmr"
+description = "WCH CH32 hardware timer controller"
+include = ["wch,ch32-common"]
+bus = "tmr"
+
+[properties."wch,timx"]
+type = "ident"
+required = true
+description = "CH32 TIM peripheral identifier (e.g. TIM5)"
+
+[properties."wch,irqn"]
+type = "ident"
+requires = ["wch,irq-handler"]
+description = "Optional timer IRQn identifier"
+
+[properties."wch,irq-handler"]
+type = "ident"
+requires = ["wch,irqn"]
+description = "Optional timer IRQ handler function name"
+
+[properties."wch,tim3-input-hz"]
+type = "int"
+min = 0
+description = "Optional TIM3 input clock frequency in Hz"
+
+[properties."wch,tim3-dma-compare"]
+type = "int"
+min = 0
+description = "Optional TIM3 DMA compare channel"
+
+[properties."wch,tim3-cc1-ticks"]
+type = "int"
+min = 0
+description = "Optional TIM3 CC1 ticks"
+
+[properties."wch,tim3-cc2-ticks"]
+type = "int"
+min = 0
+description = "Optional TIM3 CC2 ticks"

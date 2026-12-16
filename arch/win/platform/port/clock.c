@@ -16,6 +16,9 @@
 #define CLOCK_100NS_PER_MILLISECOND     (10000ULL)
 #define CLOCK_US_PER_SECOND             (1000000ULL)
 
+/* Performance counter frequency shared by both clocks */
+static mr_uint64_t __clock_freq;
+
 #if defined(MR_USE_CLOCK_HIRES)
 /* FILETIME Unix epoch definition */
 #define CLOCK_UNIX_EPOCH_100NS          (116444736000000000ULL)
@@ -25,9 +28,6 @@ static SRWLOCK __hires_lock = SRWLOCK_INIT;
 static LARGE_INTEGER __hires_start;
 static mr_uint64_t __hires_base;
 #endif /* defined(MR_USE_CLOCK_HIRES) */
-
-/* Performance counter frequency */
-static mr_uint64_t __clock_freq;
 
 static HANDLE tick_timer_create(void) {
 #if defined(CREATE_WAITABLE_TIMER_HIGH_RESOLUTION)
@@ -42,7 +42,7 @@ static HANDLE tick_timer_create(void) {
     }
 #endif /* defined(CREATE_WAITABLE_TIMER_HIGH_RESOLUTION) */
 
-    /* Create waitable timer */
+    /* Fall back to a standard waitable timer */
     return CreateWaitableTimer(MR_NULL, FALSE, MR_NULL);
 }
 
@@ -93,8 +93,7 @@ static DWORD WINAPI tick_thread_entry(LPVOID param) {
 
         /* Round the deadline and relative wait up to avoid early polling */
         next = issued + 1ULL;
-        next = (next / tps) * freq
-               + ((next % tps) * freq + tps - 1ULL) / tps;
+        next = (next / tps) * freq + ((next % tps) * freq + tps - 1ULL) / tps;
         remaining = next - elapsed;
         wait_100ns = (remaining * CLOCK_100NS_PER_SECOND + freq - 1ULL) / freq;
         tick_timer_wait(param, wait_100ns);
@@ -116,7 +115,8 @@ static void clock_hires_init(mr_uint64_t freq) {
     if (time.QuadPart > CLOCK_UNIX_EPOCH_100NS) {
         elapsed = time.QuadPart - CLOCK_UNIX_EPOCH_100NS;
     }
-    tick = (elapsed / CLOCK_100NS_PER_SECOND) * MR_CFG_HIRES_TICK_PER_SECOND
+    tick = (elapsed / CLOCK_100NS_PER_SECOND)
+               * MR_CFG_HIRES_TICK_PER_SECOND
            + ((elapsed % CLOCK_100NS_PER_SECOND) * MR_CFG_HIRES_TICK_PER_SECOND)
                  / CLOCK_100NS_PER_SECOND;
 
@@ -168,7 +168,7 @@ mr_uint64_t mr_port_clock_hires_tick(void) {
     freq = __clock_freq;
     ReleaseSRWLockShared(&__hires_lock);
 
-    /* Ignore a counter sample that precedes a baseline set on another CPU */
+    /* Return the baseline if the clock is uninitialized or has not advanced */
     if ((freq == 0ULL) || (count.QuadPart <= start.QuadPart)) {
         return tick;
     }
@@ -192,7 +192,7 @@ void mr_port_clock_busy_wait(mr_uint32_t us) {
     LARGE_INTEGER frequency, start, end;
     mr_uint64_t freq, wait_ticks;
 
-    /* Use a local frequency so this also works before platform initialization */
+    /* Use a local frequency so this works before platform initialization */
     if ((us == 0U) || (!QueryPerformanceFrequency(&frequency))
         || (frequency.QuadPart <= 0)) {
         return;
@@ -200,9 +200,10 @@ void mr_port_clock_busy_wait(mr_uint32_t us) {
 
     /* Round up so a fractional counter tick does not shorten the delay */
     freq = (mr_uint64_t)frequency.QuadPart;
-    wait_ticks = (us / CLOCK_US_PER_SECOND) * freq
-                 + ((us % CLOCK_US_PER_SECOND) * freq + CLOCK_US_PER_SECOND
-                    - 1ULL) / CLOCK_US_PER_SECOND;
+    wait_ticks =
+        (us / CLOCK_US_PER_SECOND) * freq
+        + ((us % CLOCK_US_PER_SECOND) * freq + CLOCK_US_PER_SECOND - 1ULL)
+              / CLOCK_US_PER_SECOND;
 
     /* Get start time */
     QueryPerformanceCounter(&start);

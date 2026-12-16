@@ -1,0 +1,39 @@
+compatible = ["spi_gpio", "spi,gpio"]
+description = "Bit-banged GPIO SPI master controller"
+bus = "spi"
+
+[properties.sck]
+type = "tuple"
+required = true
+elements = [
+    { type = "ref", target-bus = "gpio" },
+    { type = "int", min = 0 },
+]
+description = "SCK GPIO pin specifier <&gpio pin>"
+
+[properties.mosi]
+type = "tuple"
+required = true
+elements = [
+    { type = "ref", target-bus = "gpio" },
+    { type = "int", min = 0 },
+]
+description = "MOSI GPIO pin specifier <&gpio pin>"
+
+[properties.miso]
+type = "tuple"
+elements = [
+    { type = "ref", target-bus = "gpio" },
+    { type = "int", min = 0 },
+]
+description = "Optional MISO GPIO pin specifier <&gpio pin>"
+
+[properties.cs]
+type = "tuple-array"
+required = true
+min-items = 1
+elements = [
+    { type = "ref", target-bus = "gpio" },
+    { type = "int", min = 0 },
+]
+description = "Chip-select GPIO pin specifiers <&gpio pin>, ..."

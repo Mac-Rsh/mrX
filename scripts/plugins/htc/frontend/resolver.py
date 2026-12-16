@@ -11,7 +11,7 @@ Resolves source files and include directives for the preprocessor stage.
 @license SPDX-License-Identifier: Apache-2.0
 """
 
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 
 from ..common import Diagnostics, ErrorCode
 from .directives import DirectiveParser
@@ -51,6 +51,13 @@ class SourceResolver:
             if resolved is not None:
                 return resolved
         return None
+
+    @staticmethod
+    def is_relative_include(raw_path: str) -> bool:
+        """Apply the source include path rules on every host."""
+        path = PureWindowsPath(raw_path)
+        return bool(raw_path) and "\0" not in raw_path and not path.anchor \
+            and ".." not in path.parts
 
     @staticmethod
     def resolve_file(path: Path) -> Path | None:

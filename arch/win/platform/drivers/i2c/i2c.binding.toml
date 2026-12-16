@@ -1,0 +1,3 @@
+compatible = "win,i2c"
+description = "Windows simulated I2C master bus"
+bus = "i2c"

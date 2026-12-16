@@ -23,7 +23,7 @@ import shutil
 import tomllib
 
 from framework.command import Command, CommandResult, CommandSpec
-from framework.completion import FILE_COMPLETION, attach_path_completion
+from framework.completion import DIRECTORY_COMPLETION, FILE_COMPLETION, attach_path_completion
 from framework.console import Console
 from framework.context import CommandContext
 
@@ -75,7 +75,7 @@ class PlatformReporter:
     def format_path(self, path: Path) -> str:
         """Return a concise path relative to the session directory."""
         try:
-            display_path = path.resolve().relative_to(self.cwd.resolve())
+            display_path = path.resolve().relative_to(self.cwd)
         except ValueError:
             display_path = path
         return display_path.as_posix()
@@ -110,6 +110,11 @@ class PlatformCommand(Command):
             "--input",
             help="Input platform '.toml' file path",
         ), FILE_COMPLETION)
+        attach_path_completion(parser.add_argument(
+            "-o",
+            "--output",
+            help="Output root (overrides the install.toml destination)",
+        ), DIRECTORY_COMPLETION)
         parser.add_argument(
             "--dry-run",
             action="store_true",
@@ -124,7 +129,7 @@ class PlatformCommand(Command):
     def execute(self, context: CommandContext,
                 arguments: Namespace) -> CommandResult:
         """Execute the platform workflow."""
-        reporter = PlatformReporter(context.console, context.cwd)
+        reporter = PlatformReporter(context.console, context.cwd.resolve())
         try:
             if arguments.action == "install":
                 return self._run_install(context, arguments, reporter)
@@ -132,7 +137,7 @@ class PlatformCommand(Command):
                 return self._run_uninstall(context, arguments, reporter)
             if arguments.action == "status":
                 return self._run_status(context, arguments, reporter)
-        except ValueError as exc:
+        except (OSError, ValueError) as exc:
             return CommandResult.failure(str(exc))
         return CommandResult.failure(
             f"Unknown platform action: {arguments.action}"
@@ -149,12 +154,14 @@ class PlatformCommand(Command):
                 code="MISSING_INPUT",
             )
         input_path = context.resolve_path(arguments.input)
-        if not input_path.exists():
+        if not input_path.is_file():
             return CommandResult.failure(
                 f"Platform file not found: {arguments.input}"
             )
 
-        result = cls._resolve_platform(input_path)
+        output = context.resolve_path(arguments.output) if arguments.output else None
+        result = cls._resolve_platform(input_path, output)
+        cls._validate_install(result)
         if arguments.dry_run:
             cls._print_install_plan(result, reporter)
             return CommandResult.success()
@@ -169,17 +176,9 @@ class PlatformCommand(Command):
                        reporter: PlatformReporter) -> CommandResult:
         """Uninstall the current platform by restoring saved old state."""
         output_root = cls._parse_output_root(context, arguments)
-        if output_root is None:
-            return CommandResult.failure(
-                "Failed to resolve platform output directory"
-            )
-
-        if arguments.dry_run:
-            cls._print_uninstall_plan(output_root, reporter)
-            return CommandResult.success()
-
-        cls._uninstall(output_root, arguments.force, reporter)
-        reporter.write(f"Build: {output_root}")
+        cls._uninstall(output_root, arguments.force, reporter, dry_run=arguments.dry_run)
+        if not arguments.dry_run:
+            reporter.write(f"Build: {output_root}")
         return CommandResult.success()
 
     @classmethod
@@ -188,47 +187,36 @@ class PlatformCommand(Command):
                     reporter: PlatformReporter) -> CommandResult:
         """Print the current platform install status."""
         output_root = cls._parse_output_root(context, arguments)
-        if output_root is None:
-            return CommandResult.failure(
-                "Failed to resolve platform output directory"
-            )
-
         cls._print_status(output_root, reporter)
         return CommandResult.success()
 
     @classmethod
     def _parse_output_root(cls, context: CommandContext,
-                           arguments: Namespace) -> Path | None:
+                           arguments: Namespace) -> Path:
         """Resolve the output root for uninstall or status."""
+        if arguments.output:
+            return context.resolve_path(arguments.output)
         if not arguments.input:
             return context.cwd.resolve()
 
         input_path = context.resolve_path(arguments.input)
-        if not input_path.exists():
-            context.console.write(
-                f"Platform file not found: {arguments.input}")
-            return None
-        try:
-            data = cls._load_platform(input_path)
-            return cls._resolve_directory(input_path, data.get("dir")).output
-        except ValueError as exc:
-            context.console.write(str(exc))
-            return None
+        if not input_path.is_file():
+            raise ValueError(f"Platform file not found: {arguments.input}")
+        data = cls._load_platform(input_path)
+        return cls._resolve_directory(input_path, data.get("dir")).output
 
     @classmethod
-    def _resolve_platform(cls, toml_path: Path) -> PlatformResult:
+    def _resolve_platform(cls, toml_path: Path, output: Path | None = None) -> PlatformResult:
         """Resolve one platform file into concrete copy entries."""
         data = cls._load_platform(toml_path)
         platform = data["platform"]
-        directory = cls._resolve_directory(toml_path, data.get("dir"))
-        entries_by_target: dict[str, CopyEntry] = {}
+        directory = cls._resolve_directory(toml_path, data.get("dir"), output)
+        entries_by_target: dict[Path, CopyEntry] = {}
 
         for item in platform.get("add", []):
             for entry in cls._resolve_add_rule(directory, item["src"],
                                                item["dst"]):
-                # Validate that the target path stays under the output directory
-                cls._relative_to_output(directory.output, entry.target)
-                entries_by_target[str(entry.target)] = entry
+                entries_by_target[entry.target] = entry
 
         return PlatformResult(
             name=platform["name"],
@@ -279,16 +267,17 @@ class PlatformCommand(Command):
             cls,
             toml_path: Path,
             directory: dict | None,
+            output: Path | None = None,
     ) -> PlatformDir:
         """Resolve the working directories for one platform file."""
         if directory is None:
-            return PlatformDir(source=toml_path.parent, output=toml_path.parent)
+            return PlatformDir(source=toml_path.parent, output=output or toml_path.parent)
 
         return PlatformDir(
             source=cls._resolve_dir_path(toml_path, directory["src"],
                                          "source dir"),
-            output=cls._resolve_dir_path(toml_path, directory["dst"],
-                                         "output dir"),
+            output=output or cls._resolve_dir_path(toml_path, directory["dst"],
+                                                   "output dir"),
         )
 
     @classmethod
@@ -339,6 +328,8 @@ class PlatformCommand(Command):
         for source_path, relative_path in sources.files:
             if sources.keep_structure:
                 target_path = (target_root / relative_path).resolve()
+            elif dst.rstrip().endswith(("/", "\\")) or dst_text == ".":
+                target_path = (target_root / source_path.name).resolve()
             else:
                 target_path = cls._resolve_single_file_target(
                     target_root, source_path)
@@ -374,14 +365,43 @@ class PlatformCommand(Command):
 
         anchor = source_root / cls._glob_anchor(pattern)
         files: list[tuple[Path, Path]] = []
+        expanded: set[Path] = set()
         for match in matches:
+            # Recursive globs can match both a directory and its entire tree.
+            if expanded and any(parent in expanded for parent in match.parents):
+                if not match.is_symlink():
+                    continue
             if match.is_dir():
+                expanded.add(match)
+                relative_dir = match.relative_to(anchor)
                 for child, relative_path in cls._walk_directory(match):
-                    files.append(
-                        (child, match.relative_to(anchor) / relative_path))
+                    files.append((child, relative_dir / relative_path))
                 continue
             files.append((match.resolve(), match.relative_to(anchor)))
         return files
+
+    @classmethod
+    def _validate_install(cls, result: PlatformResult) -> None:
+        """Check the destination before either previewing or copying files."""
+        output = result.directory.output
+        cls._check_state_paths(output)
+        if cls._manifest_path(output).exists() or cls._old_dir(output).exists():
+            raise ValueError(
+                f"Platform already installed or has saved state: {cls._state_dir(output)}. "
+                "Run `platform status` to inspect it.")
+        cls._check_pending_install(output)
+        targets = {entry.target for entry in result.entries}
+        checked_parents: set[Path] = set()
+        for parent in (output, *output.parents):
+            if parent.exists() and not parent.is_dir():
+                raise ValueError(f"Output parent is not a directory: {parent}")
+            checked_parents.add(parent)
+
+        for entry in result.entries:
+            cls._relative_to_output(output, entry.target)
+            if not entry.source.is_file():
+                raise ValueError(f"Source is not a file: {entry.source}")
+            cls._check_target_file(entry.target, checked_parents, targets)
 
     @classmethod
     def _install(cls, result: PlatformResult,
@@ -394,22 +414,17 @@ class PlatformCommand(Command):
         tmp_dir = cls._tmp_dir(output_root)
         tmp_manifest_path = state_dir / f"{cls.MANIFEST_NAME}.tmp"
 
-        if manifest_path.exists() or old_dir.exists():
-            raise ValueError(
-                f"Platform already installed: {state_dir}. "
-                "Run `platform uninstall` first."
-            )
-
-        if tmp_dir.exists():
-            raise ValueError(
-                f"Incomplete platform state found: {tmp_dir}. "
-                "Restore or move this backup before installing again."
-            )
         tmp_dir.mkdir(parents=True)
+        # Another installer might have committed since the first validation.
+        if manifest_path.exists() or old_dir.exists():
+            tmp_dir.rmdir()
+            raise ValueError(f"Platform already installed: {state_dir}")
 
+        backup_ready = False
         try:
             old_manifest = cls._backup_old_state(result, tmp_dir)
             cls._write_json(tmp_dir / cls.OLD_MANIFEST_NAME, old_manifest)
+            backup_ready = True
 
             files = cls._copy_files(result.entries, output_root, reporter)
             manifest = {
@@ -422,11 +437,19 @@ class PlatformCommand(Command):
             cls._write_json(tmp_manifest_path, manifest)
             tmp_dir.replace(old_dir)
             tmp_manifest_path.replace(manifest_path)
-        except (Exception, KeyboardInterrupt):
-            restore_dir = old_dir if old_dir.exists() else tmp_dir
-            cls._restore_old_state(
-                output_root, restore_dir, force=True, reporter=reporter)
-            manifest_path.unlink(missing_ok=True)
+        except (Exception, KeyboardInterrupt) as exc:
+            if manifest_path.is_file():
+                # The final rename committed the installation.
+                raise
+            if backup_ready:
+                restore_dir = old_dir if old_dir.exists() else tmp_dir
+                try:
+                    plan = cls._restore_plan(output_root, restore_dir)
+                    cls._restore_old_state(output_root, plan, reporter)
+                except (OSError, ValueError) as rollback_exc:
+                    raise ValueError(
+                        f"Install failed: {exc}; restore failed: {rollback_exc}. "
+                        f"Backup retained at {restore_dir}") from exc
             tmp_manifest_path.unlink(missing_ok=True)
             shutil.rmtree(tmp_dir, ignore_errors=True)
             shutil.rmtree(old_dir, ignore_errors=True)
@@ -434,17 +457,20 @@ class PlatformCommand(Command):
 
     @classmethod
     def _uninstall(cls, output_root: Path, force: bool,
-                   reporter: PlatformReporter) -> None:
+                   reporter: PlatformReporter, *, dry_run: bool = False) -> None:
         """Restore the saved old state and remove current platform state."""
         state_dir = cls._state_dir(output_root)
         manifest_path = cls._manifest_path(output_root)
         old_dir = cls._old_dir(output_root)
+        cls._check_state_paths(output_root)
+        cls._check_pending_install(output_root)
         if not manifest_path.exists():
             raise ValueError(f"Platform state not found: {state_dir}")
         if not old_dir.exists():
             raise ValueError(f"Platform previous state not found: {state_dir}")
 
         manifest = cls._read_json(manifest_path)
+        plan = cls._restore_plan(output_root, old_dir)
         changed = cls._changed_installed_files(
             output_root, manifest, reporter)
         if changed and not force:
@@ -453,8 +479,11 @@ class PlatformCommand(Command):
             raise ValueError(
                 "Use `--force` to uninstall changed installed files.")
 
-        cls._restore_old_state(
-            output_root, old_dir, force=True, reporter=reporter)
+        if dry_run:
+            reporter.write(f"Output dir: {reporter.format_path(output_root)}")
+        cls._restore_old_state(output_root, plan, reporter, dry_run=dry_run)
+        if dry_run:
+            return
         manifest_path.unlink(missing_ok=True)
         shutil.rmtree(old_dir, ignore_errors=True)
         try:
@@ -480,7 +509,7 @@ class PlatformCommand(Command):
                     "path": relative_text,
                     "state": "saved",
                     "backup": f"{cls.FILES_DIR_NAME}/{relative_text}",
-                    "hash": cls._sha256(entry.target),
+                    "hash": cls._sha256(backup_path),
                 })
             else:
                 files.append({
@@ -496,54 +525,45 @@ class PlatformCommand(Command):
         }
 
     @classmethod
-    def _restore_old_state(
-            cls,
-            output_root: Path,
-            old_dir: Path,
-            force: bool,
-            reporter: PlatformReporter,
-    ) -> None:
-        """Restore one saved old state directory."""
-        old_manifest_path = old_dir / cls.OLD_MANIFEST_NAME
-        if not old_manifest_path.exists():
-            return
-
-        old_manifest = cls._read_json(old_manifest_path)
-        for item in old_manifest.get("files", []):
+    def _restore_plan(cls, output_root: Path,
+                      old_dir: Path) -> list[tuple[Path, Path | None]]:
+        """Validate every destination and backup before restoring any files."""
+        old_manifest = cls._read_json(old_dir / cls.OLD_MANIFEST_NAME)
+        plan = []
+        checked_parents: set[Path] = set()
+        for item in old_manifest["files"]:
             target_path = cls._safe_output_path(output_root, item.get("path"))
+            cls._check_target_file(target_path, checked_parents)
             state = item.get("state")
-
             if state == "saved":
-                backup_path = old_dir / item.get("backup", "")
-                if not backup_path.exists():
+                backup_path = cls._safe_output_path(old_dir, item.get("backup"))
+                if not backup_path.is_file():
                     raise ValueError(f"Backup file not found: {backup_path}")
-                if target_path.is_dir():
-                    if not force:
-                        raise ValueError(
-                            f"Target path is a directory: {target_path}")
-                    shutil.rmtree(target_path)
-                target_path.parent.mkdir(parents=True, exist_ok=True)
-                shutil.copy2(backup_path, target_path)
-                reporter.write(
-                    f"Restore: {reporter.format_path(target_path)}")
-                continue
+                if cls._sha256(backup_path) != item.get("hash"):
+                    raise ValueError(f"Backup file changed: {backup_path}")
+            elif state == "missing":
+                backup_path = None
+            else:
+                raise ValueError(f"Invalid old state entry: {item}")
+            plan.append((target_path, backup_path))
+        return plan
 
-            if state == "missing":
-                if target_path.is_dir():
-                    if not force:
-                        raise ValueError(
-                            f"Target path is a directory: {target_path}")
-                    shutil.rmtree(target_path)
-                    reporter.write(
-                        f"Delete: {reporter.format_path(target_path)}")
-                elif target_path.exists() and (force or target_path.is_file()):
+    @classmethod
+    def _restore_old_state(cls, output_root: Path, plan: list[tuple[Path, Path | None]],
+                           reporter: PlatformReporter, *, dry_run: bool = False) -> None:
+        """Restore saved files and remove files created by the install."""
+        for target_path, backup_path in plan:
+            if backup_path is not None:
+                if not dry_run:
+                    target_path.parent.mkdir(parents=True, exist_ok=True)
+                    shutil.copy2(backup_path, target_path)
+                reporter.write(f"Restore: {reporter.format_path(target_path)}")
+            elif target_path.is_file():
+                if not dry_run:
                     target_path.unlink()
-                    reporter.write(
-                        f"Delete: {reporter.format_path(target_path)}")
+                reporter.write(f"Delete: {reporter.format_path(target_path)}")
+            if not dry_run and backup_path is None:
                 cls._clean_empty_parents(output_root, target_path.parent)
-                continue
-
-            raise ValueError(f"Invalid old state entry: {item}")
 
     @classmethod
     def _changed_installed_files(
@@ -554,11 +574,11 @@ class PlatformCommand(Command):
     ) -> list[str]:
         """Return installed files whose hash differs from the manifest."""
         changed: list[str] = []
-        for item in manifest.get("files", []):
+        for item in manifest["files"]:
             target_path = cls._safe_output_path(output_root, item.get("path"))
             expected_hash = item.get("hash")
             if not isinstance(expected_hash, str):
-                continue
+                raise ValueError(f"Missing installed file hash: {target_path}")
             if not target_path.is_file():
                 changed.append(reporter.format_path(target_path))
                 continue
@@ -617,41 +637,25 @@ class PlatformCommand(Command):
             reporter.write(f"Copy: {source} -> {target}")
 
     @classmethod
-    def _print_uninstall_plan(cls, output_root: Path,
-                              reporter: PlatformReporter) -> None:
-        """Print the resolved platform uninstall plan."""
-        state_dir = cls._state_dir(output_root)
-        manifest_path = cls._manifest_path(output_root)
-        old_dir = cls._old_dir(output_root)
-        if not manifest_path.exists():
-            raise ValueError(f"Platform state not found: {state_dir}")
-        if not old_dir.exists():
-            raise ValueError(f"Platform previous state not found: {state_dir}")
-
-        old_manifest = cls._read_json(old_dir / cls.OLD_MANIFEST_NAME)
-        reporter.write(f"Output dir: {reporter.format_path(output_root)}")
-        for item in old_manifest.get("files", []):
-            target_path = cls._safe_output_path(output_root, item.get("path"))
-            if item.get("state") == "saved":
-                reporter.write(
-                    f"Restore: {reporter.format_path(target_path)}")
-            elif item.get("state") == "missing":
-                reporter.write(
-                    f"Delete: {reporter.format_path(target_path)}")
-
-    @classmethod
     def _print_status(cls, output_root: Path,
                       reporter: PlatformReporter) -> None:
         """Print the current platform install status."""
         state_dir = cls._state_dir(output_root)
         manifest_path = cls._manifest_path(output_root)
+        cls._check_state_paths(output_root)
         reporter.write(f"Output dir: {reporter.format_path(output_root)}")
+        old_dir = cls._old_dir(output_root)
+        if (cls._pending_state_path(output_root) is not None
+                or manifest_path.exists() != old_dir.exists()
+                or (old_dir.exists() and not (old_dir / cls.OLD_MANIFEST_NAME).is_file())):
+            reporter.write(f"Platform: incomplete state at {reporter.format_path(state_dir)}")
+            return
         if not manifest_path.exists():
             reporter.write("Platform: not installed")
             return
 
         manifest = cls._read_json(manifest_path)
-        files = manifest.get("files", [])
+        files = manifest["files"]
         reporter.write(f"Platform: {manifest.get('name', 'unknown')}")
         reporter.write(f"State dir: {reporter.format_path(state_dir)}")
         reporter.write(f"Files: {len(files)}")
@@ -659,6 +663,50 @@ class PlatformCommand(Command):
             output_root, manifest, reporter)
         if changed:
             reporter.write(f"Changed: {len(changed)}")
+            for path in changed:
+                reporter.write(f"  {path}")
+
+    @classmethod
+    def _check_state_paths(cls, output_root: Path) -> None:
+        """Reject redirected or invalid paths used for installation state."""
+        for path in (cls._state_dir(output_root), cls._old_dir(output_root),
+                     cls._tmp_dir(output_root)):
+            if path.resolve() != path or (path.exists() and not path.is_dir()):
+                raise ValueError(f"Invalid platform state directory: {path}")
+        for path in (cls._manifest_path(output_root),
+                     cls._old_dir(output_root) / cls.OLD_MANIFEST_NAME,
+                     cls._state_dir(output_root) / f"{cls.MANIFEST_NAME}.tmp"):
+            if path.resolve() != path or (path.exists() and not path.is_file()):
+                raise ValueError(f"Invalid platform state file: {path}")
+
+    @classmethod
+    def _pending_state_path(cls, output_root: Path) -> Path | None:
+        for path in (cls._tmp_dir(output_root),
+                     cls._state_dir(output_root) / f"{cls.MANIFEST_NAME}.tmp"):
+            if path.exists():
+                return path
+        return None
+
+    @classmethod
+    def _check_pending_install(cls, output_root: Path) -> None:
+        pending = cls._pending_state_path(output_root)
+        if pending is not None:
+            raise ValueError(f"Incomplete or active platform install: {pending}")
+
+    @staticmethod
+    def _check_target_file(target: Path, checked_parents: set[Path],
+                           targets: set[Path] | None = None) -> None:
+        """Check shared ancestors once per validation pass, before any writes."""
+        if target.exists() and not target.is_file():
+            raise ValueError(f"Target is not a file: {target}")
+        for parent in target.parents:
+            if parent in checked_parents:
+                break
+            if targets is not None and parent in targets:
+                raise ValueError(f"Target parent is also a planned file: {parent}")
+            if parent.exists() and not parent.is_dir():
+                raise ValueError(f"Target parent is not a directory: {parent}")
+            checked_parents.add(parent)
 
     @classmethod
     def _state_dir(cls, output_root: Path) -> Path:
@@ -684,7 +732,7 @@ class PlatformCommand(Command):
     def _walk_directory(source_path: Path) -> list[tuple[Path, Path]]:
         """Collect all files under one source directory."""
         files: list[tuple[Path, Path]] = []
-        for child in source_path.rglob("*"):
+        for child in sorted(source_path.rglob("*")):
             if child.is_file():
                 files.append((child, child.relative_to(source_path)))
         return files
@@ -751,12 +799,18 @@ class PlatformCommand(Command):
 
     @staticmethod
     def _relative_to_output(output_root: Path, target_path: Path) -> Path:
-        """Return target_path relative to output_root or reject it."""
+        """Check a target against the already resolved output root."""
         try:
-            return target_path.resolve().relative_to(output_root.resolve())
+            relative = target_path.relative_to(output_root)
         except ValueError as exc:
             raise ValueError(
                 f"Target path escapes output dir: {target_path}") from exc
+        if (not relative.parts or ".." in relative.parts
+                or Path(relative.parts[0]) == Path(PlatformCommand.STATE_DIR_NAME)):
+            raise ValueError(f"Invalid manifest path: {relative}")
+        if target_path.resolve() != target_path:
+            raise ValueError(f"Manifest path was redirected: {target_path}")
+        return relative
 
     @staticmethod
     def _safe_output_path(output_root: Path, value: object) -> Path:
@@ -764,20 +818,17 @@ class PlatformCommand(Command):
         if not isinstance(value, str) or not value:
             raise ValueError(f"Invalid manifest path: {value}")
         path = Path(value)
-        if path.is_absolute() or any(part == ".." for part in path.parts):
+        if path.anchor:
             raise ValueError(f"Invalid manifest path: {value}")
-        target_path = (output_root / path).resolve()
+        target_path = output_root / path
         PlatformCommand._relative_to_output(output_root, target_path)
         return target_path
 
     @staticmethod
     def _sha256(path: Path) -> str:
         """Calculate one file SHA-256 digest."""
-        digest = hashlib.sha256()
         with path.open("rb") as file:
-            for chunk in iter(lambda: file.read(1024 * 1024), b""):
-                digest.update(chunk)
-        return digest.hexdigest()
+            return hashlib.file_digest(file, "sha256").hexdigest()
 
     @staticmethod
     def _read_json(path: Path) -> dict:
@@ -791,6 +842,9 @@ class PlatformCommand(Command):
             raise ValueError(f"Invalid JSON file: {path} ({exc})") from exc
         if not isinstance(data, dict):
             raise ValueError(f"Invalid JSON object: {path}")
+        files = data.get("files")
+        if not isinstance(files, list) or any(not isinstance(item, dict) for item in files):
+            raise ValueError(f"Invalid file list: {path}")
         return data
 
     @staticmethod

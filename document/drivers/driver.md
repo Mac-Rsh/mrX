@@ -1,7 +1,6 @@
 # 驱动框架（Driver）
 
-为所有外设驱动提供统一的对象模型、注册查找机制、生命周期管理（`setup`/`shutdown`/
-`del`）与引用计数，是 `mrX/drivers/` 下各具体外设驱动的公共基座。
+为所有外设驱动提供统一的对象模型、注册查找机制、生命周期管理（`setup`/`shutdown`/`del`）与引用计数，是 `mrX/drivers/` 下各具体外设驱动的公共基座。
 
 | 项目   | 说明                                                                                                                       |
 |--------|----------------------------------------------------------------------------------------------------------------------------|
@@ -66,12 +65,8 @@ stateDiagram-v2
     已就绪(SETUP) --> 已销毁: mr_driver_del() [引用归零时补调 deinit]
 ```
 
-- **静态与动态**：静态对象通过 `MR_DRIVER_INSTALL` / `MR_DRIVER_DEFINE`（编译期）或
-  `mr_driver_init`（运行期）初始化，`mr_driver_del` 反初始化但不释放内存；动态对象通过
-  `mr_driver_create` 在堆上分配，`mr_driver_del` 会在引用归零时释放对象内存。
-- **引用计数**：`mr_driver_find` 返回时已调用 `mr_driver_get` 增加引用计数，使用完毕必须调用
-  `mr_driver_put` 归还。若在仍有外部引用时调用 `mr_driver_del`，对象会标记
-  `MR_DRIVER_FLAG_DYING`，实际的 `deinit` 补调与 `release` 推迟到最后一个引用归还时执行。
+- **静态与动态**：静态对象通过 `MR_DRIVER_INSTALL` / `MR_DRIVER_DEFINE`（编译期）或 `mr_driver_init`（运行期）初始化，`mr_driver_del` 反初始化但不释放内存；动态对象通过 `mr_driver_create` 在堆上分配，`mr_driver_del` 会在引用归零时释放对象内存。
+- **引用计数**：`mr_driver_find` 返回时已调用 `mr_driver_get` 增加引用计数，使用完毕必须调用 `mr_driver_put` 归还。若在仍有外部引用时调用 `mr_driver_del`，对象会标记 `MR_DRIVER_FLAG_DYING`，实际的 `deinit` 补调与 `release` 推迟到最后一个引用归还时执行。
 
 ### 运行期行为约定
 
@@ -99,16 +94,10 @@ stateDiagram-v2
 
 ### 并发与上下文约束
 
-- `setup`/`shutdown` 互斥依赖 `flags` 上的原子 CAS 锁（`MR_DRIVER_FLAG_LOCK`），因此
-  **禁止在 `init`/`deinit` 回调内部再次对同一驱动调用 `setup`/`shutdown`**（会返回
-  `-MR_EBUSY`）。
-- `init`/`deinit` 在调用者当前上下文同步执行；系统自动启动阶段运行在内核初始化流程（
-  `MR_INIT_LEVEL_DRIVER`）中。
-- 动态创建、最后一次 `mr_driver_put` 触发 `deinit`/`release`/`mr_free`
-  时均不可在中断上下文中调用。
-- 具体外设操作 API 入口通过 `MR_DRIVER_ASSERT` 校验指针非空、已 setup 且主类型（
-  `type & MR_DRIVER_TYPE_MASK`）匹配；类型化 `*_del` 入口使用
-  `MR_DRIVER_ASSERT_TYPE`（不要求已 setup）。
+- `setup`/`shutdown` 互斥依赖 `flags` 上的原子 CAS 锁（`MR_DRIVER_FLAG_LOCK`），因此 **禁止在 `init`/`deinit` 回调内部再次对同一驱动调用 `setup`/`shutdown`**（会返回 `-MR_EBUSY`）。
+- `init`/`deinit` 在调用者当前上下文同步执行；系统自动启动阶段运行在内核初始化流程（`MR_INIT_LEVEL_DRIVER`）中。
+- 动态创建、最后一次 `mr_driver_put` 触发 `deinit`/`release`/`mr_free` 时均不可在中断上下文中调用。
+- `MR_DRIVER_ASSERT_TYPE` 校验指针非空、驱动对象类及主类型（`type & MR_DRIVER_TYPE_MASK`），要求对象存储和类指针仍然有效。类型化 `*_del` 使用此断言，由 `mr_driver_del` 检查对象是否已初始化。普通外设操作使用 `MR_DRIVER_ASSERT`，额外要求对象已初始化且驱动已 setup。
 
 ## API 速查
 
@@ -138,7 +127,7 @@ stateDiagram-v2
 | `MR_DRIVER_IS_TYPE(_drv, _type)`                                        | 精确比较完整类型值                                                                |
 | `mr_driver_state(drv)` / `mr_driver_state_set(drv, errcode)`            | 读取 / 设置驱动错误状态（`errcode <= 0`）                                         |
 | `MR_DRIVER_IS_SETUP(_drv)` / `MR_DRIVER_IS_DYING(_drv)`                 | 查询 `SETUP` / `DYING` 标志位                                                     |
-| `MR_DRIVER_ASSERT_TYPE(_drv, _type)` / `MR_DRIVER_ASSERT(_drv, _type)`  | 校验驱动对象及主类型（后者额外要求已 setup）                                      |
+| `MR_DRIVER_ASSERT_TYPE(_drv, _type)` / `MR_DRIVER_ASSERT(_drv, _type)`  | 校验驱动对象类及主类型（后者额外要求对象已初始化且驱动已 setup）                   |
 | `MR_DRIVER_DATA(_drv)` / `MR_DRIVER_PRIV(_drv)` / `MR_DRIVER_OPS(_drv)` | 获取 `data`、`priv`、`ops` 指针                                                   |
 
 ### Clazz 与 HardTree 辅助
@@ -168,31 +157,19 @@ stateDiagram-v2
 驱动框架 Driver（mr_driver_t：对象引用计数 + 原子状态锁 + 注册段扫描）
 ```
 
-- `drivers/driver.c` 在 `mr_driver.*` 段中定义了三个内部边界占位条目：`start`（
-  `"0.end"`）、`defer`（`"8.end"`）、`end`（`"9.end"`）。
-- 链接脚本通过 `KEEP(*(SORT(mr_driver.*)))` 按级别排序后，内核在
-  `MR_INIT_LEVEL_DRIVER` 阶段执行 `mr_drivers_driver_init`，遍历 `(start, defer)`
-  区间自动调用 `mr_driver_setup` 并断言返回 0；`MR_DRIVER_LEVEL_DEFER`（`"9"`）落在
-  `(defer, end)` 之间，不参与自动启动。
-- `mr_driver_find` 线性扫描 `(start, end)` 区间，命中 `defer` 占位时返回
-  `MR_NULL`。
+- `drivers/driver.c` 在 `mr_driver.*` 段中定义了三个内部边界占位条目：`start`（`"0.end"`）、`defer`（`"8.end"`）、`end`（`"9.end"`）。
+- 链接脚本通过 `KEEP(*(SORT(mr_driver.*)))` 按级别排序后，内核在 `MR_INIT_LEVEL_DRIVER` 阶段执行 `mr_drivers_driver_init`，遍历 `(start, defer)` 区间自动调用 `mr_driver_setup` 并断言返回 0；`MR_DRIVER_LEVEL_DEFER`（`"9"`）落在 `(defer, end)` 之间，不参与自动启动。
+- `mr_driver_find` 线性扫描 `(start, end)` 区间，命中 `defer` 占位时返回 `MR_NULL`。
 
 ### 子模块派生约定
 
-1. 各外设子模块使用 `MR_DRIVER_CLAZZES_DEFINE` 定义自己的静态/动态 clazz（例如在
-   `init`/`deinit` 中初始化或销毁 `mr_waitable_t`，在动态 `release` 中释放 `data`
-   模型数据）。
-2. 在头文件中提供类型化 `MR_INLINE` 包装函数（如 `mr_gpio_init`、`mr_uart_create`
-   ），固定传入对应的 `MR_DRIVER_TYPE_*` 主类型（`MR_DRIVER_TYPE_MASK = 0xff00`
-   ）与子模块 clazz。
-3. 平台 backend 在源文件定义 `MR_HT_COMPAT` 后，通过 `MR_HT_DRIVER_INSTALL`
-   批量实例化驱动；`<mrX/drivers/mr_driver.h>` 会自动为所有 `DRIVER` 兼容组实例生成
-   `MR_DRIVER_EXPORT` 声明。
+1. 各外设子模块使用 `MR_DRIVER_CLAZZES_DEFINE` 定义自己的静态/动态 clazz（例如在 `init`/`deinit` 中初始化或销毁 `mr_waitable_t`，在动态 `release` 中释放 `data` 模型数据）。
+2. 在头文件中提供类型化 `MR_INLINE` 包装函数（如 `mr_gpio_init`、`mr_uart_create`），固定传入对应的 `MR_DRIVER_TYPE_*` 主类型（`MR_DRIVER_TYPE_MASK = 0xff00`）与子模块 clazz。
+3. 平台 backend 在源文件定义 `MR_HT_COMPAT` 后，通过 `MR_HT_DRIVER_INSTALL` 批量实例化驱动；`<mrX/drivers/mr_driver.h>` 会自动为所有 `DRIVER` 兼容组实例生成 `MR_DRIVER_EXPORT` 声明。
 
 ## 子模块索引
 
-跨外设联动顺序见 [驱动组合与进阶示例](examples.md)，I2C/SPI
-外扩芯片通用约束见 [串行总线外扩驱动共同行为](serial_peripheral.md)。
+跨外设联动顺序见 [驱动组合与进阶示例](examples.md)，I2C/SPI 外扩芯片通用约束见 [串行总线外扩驱动共同行为](serial_peripheral.md)。
 
 | 驱动     | 用户文档                                                                                                                                                                                                                                                                                                                                                              | 移植文档                       | 主类型                 |
 |----------|-----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|--------------------------------|------------------------|
@@ -209,4 +186,5 @@ stateDiagram-v2
 | FLASH    | [flash.md](flash/flash.md)                                                                                                                                                                                                                                                                                                                                            | [porting.md](flash/porting.md) | `MR_DRIVER_TYPE_FLASH` |
 | RAM      | [ram.md](ram/ram.md)                                                                                                                                                                                                                                                                                                                                                  | [porting.md](ram/porting.md)   | `MR_DRIVER_TYPE_RAM`   |
 | ETH      | [eth.md](eth/eth.md)                                                                                                                                                                                                                                                                                                                                                  | [porting.md](eth/porting.md)   | `MR_DRIVER_TYPE_ETH`   |
+| CAN      | [can.md](can/can.md)                                                                                                                                                                                                                                                                                                                                                  | [porting.md](can/porting.md)   | `MR_DRIVER_TYPE_CAN`   |
 | 扩展芯片 | [HC165](gpio/gpio_hc165.md) / [HC595](gpio/gpio_hc595.md) / [PCF8574](gpio/gpio_pcf8574.md) / [MCP23x17](gpio/gpio_mcp23x17.md) / [PCA9555](gpio/gpio_pca9555.md) / [ADS1x15](adc/adc_ads1x15.md) / [MCP3008](adc/adc_mcp3008.md) / [MCP4725](dac/dac_mcp4725.md) / [MCP4922](dac/dac_mcp4922.md) / [PCA9685](pwm/pwm_pca9685.md) / [SPI NOR](flash/flash_spi_nor.md) | —                              | 复用对应总线/外设驱动  |

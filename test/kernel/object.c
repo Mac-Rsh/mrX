@@ -996,6 +996,43 @@ MR_TEST(object, release_receives_same_object) {
     MR_TEST_EXPECT_EQ_PTR(test_deep_last_released, &obj);
 }
 
+MR_TEST(object, get_at_max_count) {
+    mr_object_t obj;
+    mr_uint32_t i;
+
+    test_deep_reset();
+    MR_TEST_ASSERT_EQ_INT(mr_object_init(&obj, MR_CLAZZES_STATIK(deep_leaf)), 0);
+    for (i = 1; i < MR_REF_COUNT_MAX; i++) {
+        if (mr_object_get(&obj) != &obj) {
+            break;
+        }
+    }
+    MR_TEST_ASSERT_EQ_UINT(i, MR_REF_COUNT_MAX);
+#if (!defined(MR_USE_ASSERT) && !defined(MR_USE_ASSERT_STD)                    \
+     && !defined(MR_USE_ASSERT_3RD))                                           \
+    || (defined(MR_USE_ASSERT_STD) && defined(NDEBUG))
+    MR_TEST_EXPECT_EQ_PTR(mr_object_get(&obj), MR_NULL);
+#endif
+    MR_TEST_ASSERT_EQ_INT(MR_OBJECT_IS_INITED(&obj), MR_TRUE);
+    MR_TEST_ASSERT_EQ_UINT(MR_REF_COUNT(obj.magic_ref), MR_REF_COUNT_MAX);
+    MR_TEST_ASSERT_EQ_INT(mr_object_put(&obj), MR_FALSE);
+    MR_TEST_ASSERT_EQ_PTR(mr_object_get(&obj), &obj);
+
+    /* Only the final put may release the class chain */
+    for (i = 1; i < MR_REF_COUNT_MAX; i++) {
+        if (mr_object_put(&obj) != MR_FALSE) {
+            break;
+        }
+    }
+    MR_TEST_ASSERT_EQ_UINT(i, MR_REF_COUNT_MAX);
+    MR_TEST_EXPECT_EQ_INT(test_deep_order_count, 0);
+    MR_TEST_EXPECT_EQ_INT(mr_object_put(&obj), MR_TRUE);
+    MR_TEST_EXPECT_EQ_INT(test_deep_order_count, 3);
+    MR_TEST_EXPECT_EQ_INT(test_deep_order[0], TEST_DEEP_BASE_STATIK_ID);
+    MR_TEST_EXPECT_EQ_INT(test_deep_order[1], TEST_DEEP_MID_STATIK_ID);
+    MR_TEST_EXPECT_EQ_INT(test_deep_order[2], TEST_DEEP_LEAF_STATIK_ID);
+}
+
 MR_TEST(object, many_get_put_cycles) {
     mr_object_t *got;
     mr_object_t obj;

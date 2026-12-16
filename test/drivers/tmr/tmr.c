@@ -12,6 +12,7 @@
 static mr_tmr_config_t tmr_config;
 static mr_bool_t tmr_busy;
 static mr_err_t tmr_busy_ret;
+static mr_err_t tmr_stop_ret;
 static int tmr_start_count;
 static int tmr_stop_count;
 static mr_uint32_t tmr_events;
@@ -43,6 +44,9 @@ static mr_err_t tmr_start(const mr_driver_t *drv) {
 static mr_err_t tmr_stop(const mr_driver_t *drv) {
     MR_IGNORE(drv);
     tmr_stop_count++;
+    if (tmr_stop_ret != 0) {
+        return tmr_stop_ret;
+    }
     tmr_busy = MR_FALSE;
     return 0;
 }
@@ -119,6 +123,7 @@ MR_TEST(tmr, configuration_and_state_transitions) {
     /* Create timer */
     tmr_busy = MR_FALSE;
     tmr_busy_ret = 0;
+    tmr_stop_ret = 0;
     tmr_start_count = 0;
     tmr_stop_count = 0;
     drv = tmr_create(&tmr_ops);
@@ -209,5 +214,48 @@ MR_TEST(tmr, signal_and_static_reference) {
     MR_TEST_ASSERT_EQ_PTR(mr_tmr_get(&drv), &drv);
     MR_TEST_EXPECT_EQ_INT(mr_tmr_del(&drv), 0);
     MR_TEST_EXPECT_EQ_INT(mr_tmr_put(&drv), MR_TRUE);
+}
+
+MR_TEST(tmr, shutdown_stops_running_timer) {
+    mr_driver_t *drv;
+
+    /* Create timer */
+    tmr_busy = MR_FALSE;
+    tmr_busy_ret = 0;
+    tmr_stop_ret = 0;
+    tmr_start_count = 0;
+    tmr_stop_count = 0;
+    drv = tmr_create(&tmr_ops);
+    MR_TEST_ASSERT_NE_PTR(drv, MR_NULL);
+    MR_TEST_ASSERT_EQ_INT(mr_driver_setup(drv), 0);
+
+    /* Idle timer does not invoke stop on shutdown */
+    MR_TEST_ASSERT_EQ_INT(mr_driver_shutdown(drv), 0);
+    MR_TEST_ASSERT_EQ_INT(tmr_stop_count, 0);
+
+    /* Running timer stops on shutdown and propagates errors */
+    MR_TEST_ASSERT_EQ_INT(mr_driver_setup(drv), 0);
+    MR_TEST_ASSERT_EQ_INT(mr_tmr_start(drv), 0);
+    tmr_busy_ret = -MR_EIO;
+    MR_TEST_ASSERT_EQ_INT(mr_driver_shutdown(drv), -MR_EIO);
+    MR_TEST_ASSERT_NE_INT(MR_DRIVER_IS_SETUP(drv), 0);
+    tmr_busy_ret = 0;
+    tmr_stop_ret = -MR_EIO;
+    MR_TEST_ASSERT_EQ_INT(mr_driver_shutdown(drv), -MR_EIO);
+    MR_TEST_ASSERT_NE_INT(MR_DRIVER_IS_SETUP(drv), 0);
+    MR_TEST_ASSERT_EQ_INT(tmr_stop_count, 1);
+
+    tmr_stop_ret = 0;
+    MR_TEST_ASSERT_EQ_INT(mr_driver_shutdown(drv), 0);
+    MR_TEST_ASSERT_EQ_INT(tmr_busy, MR_FALSE);
+    MR_TEST_ASSERT_EQ_INT(tmr_stop_count, 2);
+
+    /* Deletion ignores stop errors once the driver is dying */
+    MR_TEST_ASSERT_EQ_INT(mr_driver_setup(drv), 0);
+    MR_TEST_ASSERT_EQ_INT(mr_tmr_start(drv), 0);
+    tmr_stop_ret = -MR_EIO;
+    MR_TEST_ASSERT_EQ_INT(mr_tmr_del(drv), 0);
+    MR_TEST_ASSERT_EQ_INT(tmr_stop_count, 3);
+    tmr_stop_ret = 0;
 }
 #endif /* defined(MR_USE_TEST) && defined(MR_USE_DRIVER_TMR) */

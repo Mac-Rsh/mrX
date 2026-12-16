@@ -610,11 +610,13 @@ MR_INLINE mr_bool_t mr_gpio_put(mr_driver_t *drv) {
  * @param _ops The GPIO operations.
  */
 #define MR_HT_GPIO_INSTALL(_id, _priv, _ops)                                   \
-    static mr_gpio_data_t MR_CAT(__mr_gpio_data_, _id) = MR_GPIO_DATA_INIT(    \
-        MR_HT_DRIVER_PROP_OR(_id, exist_mask, 0xffffffffU),                    \
-        MR_HT_DRIVER_PROP_OR(_id, invert_mask, 0x00000000U));                  \
+    static mr_gpio_data_t MR_CAT(__mr_gpio_data_, MR_HT_DRIVER_NAME(_id))      \
+        = MR_GPIO_DATA_INIT(                                                   \
+            MR_HT_DRIVER_PROP_OR(_id, exist_mask, 0xffffffffU),                \
+            MR_HT_DRIVER_PROP_OR(_id, invert_mask, 0x00000000U));              \
     MR_HT_DRIVER_INSTALL(_id, MR_DRIVER_CLAZZES_STATIK(gpio),                  \
-                         MR_DRIVER_TYPE_GPIO, &MR_CAT(__mr_gpio_data_, _id),   \
+                         MR_DRIVER_TYPE_GPIO,                                  \
+                         &MR_CAT(__mr_gpio_data_, MR_HT_DRIVER_NAME(_id)),     \
                          _priv, _ops)
 
 /* GPIO hardtree specification type */

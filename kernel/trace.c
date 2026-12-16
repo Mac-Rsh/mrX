@@ -21,7 +21,7 @@ void mr_trace(mr_uint32_t type, const char *tag, const char *name,
 #define MR_CFG_TRACE_ARGS_MAX           (8U)
 #endif /* !defined(MR_CFG_TRACE_ARGS_MAX) */
 #if (MR_CFG_TRACE_ARGS_MAX < 4U)
-#error "MR_CFG_TRACE_ARGS_MAX must be at least 1"
+#error "MR_CFG_TRACE_ARGS_MAX must be at least 4"
 #endif /* (MR_CFG_TRACE_ARGS_MAX < 4U) */
     mr_uintptr_t args[MR_CFG_TRACE_ARGS_MAX];
     mr_uint64_t timestamp;

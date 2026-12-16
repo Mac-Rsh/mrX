@@ -1,0 +1,33 @@
+compatible = ["adc_ads1x15", "adc,ads1x15"]
+description = "TI ADS1015/ADS1115 I2C 4-channel ADC"
+bus = "adc"
+
+[properties.i2c]
+type = "ref"
+required = true
+target-bus = "i2c"
+description = "Parent I2C bus controller reference"
+
+[properties.addr]
+type = "int"
+required = true
+enum = [0x48, 0x49, 0x4a, 0x4b]
+description = "7-bit I2C slave address"
+
+[properties.resolution]
+type = "int"
+required = true
+enum = [12, 16]
+description = "ADC bit resolution (12 for ADS1015, 16 for ADS1115)"
+
+[properties.data-rate]
+type = "int"
+min = 0
+max = 7
+description = "Configuration register DR code (0..7)"
+
+[properties.exist-mask]
+type = "int"
+min = 0
+max = 0x0f
+description = "4-bit mask of enabled channels"

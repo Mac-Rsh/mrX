@@ -202,34 +202,84 @@ static void i2c_slave_disable(i2c_priv_t *priv) {
 }
 
 #if defined(STM32_I2C_V2)
-static mr_err_t i2c_compute_timing(mr_uint32_t clock_rate, uint32_t *timing) {
-    mr_uint32_t pclk, presc, scl_ticks, scll, sclh, sdadel, scldel;
+static mr_uint32_t i2c_clock_freq(const I2C_TypeDef *instance) {
+    /* Use the selected kernel clock when available */
+#if defined(I2C1) && defined(RCC_PERIPHCLK_I2C1)
+    if (instance == I2C1) {
+        return HAL_RCCEx_GetPeriphCLKFreq(RCC_PERIPHCLK_I2C1);
+    }
+#endif /* defined(I2C1) && defined(RCC_PERIPHCLK_I2C1) */
+#if defined(I2C2) && defined(RCC_PERIPHCLK_I2C2)
+    if (instance == I2C2) {
+        return HAL_RCCEx_GetPeriphCLKFreq(RCC_PERIPHCLK_I2C2);
+    }
+#endif /* defined(I2C2) && defined(RCC_PERIPHCLK_I2C2) */
+#if defined(I2C3) && defined(RCC_PERIPHCLK_I2C3)
+    if (instance == I2C3) {
+        return HAL_RCCEx_GetPeriphCLKFreq(RCC_PERIPHCLK_I2C3);
+    }
+#endif /* defined(I2C3) && defined(RCC_PERIPHCLK_I2C3) */
+#if defined(I2C4) && defined(RCC_PERIPHCLK_I2C4)
+    if (instance == I2C4) {
+        return HAL_RCCEx_GetPeriphCLKFreq(RCC_PERIPHCLK_I2C4);
+    }
+#endif /* defined(I2C4) && defined(RCC_PERIPHCLK_I2C4) */
+#if defined(I2C5) && defined(RCC_PERIPHCLK_I2C5)
+    if (instance == I2C5) {
+        return HAL_RCCEx_GetPeriphCLKFreq(RCC_PERIPHCLK_I2C5);
+    }
+#endif /* defined(I2C5) && defined(RCC_PERIPHCLK_I2C5) */
+    MR_IGNORE(instance);
+    return HAL_RCC_GetPCLK1Freq();
+}
 
-    pclk = HAL_RCC_GetPCLK1Freq();
-    if ((pclk == 0U) || (clock_rate == 0U)
+static mr_err_t i2c_compute_timing(mr_uint32_t clk, mr_uint32_t clock_rate,
+                                   uint32_t *timing) {
+    mr_uint32_t presc, scl_ticks, scll, sclh, sdadel, scldel;
+    mr_uint32_t setup_ns, setup_ticks;
+
+    /* Check clock parameters */
+    if ((clk == 0U) || (clock_rate == 0U)
         || (clock_rate > I2C_FAST_PLUS_MAX_HZ)) {
         return -MR_ERANGE;
     }
 
-    /* Find prescaler so total SCL period fits within 8-bit SCLL + SCLH */
-    for (presc = 0U; presc < 16U; presc++) {
-        mr_uint32_t t_presc_clk = pclk / (presc + 1U);
+    /* Allow 100 ns rise time in addition to the minimum data setup time */
+    if (clock_rate <= I2C_STANDARD_MAX_HZ) {
+        setup_ns = 250U;
+    } else if (clock_rate <= I2C_FAST_MAX_HZ) {
+        setup_ns = 100U;
+    } else {
+        setup_ns = 50U;
+    }
+    setup_ticks
+        = (mr_uint32_t)(((mr_uint64_t)clk * (setup_ns + 100U) + 999999999U)
+                        / 1000000000U);
 
-        if (t_presc_clk < (clock_rate * 8U)) {
+    /* Find a prescaler that fits both the setup delay and SCL period */
+    for (presc = 0U; presc < 16U; presc++) {
+        mr_uint32_t rate = clock_rate * (presc + 1U);
+
+        if (clk < (rate * 8U)) {
             break;
         }
-        scl_ticks = (t_presc_clk + (clock_rate / 2U)) / clock_rate;
+        /* SCLDEL encodes the number of prescaled clocks minus one */
+        scldel = (setup_ticks - 1U) / (presc + 1U);
+        if (scldel > 15U) {
+            continue;
+        }
+
+        /* Round up so the programmed SCL never exceeds the requested rate */
+        scl_ticks = (clk + rate - 1U) / rate;
         if (scl_ticks <= 512U) {
             /* Standard mode uses ~50/50 duty, fast mode uses ~62/38 low/high */
             if (clock_rate <= I2C_STANDARD_MAX_HZ) {
-                scll = scl_ticks / 2U;
+                scll = (scl_ticks + 1U) / 2U;
                 sclh = scl_ticks - scll;
-                scldel = 4U;
                 sdadel = 2U;
             } else {
                 scll = (scl_ticks * 5U) / 8U;
                 sclh = scl_ticks - scll;
-                scldel = 3U;
                 sdadel = 1U;
             }
             if ((scll == 0U) || (sclh == 0U) || (scll > 256U)
@@ -246,8 +296,8 @@ static mr_err_t i2c_compute_timing(mr_uint32_t clock_rate, uint32_t *timing) {
 }
 #endif /* defined(STM32_I2C_V2) */
 
-static mr_err_t i2c_error_status(const i2c_priv_t *priv,
-                                 HAL_StatusTypeDef status) {
+static mr_err_t i2c_error_status(i2c_priv_t *priv, HAL_StatusTypeDef status,
+                                 mr_bool_t addr_nack) {
     uint32_t err;
 
     /* Translate HAL status */
@@ -269,6 +319,12 @@ static mr_err_t i2c_error_status(const i2c_priv_t *priv,
     if ((err & HAL_I2C_ERROR_TIMEOUT) != 0U) {
         return -MR_ETIMEDOUT;
     }
+    if ((err & (HAL_I2C_ERROR_BERR | HAL_I2C_ERROR_OVR)) != 0U) {
+        return -MR_EIO;
+    }
+    if (addr_nack && (err == HAL_I2C_ERROR_AF)) {
+        return -MR_ENOENT;
+    }
     return -MR_EIO;
 }
 
@@ -285,7 +341,8 @@ static mr_err_t i2c_hw_init(i2c_priv_t *priv, mr_uint32_t clock_rate,
     if (priv->has_timing_override) {
         timing = priv->timing_override;
     } else {
-        ret = i2c_compute_timing(clock_rate, &timing);
+        ret = i2c_compute_timing(i2c_clock_freq(priv->handle.Instance),
+                                 clock_rate, &timing);
         if (ret != 0) {
             return ret;
         }
@@ -368,11 +425,6 @@ static mr_err_t i2c_configure(const mr_driver_t *drv,
     /* Check controller resources */
     if ((priv->handle.Instance == MR_NULL) || (priv->clk_enable == MR_NULL)) {
         return -MR_ENODEV;
-    }
-
-    /* Check role */
-    if (config->role > MR_I2C_ROLE_SLAVE) {
-        return -MR_EINVAL;
     }
 
     /* Stop controller when clock_rate == 0 */
@@ -547,7 +599,8 @@ static mr_ssize_t i2c_transfer(const mr_driver_t *drv,
                                           mem_size, next->buf,
                                           (uint16_t)next->len,
                                           priv->timeout_ms);
-                ret = i2c_error_status(priv, status);
+                /* HAL cannot distinguish address and memory address NACK */
+                ret = i2c_error_status(priv, status, MR_FALSE);
                 if (ret != 0) {
                     return (i != 0U) ? (mr_ssize_t)i : ret;
                 }
@@ -561,9 +614,27 @@ static mr_ssize_t i2c_transfer(const mr_driver_t *drv,
             if (is_read) {
                 return (i != 0U) ? (mr_ssize_t)i : -MR_ENOSYS;
             }
-            status = HAL_I2C_IsDeviceReady(&priv->handle, dev_addr, 1U,
-                                           priv->timeout_ms);
-            ret = i2c_error_status(priv, status);
+            /* Master transmit supports both address modes without payload */
+            status = HAL_I2C_Master_Transmit(&priv->handle, dev_addr, MR_NULL,
+                                             0U, priv->timeout_ms);
+            ret = i2c_error_status(priv, status, MR_TRUE);
+#if defined(STM32_I2C_V2)
+            /* HAL may observe STOP before reporting a pending NACK or error */
+            if (ret == 0) {
+                I2C_TypeDef *inst = priv->handle.Instance;
+                uint32_t isr = inst->ISR;
+
+                inst->ICR = isr & (I2C_ICR_ARLOCF | I2C_ICR_BERRCF
+                                   | I2C_ICR_OVRCF | I2C_ICR_NACKCF);
+                if (isr & I2C_ISR_ARLO) {
+                    ret = -MR_EAGAIN;
+                } else if (isr & (I2C_ISR_BERR | I2C_ISR_OVR)) {
+                    ret = -MR_EIO;
+                } else if (isr & I2C_ISR_NACKF) {
+                    ret = -MR_ENOENT;
+                }
+            }
+#endif /* defined(STM32_I2C_V2) */
             if (ret != 0) {
                 return (i != 0U) ? (mr_ssize_t)i : ret;
             }
@@ -575,12 +646,14 @@ static mr_ssize_t i2c_transfer(const mr_driver_t *drv,
             status = HAL_I2C_Master_Receive(&priv->handle, dev_addr, msg->buf,
                                             (uint16_t)msg->len,
                                             priv->timeout_ms);
+            ret = i2c_error_status(priv, status, MR_TRUE);
         } else {
             status = HAL_I2C_Master_Transmit(&priv->handle, dev_addr, msg->buf,
                                              (uint16_t)msg->len,
                                              priv->timeout_ms);
+            /* HAL may preload data before the address is acknowledged */
+            ret = i2c_error_status(priv, status, MR_FALSE);
         }
-        ret = i2c_error_status(priv, status);
         if (ret != 0) {
             return (i != 0U) ? (mr_ssize_t)i : ret;
         }

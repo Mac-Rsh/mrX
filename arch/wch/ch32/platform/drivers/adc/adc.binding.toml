@@ -1,0 +1,28 @@
+compatible = "wch,ch32-adc"
+description = "WCH CH32 ADC controller"
+include = ["wch,ch32-common", "mrx,adc-controller"]
+
+[properties."wch,adcx"]
+type = "ident"
+required = true
+description = "CH32 ADC peripheral identifier (e.g. ADC1)"
+
+[properties."wch,ref"]
+type = ["int", "ident"]
+description = "Optional ADC reference mode"
+
+[properties.rx-dma]
+type = "tuple"
+elements = [
+    { type = "ref", target-bus = "dma" },
+    { type = "int", min = 0 },
+]
+description = "Optional stream RX DMA specifier <&dma channel>"
+
+[properties."wch,trigger"]
+type = ["int", "ident"]
+description = "Optional regular stream conversion trigger"
+
+[properties."wch,injected-trigger"]
+type = ["int", "ident"]
+description = "Optional injected stream conversion trigger"

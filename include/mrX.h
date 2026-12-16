@@ -103,6 +103,9 @@
 #if defined(MR_USE_DRIVER_ETH)
 #include <mrX/drivers/eth/mr_eth.h>
 #endif /* defined(MR_USE_DRIVER_ETH) */
+#if defined(MR_USE_DRIVER_CAN)
+#include <mrX/drivers/can/mr_can.h>
+#endif /* defined(MR_USE_DRIVER_CAN) */
 #endif /* defined(MR_USE_DRIVER) */
 
 /** @} */

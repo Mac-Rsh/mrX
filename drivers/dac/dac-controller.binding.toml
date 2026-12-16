@@ -1,0 +1,13 @@
+name = "mrx,dac-controller"
+description = "Common mrX DAC controller properties (MR_HT_DAC_INSTALL)"
+bus = "dac"
+
+[properties.ref-internal]
+type = "int"
+min = 0
+description = "Internal reference voltage in millivolts"
+
+[properties.exist-mask]
+type = "int"
+min = 0
+description = "Bitmask of available DAC channels"

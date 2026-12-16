@@ -1,0 +1,17 @@
+compatible = "xlnx,zynq7000-xadc"
+description = "Xilinx Zynq-7000 XADC controller"
+include = ["mrx,adc-controller"]
+
+[properties."xlnx,device-id"]
+type = ["int", "ident"]
+required = true
+description = "Xilinx XPAR_XADCPS_*_DEVICE_ID identifier or integer"
+
+[properties."xlnx,dclk-hz"]
+type = "int"
+required = true
+min = 1
+description = "XADC DCLK clock frequency in Hz"
+
+[properties.exist-mask]
+required = true

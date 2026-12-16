@@ -1,0 +1,13 @@
+name = "mrx,adc-controller"
+description = "Common mrX ADC controller properties (MR_HT_ADC_INSTALL)"
+bus = "adc"
+
+[properties.ref-internal]
+type = "int"
+min = 0
+description = "Internal reference voltage in millivolts"
+
+[properties.exist-mask]
+type = "int"
+min = 0
+description = "Bitmask of available ADC channels"

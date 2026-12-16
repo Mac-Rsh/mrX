@@ -21,6 +21,7 @@ typedef struct test_pwm_context {
     mr_size_t update_count;
     mr_uint32_t update_calls;
     mr_uint32_t event_count;
+    mr_uint32_t stop_calls;
     mr_uint32_t stop_mask;
     mr_uint32_t channel;
     mr_uint32_t events;
@@ -28,6 +29,7 @@ typedef struct test_pwm_context {
     mr_bool_t signal_enabled;
     mr_bool_t event_enabled;
     mr_err_t state_error;
+    mr_err_t stop_error;
 } test_pwm_context_t;
 
 static mr_err_t test_pwm_configure(const mr_driver_t *drv,
@@ -103,7 +105,11 @@ static mr_err_t test_pwm_stop(const mr_driver_t *drv, mr_uint32_t channels) {
 
     ctx = MR_DRIVER_PRIV(drv);
 
+    ctx->stop_calls++;
     ctx->stop_mask = channels;
+    if (ctx->stop_error != 0) {
+        return ctx->stop_error;
+    }
     ctx->state.running_mask &= ~channels;
     return 0;
 }
@@ -234,12 +240,17 @@ static const mr_pwm_ops_t __test_pwm_ops = {
 
 static mr_pwm_data_t __test_pwm_defined_data = MR_PWM_DATA_INIT(5U, 4U, 2U);
 static mr_pwm_data_t __test_pwm_installed_data = MR_PWM_DATA_INIT(5U, 4U, 2U);
-static const mr_pwm_ops_t __test_pwm_empty_ops;
+static test_pwm_context_t __test_pwm_optional_ctx;
+static const mr_pwm_ops_t __test_pwm_empty_ops = {
+    .stop = test_pwm_stop,
+    .state = test_pwm_state,
+};
 
-MR_PWM_DEFINE(test_pwm_defined, &__test_pwm_defined_data, MR_NULL,
-              &__test_pwm_empty_ops);
-MR_PWM_INSTALL(test_pwm_installed, &__test_pwm_installed_data, MR_NULL,
-               &__test_pwm_empty_ops, MR_DRIVER_LEVEL_DEFER);
+MR_PWM_DEFINE(test_pwm_defined, &__test_pwm_defined_data,
+              &__test_pwm_optional_ctx, &__test_pwm_empty_ops);
+MR_PWM_INSTALL(test_pwm_installed, &__test_pwm_installed_data,
+               &__test_pwm_optional_ctx, &__test_pwm_empty_ops,
+               MR_DRIVER_LEVEL_DEFER);
 
 MR_TEST(pwm, controller_and_channel_configuration) {
     mr_pwm_channel_config_t channel, saved_channel;
@@ -337,7 +348,7 @@ MR_TEST(pwm, update_and_run_mask) {
     ctx = (test_pwm_context_t){0};
     state = (mr_pwm_state_t){0};
     updates[0] = (mr_pwm_update_t){.channel = 0U, .pulse = 100U};
-    updates[1] = (mr_pwm_update_t){.channel = 32U, .pulse = 200U};
+    updates[1] = (mr_pwm_update_t){.channel = 2U, .pulse = 200U};
     MR_TEST_ASSERT_EQ_INT(
         mr_pwm_init(&drv, &data, &ctx, (mr_pwm_ops_t *)&__test_pwm_ops), 0);
 
@@ -351,10 +362,7 @@ MR_TEST(pwm, update_and_run_mask) {
 
     /* Update PWM */
     MR_TEST_EXPECT_EQ_INT(mr_pwm_update(&drv, MR_NULL, 0U), 0);
-    MR_TEST_EXPECT_EQ_INT(mr_pwm_update(&drv, updates, MR_ARRAY_SIZE(updates)),
-                          -MR_EINVAL);
     MR_TEST_EXPECT_EQ_UINT(ctx.update_calls, 0U);
-    updates[1].channel = 2U;
     MR_TEST_EXPECT_EQ_INT(mr_pwm_update(&drv, updates, MR_ARRAY_SIZE(updates)),
                           0);
     MR_TEST_EXPECT_EQ_UINT(ctx.update_calls, 1U);
@@ -543,6 +551,43 @@ MR_TEST(pwm, optional_operations) {
 
     /* Shut down driver */
     MR_TEST_EXPECT_EQ_INT(mr_driver_shutdown(drv), 0);
+}
+
+MR_TEST(pwm, shutdown_stops_running_channels) {
+    test_pwm_context_t ctx;
+    mr_pwm_data_t data;
+    mr_driver_t drv;
+
+    /* Init PWM */
+    data = (mr_pwm_data_t)MR_PWM_DATA_INIT(5U, 4U, 2U);
+    ctx = (test_pwm_context_t){0};
+    MR_TEST_ASSERT_EQ_INT(
+        mr_pwm_init(&drv, &data, &ctx, (mr_pwm_ops_t *)&__test_pwm_ops), 0);
+    MR_TEST_ASSERT_EQ_INT(mr_driver_setup(&drv), 0);
+    MR_TEST_ASSERT_EQ_INT(mr_pwm_start(&drv, 5U), 0);
+    MR_TEST_EXPECT_EQ_UINT(ctx.state.running_mask, 5U);
+
+    /* Propagate state and stop errors on normal shutdown */
+    ctx.state_error = -MR_EIO;
+    MR_TEST_EXPECT_EQ_INT(mr_driver_shutdown(&drv), -MR_EIO);
+    MR_TEST_EXPECT_NE_INT(MR_DRIVER_IS_SETUP(&drv), 0);
+    ctx.state_error = 0;
+    ctx.stop_error = -MR_EIO;
+    MR_TEST_EXPECT_EQ_INT(mr_driver_shutdown(&drv), -MR_EIO);
+    MR_TEST_EXPECT_NE_INT(MR_DRIVER_IS_SETUP(&drv), 0);
+
+    /* Stop running channels on successful shutdown */
+    ctx.stop_error = 0;
+    MR_TEST_EXPECT_EQ_INT(mr_driver_shutdown(&drv), 0);
+    MR_TEST_EXPECT_EQ_UINT(ctx.state.running_mask, 0U);
+    MR_TEST_EXPECT_EQ_UINT(ctx.stop_calls, 2U);
+
+    /* Ignore stop errors when deleting */
+    MR_TEST_ASSERT_EQ_INT(mr_driver_setup(&drv), 0);
+    MR_TEST_ASSERT_EQ_INT(mr_pwm_start(&drv, 1U), 0);
+    ctx.stop_error = -MR_EIO;
+    MR_TEST_EXPECT_EQ_INT(mr_pwm_del(&drv), 0);
+    MR_TEST_EXPECT_EQ_UINT(ctx.stop_calls, 3U);
 }
 
 #define MR_HT_COMPAT                    test_driver_pwm

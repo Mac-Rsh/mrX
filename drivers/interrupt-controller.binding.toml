@@ -1,0 +1,11 @@
+name = "mrx,interrupt-controller"
+description = "Common DTS interrupt controller properties"
+
+[properties.interrupt-controller]
+type = "bool"
+description = "Indicates an interrupt controller"
+
+[properties."#interrupt-cells"]
+type = "int"
+min = 0
+description = "Number of cells in an interrupt specifier"

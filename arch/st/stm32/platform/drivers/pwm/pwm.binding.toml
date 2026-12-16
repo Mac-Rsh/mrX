@@ -1,0 +1,21 @@
+compatible = "st,stm32-pwm"
+description = "STM32 Timer PWM controller"
+include = ["st,stm32-common", "mrx,pwm-controller"]
+
+[properties."st,timx"]
+type = "ident"
+required = true
+description = "CMSIS TIM peripheral identifier (e.g. TIM3)"
+
+[properties."st,channels"]
+type = "tuple-array"
+required = true
+min-items = 1
+elements = [
+    { type = "int", min = 0, max = 31, description = "Logical mrX PWM channel index" },
+    { type = ["int", "ident"], description = "HAL TIM_CHANNEL_* identifier" },
+    { type = "ref", target-bus = "gpio", description = "GPIO port reference" },
+    { type = "int", min = 0, max = 15, description = "GPIO pin number" },
+    { type = "int", min = 0, max = 15, description = "GPIO alternate function index" },
+]
+description = "PWM channel descriptors <index hal_channel &gpio pin af>"

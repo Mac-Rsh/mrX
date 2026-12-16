@@ -1,0 +1,13 @@
+name = "mrx,dma-controller"
+description = "Common mrX DMA controller properties (MR_HT_DMA_INSTALL)"
+bus = "dma"
+
+[properties."#dma-cells"]
+type = "int"
+min = 0
+description = "Number of cells in a DMA specifier"
+
+[properties.exist-mask]
+type = "int"
+min = 0
+description = "Bitmask of available DMA channels"

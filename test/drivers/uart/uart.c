@@ -10,6 +10,8 @@
 #include <mrX/libc/mr_malloc.h>
 
 static mr_uart_config_t uart_config;
+static mr_err_t uart_configure_ret;
+static int uart_configure_count;
 static mr_size_t uart_rx_size;
 static mr_size_t uart_tx_size;
 static mr_bool_t uart_rx_busy;
@@ -28,6 +30,10 @@ static mr_bool_t uart_event_enable_state;
 static mr_err_t uart_configure(const mr_driver_t *drv,
                                const mr_uart_config_t *config) {
     MR_IGNORE(drv);
+    uart_configure_count++;
+    if (uart_configure_ret != 0) {
+        return uart_configure_ret;
+    }
     uart_config = *config;
     return 0;
 }
@@ -377,5 +383,46 @@ MR_TEST(uart, event_paths) {
 
     /* Delete UART driver */
     mr_uart_del(drv);
+}
+
+MR_TEST(uart, shutdown_disables_controller) {
+    mr_uart_config_t config;
+    mr_driver_t *drv;
+
+    /* Create UART */
+    config = (mr_uart_config_t){
+        .baud_rate = 115200U,
+        .data_bits = MR_UART_DATA_BITS_8,
+        .stop_bits = MR_UART_STOP_BITS_1,
+        .parity = MR_UART_PARITY_NONE,
+        .flow_ctrl = MR_UART_FLOW_CTRL_NONE,
+        .mode = MR_UART_MODE_TX_RX,
+    };
+    uart_configure_ret = 0;
+    uart_configure_count = 0;
+    uart_rx_stream_stop_ret = 0;
+    uart_tx_stream_stop_ret = 0;
+    drv = uart_create(&uart_ops);
+    MR_TEST_ASSERT_NE_PTR(drv, MR_NULL);
+    MR_TEST_ASSERT_EQ_INT(mr_driver_setup(drv), 0);
+    MR_TEST_ASSERT_EQ_INT(mr_uart_configure(drv, &config), 0);
+
+    /* Normal shutdown propagates disable error */
+    uart_configure_ret = -MR_EIO;
+    MR_TEST_ASSERT_EQ_INT(mr_driver_shutdown(drv), -MR_EIO);
+    MR_TEST_ASSERT_NE_INT(MR_DRIVER_IS_SETUP(drv), 0);
+    MR_TEST_ASSERT_EQ_UINT(uart_config.baud_rate, 115200U);
+
+    /* Successful shutdown disables controller with baud_rate == 0 */
+    uart_configure_ret = 0;
+    MR_TEST_ASSERT_EQ_INT(mr_driver_shutdown(drv), 0);
+    MR_TEST_ASSERT_EQ_UINT(uart_config.baud_rate, 0U);
+
+    /* Deletion ignores disable errors once the driver is dying */
+    MR_TEST_ASSERT_EQ_INT(mr_driver_setup(drv), 0);
+    MR_TEST_ASSERT_EQ_INT(mr_uart_configure(drv, &config), 0);
+    uart_configure_ret = -MR_EIO;
+    MR_TEST_ASSERT_EQ_INT(mr_uart_del(drv), 0);
+    uart_configure_ret = 0;
 }
 #endif /* defined(MR_USE_TEST) && defined(MR_USE_DRIVER_UART) */

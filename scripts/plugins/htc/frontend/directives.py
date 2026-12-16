@@ -12,8 +12,19 @@ without applying any file-system or macro side effects.
 @license SPDX-License-Identifier: Apache-2.0
 """
 
+from collections.abc import Iterator
 from dataclasses import dataclass
 import re
+
+
+_NATIVE_INCLUDE = re.compile(
+    r'(?P<cpp>^[ \t]*\#[ \t]*(?:define|include|if|ifdef|ifndef|elif|else|endif|undef)\b'
+    r'(?:\\\n|[^\n])*)'
+    r'|//[^\n]*|/\*[\s\S]*?(?:\*/|\Z)'
+    r'|"(?:\\.|[^"\\\n])*"|\'(?:\\.|[^\'\\\n])*\''
+    r'|/include/\s*"(?P<path>[^"\n]+)"',
+    re.MULTILINE,
+)
 
 
 @dataclass(frozen=True)
@@ -22,6 +33,36 @@ class IncludeDirective:
 
     path: str
     kind: str
+
+
+def source_lines(text: str) -> Iterator[tuple[int, str, IncludeDirective | None]]:
+    """Isolate native includes and mark literal includes outside comments."""
+    parser = DirectiveParser()
+    start = 0
+    line_number = 1
+    for match in _NATIVE_INCLUDE.finditer(text):
+        name = match.group("path")
+        line = f'/include/ "{name}"' if name is not None else match.group("cpp")
+        if line is None:
+            continue
+        directive = parser.parse(line)
+        if not isinstance(directive, IncludeDirective):
+            continue
+        prefix = text[start:match.start()]
+        for number, part in enumerate(prefix.splitlines(keepends=True), line_number):
+            yield number, part, None
+        line_number += prefix.count("\n")
+        yield line_number, line + "\n", directive
+        extra_lines = match.group().count("\n")
+        for number in range(line_number + 1, line_number + extra_lines + 1):
+            yield number, "\n", None
+        line_number += extra_lines
+        start = match.end()
+        if text.startswith("\n", start):
+            start += 1
+            line_number += 1
+    for number, part in enumerate(text[start:].splitlines(keepends=True), line_number):
+        yield number, part, None
 
 
 @dataclass(frozen=True)

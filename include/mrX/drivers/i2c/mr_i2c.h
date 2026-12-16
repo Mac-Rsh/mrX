@@ -216,6 +216,40 @@ MR_INLINE mr_ssize_t mr_i2c_transfer(mr_driver_t *drv, const mr_i2c_msg_t *msgs,
 }
 
 /**
+ * @brief This function probes an I2C slave device.
+ *
+ * @param drv The I2C driver.
+ * @param addr The I2C slave address.
+ * @param addr10 Whether to use a 10-bit address.
+ * @return 0 on success, a negative error code on failure.
+ */
+MR_INLINE mr_err_t mr_i2c_probe(mr_driver_t *drv, mr_uint16_t addr,
+                                mr_bool_t addr10) {
+    mr_i2c_msg_t msg;
+    mr_ssize_t ret;
+
+    /* Check parameter */
+    MR_DRIVER_ASSERT(drv, MR_DRIVER_TYPE_I2C);
+    if (addr > (addr10 ? 0x3FFU : 0x7FU)) {
+        return -MR_EINVAL;
+    }
+
+    /* Configure I2C probe message */
+    msg.flags = MR_I2C_MSG_WRITE | MR_I2C_MSG_STOP
+              | (addr10 ? MR_I2C_MSG_ADDR10 : 0U);
+    msg.buf = MR_NULL;
+    msg.addr = addr;
+    msg.len = 0U;
+
+    /* Probe I2C slave device */
+    ret = mr_i2c_transfer(drv, &msg, 1U);
+    if (ret < 0) {
+        return (mr_err_t)ret;
+    }
+    return (ret == 1) ? 0 : -MR_EIO;
+}
+
+/**
  * @brief This function reads received slave data from an I2C controller.
  *
  * @param drv The I2C driver.
@@ -411,10 +445,11 @@ MR_INLINE mr_bool_t mr_i2c_put(mr_driver_t *drv) {
  * @param _priv The I2C private data.
  * @param _ops The I2C operations.
  */
-#define MR_HT_I2C_INSTALL(_id, _priv, _ops)                                     \
-    static mr_i2c_data_t MR_CAT(__mr_i2c_data_, _id) = {0};                     \
-    MR_HT_DRIVER_INSTALL(_id, MR_DRIVER_CLAZZES_STATIK(i2c),                    \
-                         MR_DRIVER_TYPE_I2C, &MR_CAT(__mr_i2c_data_, _id),      \
+#define MR_HT_I2C_INSTALL(_id, _priv, _ops)                                    \
+    static mr_i2c_data_t MR_CAT(__mr_i2c_data_, MR_HT_DRIVER_NAME(_id)) = {0}; \
+    MR_HT_DRIVER_INSTALL(_id, MR_DRIVER_CLAZZES_STATIK(i2c),                   \
+                         MR_DRIVER_TYPE_I2C,                                   \
+                         &MR_CAT(__mr_i2c_data_, MR_HT_DRIVER_NAME(_id)),      \
                          _priv, _ops)
 #endif /* defined(MR_USE_DRIVER_I2C) */
 

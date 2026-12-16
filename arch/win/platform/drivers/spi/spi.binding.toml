@@ -1,0 +1,8 @@
+compatible = "win,spi"
+description = "Windows simulated SPI master bus"
+bus = "spi"
+
+[properties."win,cs-num"]
+type = "int"
+min = 1
+description = "Number of simulated chip-select slots"

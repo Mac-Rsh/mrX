@@ -9,11 +9,12 @@
 #include <mrX/test/mr_test.h>
 #if defined(MR_USE_TEST) && defined(MR_USE_FS)
 #include <mrX.h>
+#include "expect.h"
 #include <mrX/test/fs/fs_test.h>
 
 /* A mock backend makes namespace commits and rollback observable. */
-#define ATOMIC_FS_ENTRY_MAX             (8)
-#define ATOMIC_FS_NAME_MAX              (16)
+#define ATOMIC_FS_ENTRY_MAX (8)
+#define ATOMIC_FS_NAME_MAX  (16)
 
 typedef struct atomic_fs_entry {
     struct atomic_fs_entry *parent;
@@ -338,37 +339,15 @@ static void atomic_fs_unmount(mr_sblock_t *sb) {
     __atomic_fs_context = MR_NULL;
 }
 
-static void atomic_fs_expect(volatile mr_uint32_t *__test_status,
-                             const char *name, mr_err_t actual,
-                             mr_err_t expected) {
-    MR_IGNORE(name);
-
-    MR_TEST_EXPECT_EQ_INT(actual, expected);
-}
-
 static void atomic_fs_stat_expect(volatile mr_uint32_t *__test_status,
                                   const char *path, mr_err_t expected) {
     mr_stat_t stat;
 
-    atomic_fs_expect(__test_status, path, fs_test_stat(path, &stat), expected);
-}
-
-static void atomic_fs_bool_expect(volatile mr_uint32_t *__test_status,
-                                  const char *name, mr_bool_t actual,
-                                  mr_bool_t expected) {
-    atomic_fs_expect(__test_status, name, actual, expected);
+    FS_EXPECT_EQ_INT(path, fs_test_stat(path, &stat), expected);
 }
 
 static mr_bool_t atomic_fs_has(atomic_fs_context_t *context, const char *name) {
     return atomic_fs_entry_find(context, MR_NULL, name) != MR_NULL;
-}
-
-static void atomic_fs_size_expect(volatile mr_uint32_t *__test_status,
-                                  const char *name, mr_size_t actual,
-                                  mr_size_t expected) {
-    MR_IGNORE(name);
-
-    MR_TEST_EXPECT_EQ_UINT(actual, expected);
 }
 
 static mr_bool_t atomic_fs_has_child(atomic_fs_context_t *context,
@@ -416,26 +395,24 @@ MR_TEST(fs, atomic) {
 #endif /* defined(MR_USE_MALLOC) */
     /* Mount test filesystem */
     ret = fs_test_mount_root("atomicfs", 0, MR_NULL);
-    atomic_fs_expect(__test_status, "mount atomicfs", ret, 0);
+    FS_EXPECT_EQ_INT("mount atomicfs", ret, 0);
     if (ret != 0) {
         return;
     }
     context = __atomic_fs_context;
 
     /* Apply mount dentry operations at the global root */
-    atomic_fs_expect(__test_status, "mkdir mixed-case",
-                     mr_fs_mkdir("MixedCase"), 0);
+    FS_EXPECT_EQ_INT("mkdir mixed-case", mr_fs_mkdir("MixedCase"), 0);
     atomic_fs_stat_expect(__test_status, "mixedcase", 0);
-    atomic_fs_expect(__test_status, "rmdir mixed-case",
-                     mr_fs_rmdir("mixedcase"), 0);
+    FS_EXPECT_EQ_INT("rmdir mixed-case", mr_fs_rmdir("mixedcase"), 0);
 
     /* Fail create callback */
     context->create_error = MR_TRUE;
     ret = mr_fs_mkdir("createerror");
     context->create_error = MR_FALSE;
-    atomic_fs_expect(__test_status, "create callback failure", ret, -MR_EIO);
-    atomic_fs_bool_expect(__test_status, "backing createerror absent",
-                          atomic_fs_has(context, "createerror"), MR_FALSE);
+    FS_EXPECT_EQ_INT("create callback failure", ret, -MR_EIO);
+    FS_EXPECT_EQ_INT("backing createerror absent",
+                     atomic_fs_has(context, "createerror"), MR_FALSE);
     atomic_fs_stat_expect(__test_status, "createerror", -MR_ENOENT);
 
     /* Preserve lookup callback errors */
@@ -445,185 +422,168 @@ MR_TEST(fs, atomic) {
 
     /* Commit create */
     ret = mr_fs_mkdir("created");
-    atomic_fs_expect(__test_status, "create commit", ret, 0);
-    atomic_fs_bool_expect(__test_status, "backing created present",
-                          atomic_fs_has(context, "created"), MR_TRUE);
+    FS_EXPECT_EQ_INT("create commit", ret, 0);
+    FS_EXPECT_EQ_INT("backing created present",
+                     atomic_fs_has(context, "created"), MR_TRUE);
     atomic_fs_stat_expect(__test_status, "created", 0);
 
     /* Keep one inode reference owned by the dentry */
-    atomic_fs_expect(__test_status, "mkdir lifetime", mr_fs_mkdir("lifetime"),
-                     0);
-    atomic_fs_size_expect(
-        __test_status, "created inode references",
-        context->last_inode
-            ? MR_REF_COUNT(context->last_inode->parent.magic_ref)
-            : 0,
-        1);
+    FS_EXPECT_EQ_INT("mkdir lifetime", mr_fs_mkdir("lifetime"), 0);
+    FS_EXPECT_EQ_SIZE("created inode references",
+                      context->last_inode
+                          ? MR_REF_COUNT(context->last_inode->parent.magic_ref)
+                          : 0,
+                      1);
     destroy_calls = context->destroy_calls;
-    atomic_fs_expect(__test_status, "rmdir lifetime", mr_fs_rmdir("lifetime"),
-                     0);
-    atomic_fs_size_expect(__test_status, "destroy unlinked inode",
-                          context->destroy_calls, destroy_calls + 1);
-    atomic_fs_bool_expect(__test_status, "backing lifetime absent",
-                          atomic_fs_has(context, "lifetime"), MR_FALSE);
+    FS_EXPECT_EQ_INT("rmdir lifetime", mr_fs_rmdir("lifetime"), 0);
+    FS_EXPECT_EQ_SIZE("destroy unlinked inode", context->destroy_calls,
+                      destroy_calls + 1);
+    FS_EXPECT_EQ_INT("backing lifetime absent",
+                     atomic_fs_has(context, "lifetime"), MR_FALSE);
 
     /* Create rename source */
-    atomic_fs_expect(__test_status, "mkdir old", mr_fs_mkdir("old"), 0);
+    FS_EXPECT_EQ_INT("mkdir old", mr_fs_mkdir("old"), 0);
 
     /* Fail rename callback */
     context->rename_error = MR_TRUE;
     ret = mr_fs_rename("old", "renameerror");
     context->rename_error = MR_FALSE;
-    atomic_fs_expect(__test_status, "rename callback failure", ret, -MR_EIO);
-    atomic_fs_bool_expect(__test_status, "backing old preserved",
-                          atomic_fs_has(context, "old"), MR_TRUE);
-    atomic_fs_bool_expect(__test_status, "backing renameerror absent",
-                          atomic_fs_has(context, "renameerror"), MR_FALSE);
+    FS_EXPECT_EQ_INT("rename callback failure", ret, -MR_EIO);
+    FS_EXPECT_EQ_INT("backing old preserved", atomic_fs_has(context, "old"),
+                     MR_TRUE);
+    FS_EXPECT_EQ_INT("backing renameerror absent",
+                     atomic_fs_has(context, "renameerror"), MR_FALSE);
     atomic_fs_stat_expect(__test_status, "old", 0);
     atomic_fs_stat_expect(__test_status, "renameerror", -MR_ENOENT);
 
     /* Commit rename */
     ret = mr_fs_rename("old", "renamed");
-    atomic_fs_expect(__test_status, "rename commit", ret, 0);
-    atomic_fs_bool_expect(__test_status, "backing old absent",
-                          atomic_fs_has(context, "old"), MR_FALSE);
-    atomic_fs_bool_expect(__test_status, "backing renamed present",
-                          atomic_fs_has(context, "renamed"), MR_TRUE);
+    FS_EXPECT_EQ_INT("rename commit", ret, 0);
+    FS_EXPECT_EQ_INT("backing old absent", atomic_fs_has(context, "old"),
+                     MR_FALSE);
+    FS_EXPECT_EQ_INT("backing renamed present",
+                     atomic_fs_has(context, "renamed"), MR_TRUE);
     atomic_fs_stat_expect(__test_status, "old", -MR_ENOENT);
     atomic_fs_stat_expect(__test_status, "renamed", 0);
 
     /* Rename and remove an open directory by path */
-    atomic_fs_expect(__test_status, "mkdir fopen", mr_fs_mkdir("fopen"), 0);
+    FS_EXPECT_EQ_INT("mkdir fopen", mr_fs_mkdir("fopen"), 0);
     ret = mr_fs_open(&directory, "fopen", MR_O_RDONLY | MR_O_DIRECTORY);
-    atomic_fs_expect(__test_status, "open rename directory", ret, 0);
+    FS_EXPECT_EQ_INT("open rename directory", ret, 0);
     if (ret == 0) {
-        atomic_fs_expect(__test_status, "stat open directory",
-                         mr_fs_fstat(&directory, &stat), 0);
-        atomic_fs_expect(__test_status, "open directory type", stat.type,
-                         MR_INODE_DIR);
+        FS_EXPECT_EQ_INT("stat open directory", mr_fs_fstat(&directory, &stat),
+                         0);
+        FS_EXPECT_EQ_INT("open directory type", stat.type, MR_INODE_DIR);
 
         context->rename_error = MR_TRUE;
         ret = mr_fs_rename("fopen", "frenameerror");
         context->rename_error = MR_FALSE;
-        atomic_fs_expect(__test_status, "frename callback failure", ret,
-                         -MR_EIO);
-        atomic_fs_bool_expect(__test_status, "backing fopen preserved",
-                              atomic_fs_has(context, "fopen"), MR_TRUE);
-        atomic_fs_bool_expect(__test_status, "backing frenameerror absent",
-                              atomic_fs_has(context, "frenameerror"), MR_FALSE);
+        FS_EXPECT_EQ_INT("frename callback failure", ret, -MR_EIO);
+        FS_EXPECT_EQ_INT("backing fopen preserved",
+                         atomic_fs_has(context, "fopen"), MR_TRUE);
+        FS_EXPECT_EQ_INT("backing frenameerror absent",
+                         atomic_fs_has(context, "frenameerror"), MR_FALSE);
 
-        atomic_fs_expect(__test_status, "rename commit",
-                         mr_fs_rename("fopen", "frenamed"), 0);
+        FS_EXPECT_EQ_INT("rename commit", mr_fs_rename("fopen", "frenamed"), 0);
         atomic_fs_stat_expect(__test_status, "fopen", -MR_ENOENT);
         atomic_fs_stat_expect(__test_status, "frenamed", 0);
 
         context->unlink_error = MR_TRUE;
         ret = mr_fs_rmdir("frenamed");
         context->unlink_error = MR_FALSE;
-        atomic_fs_expect(__test_status, "funlink callback failure", ret,
-                         -MR_EIO);
+        FS_EXPECT_EQ_INT("funlink callback failure", ret, -MR_EIO);
         atomic_fs_stat_expect(__test_status, "frenamed", 0);
         ret = mr_fs_fstat(&directory, &stat);
-        atomic_fs_expect(__test_status, "stat failed funlink directory", ret,
-                         0);
+        FS_EXPECT_EQ_INT("stat failed funlink directory", ret, 0);
 
-        atomic_fs_expect(__test_status, "rmdir open directory",
-                         mr_fs_rmdir("frenamed"), 0);
+        FS_EXPECT_EQ_INT("rmdir open directory", mr_fs_rmdir("frenamed"), 0);
         atomic_fs_stat_expect(__test_status, "frenamed", -MR_ENOENT);
         ret = mr_fs_fstat(&directory, &stat);
-        atomic_fs_expect(__test_status, "stat unlinked directory", ret, 0);
-        atomic_fs_expect(__test_status, "close unlinked directory",
-                         mr_fs_close(&directory), 0);
+        FS_EXPECT_EQ_INT("stat unlinked directory", ret, 0);
+        FS_EXPECT_EQ_INT("close unlinked directory", mr_fs_close(&directory),
+                         0);
     }
 
     /* Read an empty directory */
     ret = mr_fs_open(&directory, "created", MR_O_RDONLY | MR_O_DIRECTORY);
-    atomic_fs_expect(__test_status, "open empty directory", ret, 0);
+    FS_EXPECT_EQ_INT("open empty directory", ret, 0);
     if (ret == 0) {
-        atomic_fs_expect(__test_status, "read empty directory",
+        FS_EXPECT_EQ_INT("read empty directory",
                          mr_fs_readdir(&directory, &dirent), 0);
-        atomic_fs_expect(__test_status, "close empty directory",
-                         mr_fs_close(&directory), 0);
+        FS_EXPECT_EQ_INT("close empty directory", mr_fs_close(&directory), 0);
     }
 
     /* Commit a cross-directory rename */
-    atomic_fs_expect(__test_status, "mkdir from", mr_fs_mkdir("from"), 0);
-    atomic_fs_expect(__test_status, "mkdir to", mr_fs_mkdir("to"), 0);
-    atomic_fs_expect(__test_status, "mkdir from/item", mr_fs_mkdir("from/item"),
-                     0);
-    atomic_fs_expect(__test_status, "rename across directories",
+    FS_EXPECT_EQ_INT("mkdir from", mr_fs_mkdir("from"), 0);
+    FS_EXPECT_EQ_INT("mkdir to", mr_fs_mkdir("to"), 0);
+    FS_EXPECT_EQ_INT("mkdir from/item", mr_fs_mkdir("from/item"), 0);
+    FS_EXPECT_EQ_INT("rename across directories",
                      mr_fs_rename("from/item", "to/moved"), 0);
-    atomic_fs_bool_expect(__test_status, "backing from/item absent",
-                          atomic_fs_has_child(context, "from", "item"),
-                          MR_FALSE);
-    atomic_fs_bool_expect(__test_status, "backing to/moved present",
-                          atomic_fs_has_child(context, "to", "moved"), MR_TRUE);
+    FS_EXPECT_EQ_INT("backing from/item absent",
+                     atomic_fs_has_child(context, "from", "item"), MR_FALSE);
+    FS_EXPECT_EQ_INT("backing to/moved present",
+                     atomic_fs_has_child(context, "to", "moved"), MR_TRUE);
     atomic_fs_stat_expect(__test_status, "from/item", -MR_ENOENT);
     atomic_fs_stat_expect(__test_status, "to/moved", 0);
 
     /* Distinguish directory entries, EOF, and callback errors */
     ret = mr_fs_open(&directory, "to", MR_O_RDONLY | MR_O_DIRECTORY);
-    atomic_fs_expect(__test_status, "open non-empty directory", ret, 0);
+    FS_EXPECT_EQ_INT("open non-empty directory", ret, 0);
     if (ret == 0) {
-        atomic_fs_expect(__test_status, "read directory entry",
+        FS_EXPECT_EQ_INT("read directory entry",
                          mr_fs_readdir(&directory, &dirent), 1);
-        atomic_fs_expect(__test_status, "read directory EOF",
+        FS_EXPECT_EQ_INT("read directory EOF",
                          mr_fs_readdir(&directory, &dirent), 0);
-        atomic_fs_expect(__test_status, "close non-empty directory",
-                         mr_fs_close(&directory), 0);
+        FS_EXPECT_EQ_INT("close non-empty directory", mr_fs_close(&directory),
+                         0);
     }
 
     /* Open file */
     ret = mr_fs_open(&directory, "/", MR_O_RDONLY | MR_O_DIRECTORY);
-    atomic_fs_expect(__test_status, "open failing directory", ret, 0);
+    FS_EXPECT_EQ_INT("open failing directory", ret, 0);
     if (ret == 0) {
         context->readdir_error = MR_TRUE;
-        atomic_fs_expect(__test_status, "read before directory error",
+        FS_EXPECT_EQ_INT("read before directory error",
                          mr_fs_readdir(&directory, &dirent), 1);
-        atomic_fs_expect(__test_status, "propagate directory error",
+        FS_EXPECT_EQ_INT("propagate directory error",
                          mr_fs_readdir(&directory, &dirent), -MR_EIO);
         context->readdir_error = MR_FALSE;
-        atomic_fs_expect(__test_status, "close failing directory",
-                         mr_fs_close(&directory), 0);
+        FS_EXPECT_EQ_INT("close failing directory", mr_fs_close(&directory), 0);
     }
 
     /* An open root handle blocks graceful unmount */
     ret = mr_fs_open(&directory, "/", MR_O_RDONLY | MR_O_DIRECTORY);
-    atomic_fs_expect(__test_status, "open root directory", ret, 0);
+    FS_EXPECT_EQ_INT("open root directory", ret, 0);
     if (ret == 0) {
-        atomic_fs_expect(__test_status, "reject umount with open root",
-                         mr_fs_umount("/"), -MR_EBUSY);
-        atomic_fs_expect(__test_status, "stat root after busy umount",
+        FS_EXPECT_EQ_INT("reject umount with open root", mr_fs_umount("/"),
+                         -MR_EBUSY);
+        FS_EXPECT_EQ_INT("stat root after busy umount",
                          mr_fs_fstat(&directory, &stat), 0);
-        atomic_fs_expect(__test_status, "close root directory",
-                         mr_fs_close(&directory), 0);
+        FS_EXPECT_EQ_INT("close root directory", mr_fs_close(&directory), 0);
     }
-    atomic_fs_expect(__test_status, "umount atomicfs after close",
-                     mr_fs_umount("/"), 0);
+    FS_EXPECT_EQ_INT("umount atomicfs after close", mr_fs_umount("/"), 0);
 
 #if defined(MR_USE_FS_RAMFS)
     /* A replacement mount uses its own case-sensitive dentry operations */
-    atomic_fs_expect(__test_status, "mount replacement ramfs",
+    FS_EXPECT_EQ_INT("mount replacement ramfs",
                      fs_test_mount_root("ramfs", 0, MR_NULL), 0);
-    atomic_fs_expect(__test_status, "mkdir replacement entry",
-                     mr_fs_mkdir("replacement"), 0);
-    atomic_fs_expect(__test_status, "mkdir replacement upper-case",
-                     mr_fs_mkdir("CaseName"), 0);
-    atomic_fs_expect(__test_status, "mkdir replacement lower-case",
-                     mr_fs_mkdir("casename"), 0);
-    atomic_fs_expect(__test_status, "umount replacement ramfs",
-                     mr_fs_umount("/"), 0);
+    FS_EXPECT_EQ_INT("mkdir replacement entry", mr_fs_mkdir("replacement"), 0);
+    FS_EXPECT_EQ_INT("mkdir replacement upper-case", mr_fs_mkdir("CaseName"),
+                     0);
+    FS_EXPECT_EQ_INT("mkdir replacement lower-case", mr_fs_mkdir("casename"),
+                     0);
+    FS_EXPECT_EQ_INT("umount replacement ramfs", mr_fs_umount("/"), 0);
 #endif /* defined(MR_USE_FS_RAMFS) */
 #if defined(MR_USE_MALLOC)
     /* Check heap information */
     heap_after = mr_heap_information(MR_TRUE);
-    atomic_fs_size_expect(__test_status, "heap restored", heap_after.used_bytes,
-                          heap_before.used_bytes);
+    FS_EXPECT_EQ_SIZE("heap restored", heap_after.used_bytes,
+                      heap_before.used_bytes);
 #endif /* defined(MR_USE_MALLOC) */
 #if defined(MR_USE_FS_ROOTFS)
     /* Check file system atomic */
-    atomic_fs_expect(__test_status, "restore rootfs",
-                     fs_test_mount_root("rootfs", 0, MR_NULL), 0);
+    FS_EXPECT_EQ_INT("restore rootfs", fs_test_mount_root("rootfs", 0, MR_NULL),
+                     0);
 #endif /* defined(MR_USE_FS_ROOTFS) */
     return;
 }

@@ -234,8 +234,9 @@ void *mr_calloc(mr_size_t num, mr_size_t size) {
 }
 
 void *mr_realloc(void *mem, mr_size_t size) {
+    mr_heap_block_t *blk, *tail, *prev, *next;
     mr_size_t old_size, aligned, res;
-    mr_heap_block_t *blk, *tail;
+    mr_uintptr_t end;
     void *new;
     int mask;
 
@@ -288,6 +289,45 @@ void *mr_realloc(void *mem, mr_size_t size) {
             /* Insert the new block */
             heap_insert_block(tail);
         }
+
+        /* Enable interrupt */
+        mr_port_irq_enable(mask);
+        return mem;
+    }
+
+    /* Find adjacent free block */
+    end = (mr_uintptr_t)mem + old_size;
+    prev = &__heap_blk_head;
+    while ((prev->next != MR_NULL) && ((mr_uintptr_t)prev->next < end)) {
+        prev = prev->next;
+    }
+    next = prev->next;
+
+    /* Check whether the block can grow */
+    if ((next != MR_NULL) && ((mr_uintptr_t)next == end)
+        && ((old_size + sizeof(mr_heap_block_t) + next->size) >= aligned)) {
+        /* Merge adjacent free block */
+        blk->size += sizeof(mr_heap_block_t) + next->size;
+        prev->next = next->next;
+
+        /* Calculate remaining size */
+        res = blk->size - aligned;
+        if (res > HEAP_SPLIT_THRESHOLD) {
+            /* Split remaining free block */
+            blk->size = aligned;
+            tail = (mr_heap_block_t *)((mr_uint8_t *)mem + aligned);
+            tail->size = res - sizeof(mr_heap_block_t);
+            tail->next = prev->next;
+            tail->magic = ~MR_HEAP_MAGIC;
+            prev->next = tail;
+        } else {
+            /* Remove free fragment */
+            __heap_info.frag_num--;
+        }
+
+        /* Update heap information */
+        __heap_info.used_bytes += blk->size - old_size;
+        __heap_info.free_bytes -= blk->size - old_size;
 
         /* Enable interrupt */
         mr_port_irq_enable(mask);

@@ -16,19 +16,17 @@ import sys
 
 from .builtins import CdCommand, ClearCommand, ExitCommand, HelpCommand
 from .builtins import HistoryCommand, ListCommand, PwdCommand, QuitCommand
-from .completion import RegistryCompleter
+from .builtins import print_general_help
 from .console import Console
 from .context import CommandContext, SessionState, current_environment
 from .context import detect_project_root, read_project_version
 from .diagnostics import Diagnostic, DiagnosticLevel
-from .history import create_file_history
 from .parser import CommandParser
 from .plugin import ApplicationServices, load_plugin_catalog
 from .registry import CommandRegistry
 from .runner import CommandRunner
-from .shell import InteractiveShell
 
-PROGRAM = "python ./scripts/cli.py"
+PROGRAM = "python scripts"
 
 
 class Application:
@@ -63,12 +61,15 @@ class Application:
             input_stream: TextIO = sys.stdin,
     ) -> int:
         """Run one CLI invocation and return its process exit code."""
-        argv, verbose, no_color, early_exit = self._parse_global_options(
-            list(arguments))
+        return self._run_parsed(*self._parse_global_options(arguments), input_stream)
+
+    def _run_parsed(self, argv: list[str], verbose: bool, no_color: bool,
+                    input_stream: TextIO) -> int:
+        """Select a mode after consuming global options."""
         if no_color:
             self.console.set_color(False)
-        if early_exit is not None:
-            return early_exit
+        if self._show_global_action(argv, self.console):
+            return 0
 
         if self.startup_diagnostics:
             self.console.diagnostics(self.startup_diagnostics)
@@ -76,25 +77,19 @@ class Application:
         if not argv or argv == ["shell"]:
             if self._is_interactive(input_stream):
                 return self._run_shell(verbose)
-            self._print_general_help()
+            print_general_help(self.console, self.registry, PROGRAM)
             return 0
 
-        return self.execute(argv, verbose=verbose, interactive=False)
+        return self._dispatch(argv, self.console, verbose, interactive=False)
 
     def execute(
             self,
             arguments: Sequence[str],
             verbose: bool = False,
-            interactive: bool | None = None,
+            interactive: bool = False,
     ) -> int:
         """Resolve, parse, and execute one command invocation."""
-        argv, extra_verbose, no_color, early_exit = self._parse_global_options(
-            list(arguments))
-        if early_exit is not None:
-            return early_exit
-        verbose = verbose or extra_verbose
-        if interactive is None:
-            interactive = False
+        argv, extra_verbose, no_color = self._parse_global_options(arguments)
         if not argv:
             return 0
 
@@ -109,6 +104,16 @@ class Application:
             else:
                 self.console.set_color(False)
 
+        if self._show_global_action(argv, console, interactive=interactive):
+            return 0
+        return self._dispatch(argv, console, verbose or extra_verbose,
+                              interactive=interactive)
+
+    def _dispatch(
+            self, argv: list[str], console: Console, verbose: bool,
+            *, interactive: bool,
+    ) -> int:
+        """Resolve and run a command after processing global options."""
         resolved = self.registry.resolve(argv)
         if resolved is None:
             console.diagnostic(Diagnostic(
@@ -145,6 +150,10 @@ class Application:
 
     def _run_shell(self, verbose: bool) -> int:
         """Create the prompt session and run the interactive loop."""
+        from .completion import RegistryCompleter
+        from .history import create_file_history
+        from .shell import InteractiveShell
+
         completer = RegistryCompleter(
             self.registry, self.parser, self.session)
         shell = InteractiveShell(
@@ -159,48 +168,36 @@ class Application:
                 arguments, verbose=verbose, interactive=True)
         )
 
+    @staticmethod
     def _parse_global_options(
-            self,
-            arguments: list[str],
-    ) -> tuple[list[str], bool, bool, int | None]:
+            arguments: Sequence[str],
+    ) -> tuple[list[str], bool, bool]:
         """Consume framework options that precede the command path."""
         verbose = False
         no_color = False
-        while arguments:
-            option = arguments[0]
+        for index, option in enumerate(arguments):
             if option == "--no-color":
                 no_color = True
-                arguments.pop(0)
             elif option == "--verbose":
                 verbose = True
-                arguments.pop(0)
             else:
-                break
+                return list(arguments[index:]), verbose, no_color
+        return [], verbose, no_color
 
-        if arguments and arguments[0] in {"--help", "-h"}:
-            self._print_general_help()
-            return [], verbose, no_color, 0
-        if arguments and arguments[0] == "--version":
-            self.console.write(f"{self.name} {self.version}")
-            return [], verbose, no_color, 0
-        return arguments, verbose, no_color, None
-
-    def _print_general_help(self) -> None:
-        """Render application usage and visible root commands."""
-        self.console.write(f"{self.name} - mrX command line tools")
-        self.console.write()
-        self.console.write(f"Usage: {PROGRAM} <command> [options]")
-        self.console.write(f"       {PROGRAM} [--help] [--version]")
-        self.console.write()
-        rows = (
-            (node.command.spec.name, node.command.spec.description)
-            for node in self.registry.roots()
-        )
-        self.console.table(("Command", "Description"), rows)
-        self.console.write()
-        self.console.write("Use 'help <command>' for command details.")
-        self.console.write(
-            "Global options: --no-color, --verbose, --help, --version")
+    def _show_global_action(
+            self, argv: list[str], console: Console, *, interactive: bool = False,
+    ) -> bool:
+        """Handle top-level help and version before command resolution."""
+        if not argv:
+            return False
+        if argv[0] in {"--help", "-h"}:
+            print_general_help(console, self.registry, PROGRAM,
+                               interactive=interactive)
+            return True
+        if argv[0] == "--version":
+            console.write(f"{self.name} {self.version}")
+            return True
+        return False
 
     def _is_interactive(self, input_stream: TextIO) -> bool:
         """Check whether both input and output are attached to a TTY."""
@@ -210,9 +207,16 @@ class Application:
         return input_is_tty and output_is_tty
 
 
-def create_application() -> Application:
-    """Compose the CLI application and load first-party plugins."""
-    from plugins.catalog import BUILTIN_PLUGINS
+def run_cli(arguments: Sequence[str]) -> int:
+    """Load only the plugins needed for this one-shot invocation."""
+    argv, verbose, no_color = Application._parse_global_options(arguments)
+    application = create_application(command=argv[0] if argv else None)
+    return application._run_parsed(argv, verbose, no_color, sys.stdin)
+
+
+def create_application(*, command: str | None = None) -> Application:
+    """Compose the full application unless scoped to one CLI command."""
+    from plugins.catalog import plugins_for_command
 
     project_root = detect_project_root()
     console = Console()
@@ -235,7 +239,7 @@ def create_application() -> Application:
     registry.register(ExitCommand())
     registry.register(QuitCommand())
 
-    catalog = load_plugin_catalog(services, BUILTIN_PLUGINS)
+    catalog = load_plugin_catalog(services, plugins_for_command(command))
     diagnostics.extend(catalog.diagnostics)
     for plugin in catalog.plugins:
         try:

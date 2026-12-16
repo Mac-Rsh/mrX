@@ -7,7 +7,7 @@
 | 功能宏 | 无（头文件级基础能力始终可用；`MR_USE_REF_LONG_COUNT` 控制引用计数位宽）                                                 |
 | 头文件 | `<mrX/kernel/mr_list.h>`、`mr_list_array.h`、`mr_listify.h`、`mr_ref.h`、`mr_service.h`、`mr_spinlock.h`、`mr_version.h` |
 | 依赖   | 原子操作（`mr_atomic`）、平台 IRQ 接口（`mr_port_irq`）                                                                  |
-| 测试   | `test/kernel/list.c`、`ref.c`、`service.c`、`spinlock.c`                                                                |
+| 测试   | `test/kernel/list.c`、`ref.c`、`service.c`、`spinlock.c`                                                                 |
 
 ## 配置
 
@@ -49,10 +49,11 @@ void item_push(item_t *item) {
 - **自旋锁（`mr_spinlock.h`）**：`mr_spinlock_lock()` 会忙等，不可在临界区内阻塞、休眠或执行无界耗时操作；
   `irqsave` 变体会保存并关闭本地中断，解锁时必须原样传回 `mask`。
 - **引用计数（`mr_ref.h`）**：`mr_ref_t` 将 magic 与计数编码在同一原子字中。
-  `mr_ref_init()` 赋予初始计数 1；`mr_ref_get()` 仅在 magic 有效且计数非零时递增；
+  `mr_ref_init()` 赋予初始计数 1；`mr_ref_get()` 仅在 magic 有效且计数非零、未达上限时递增。
+  计数达到 `MR_REF_COUNT_MAX` 后，再次获取引用会触发 `MR_ASSERT`；关闭断言时返回
+  `MR_FALSE`。两种情况下，计数和 magic 均保持不变。
   `mr_ref_put()` 在最后一个引用归零时，若 `release != MR_NULL` 则清除 magic，返回
-  `MR_TRUE` 并在当前上下文同步调用 `release`
-  。计数溢出会覆盖 magic 为 `MR_REF_OVERFLOW` 并触发 `MR_ASSERT`。
+  `MR_TRUE` 并在当前上下文同步调用 `release`。
 - **通用工具宏（`mr_service.h`）**：`MR_MIN`、`MR_MAX`、`MR_BSWAP16/32/64`
   等宏可能对参数多次求值，禁止传入带自增或函数调用等副作用的表达式；
   `MR_ALIGN_UP` / `MR_ALIGN_DOWN` 的对齐参数必须为 2 的幂。
@@ -88,13 +89,13 @@ void item_push(item_t *item) {
 
 ### 工具宏与版本宏（`mr_service.h`、`mr_listify.h`、`mr_version.h`）
 
-| API / 宏                                                                             | 说明                                                     |
-|--------------------------------------------------------------------------------------|----------------------------------------------------------|
-| `MR_CONTAINER_OF` / `MR_ARRAY_SIZE` / `MR_MAKE_LOCAL`                                | 结构体成员反推 / 数组元素个数 / 构造复合字面量并返回指针 |
-| `MR_VA_ARGS_NUM` / `MR_STR` / `MR_CAT` / `MR_CAT_SEP` / `MR_DE_BRACKET`              | 可变参数计数 / 字符串化 / 拼接 / 去括号                  |
-| `MR_MACRO_IF` / `MR_MACRO_IS_USED` / `MR_MACRO_NOT` / `MR_MACRO_AND` / `MR_MACRO_OR` | 编译期条件选择与宏开关布尔运算                           |
-| `MR_MIN` / `MR_MAX` / `MR_ALIGN_UP` / `MR_ALIGN_DOWN` / `MR_ROUND_DIV`               | 极值、2 的幂对齐与四舍五入除法                           |
-| `MR_BSWAP16` / `MR_BSWAP32` / `MR_BSWAP64`                                           | 16 / 32 / 64 位字节序反转                                |
-| `mr_parity_even` / `mr_parity_odd`                                                   | 偶校验 / 奇校验计算                                      |
-| `MR_LISTIFY` / `MR_LISTIFY_NEST`                                                     | 预处理序列展开                                           |
-| `MR_VERSION_MAJOR/MINOR/PATCH` / `MR_VERSION` / `MR_VERSION_CODE` / `MR_VERSION_IS`  | 版本号常量与比较宏                                       |
+| API / 宏                                                                                                    | 说明                                                     |
+|-------------------------------------------------------------------------------------------------------------|----------------------------------------------------------|
+| `MR_CONTAINER_OF` / `MR_ARRAY_SIZE` / `MR_MAKE_LOCAL`                                                       | 结构体成员反推 / 数组元素个数 / 构造复合字面量并返回指针 |
+| `MR_VA_ARGS_NUM` / `MR_STR` / `MR_CAT` / `MR_CAT_SEP` / `MR_DE_BRACKET`                                     | 可变参数计数 / 字符串化 / 拼接 / 去括号                  |
+| `MR_MACRO_IF` / `MR_MACRO_IS_USED` / `MR_MACRO_NOT` / `MR_MACRO_AND` / `MR_MACRO_OR`                        | 编译期条件选择与宏开关布尔运算                           |
+| `MR_MIN` / `MR_MAX` / `MR_ALIGN_UP` / `MR_ALIGN_DOWN` / `MR_ROUND_DIV`                                      | 极值、2 的幂对齐与四舍五入除法                           |
+| `MR_BSWAP16` / `MR_BSWAP32` / `MR_BSWAP64`                                                                  | 16 / 32 / 64 位字节序反转                                |
+| `mr_parity_even` / `mr_parity_odd`                                                                          | 偶校验 / 奇校验计算                                      |
+| `MR_LISTIFY` / `MR_LISTIFY_NEST`                                                                            | 预处理序列展开                                           |
+| `MR_VERSION_MAJOR/MINOR/PATCH` / `MR_VERSION` / `MR_VERSION_CODE` / `MR_VERSION_IS` / `MR_VERSION_AT_LEAST` | 版本号常量与比较宏                                       |

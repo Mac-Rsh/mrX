@@ -15,15 +15,12 @@ from dataclasses import dataclass
 from pathlib import Path
 import os
 
-from prompt_toolkit.completion import Completer, Completion, CompleteEvent
-from prompt_toolkit.document import Document
-
 from .console import Console
 from .context import CommandContext, SessionState, detect_project_root
 from .parser import CommandParser, action_is_repeatable, action_takes_value
 from .parser import option_actions, positional_actions
 from .registry import CommandNode, CommandRegistry
-from .tokenizer import CompletionLine, split_for_completion
+from .tokenizer import CompletionLine
 
 FILE_COMPLETION = "file"
 DIRECTORY_COMPLETION = "directory"
@@ -72,7 +69,7 @@ def path_completion_kind(action: Action) -> str | None:
     return kind if isinstance(kind, str) else None
 
 
-class RegistryCompleter(Completer):
+class RegistryCompleter:
     """Complete command names, options, choices, and paths from the registry."""
 
     def __init__(
@@ -85,25 +82,8 @@ class RegistryCompleter(Completer):
         self.registry = registry
         self.parser_factory = parser_factory
         self.session = session
-
-    def get_completions(
-            self,
-            document: Document,
-            complete_event: CompleteEvent,
-    ) -> Iterable[Completion]:
-        """Yield prompt_toolkit completions for the text before the cursor."""
-        del complete_event
-        line = document.text_before_cursor
-        split = split_for_completion(line)
-        items = self.complete_line(split)
-        insert_from = split.current_start - len(line)
-        for item in items:
-            yield Completion(
-                text=_insert_text(item.value, split.quote),
-                start_position=insert_from,
-                display=item.value,
-                display_meta=item.description,
-            )
+        self._context = _completion_context(session)
+        self._parsers: dict[tuple[str, ...], ArgumentParser] = {}
 
     def complete_line(self, split: CompletionLine) -> list[CompletionItem]:
         """Return completion items for one tokenized prefix."""
@@ -126,15 +106,19 @@ class RegistryCompleter(Completer):
         else:
             child_items = []
 
-        parser = self.parser_factory.build(node)
+        # Only cache parser definitions; choices supplied by commands and
+        # filesystem results must reflect the current session on every Tab.
+        parser = self._parsers.get(node.path)
+        if parser is None:
+            parser = self.parser_factory.build(node)
+            self._parsers[node.path] = parser
         request = CompletionRequest(
             tokens=tuple(remaining),
             prefix=split.prefix,
             cwd=self.session.cwd,
         )
         items = list(child_items)
-        items.extend(node.command.complete(
-            _completion_context(self.session), request))
+        items.extend(node.command.complete(self._context, request))
         items.extend(complete_parser(parser, remaining, split.prefix,
                                      self.session.cwd))
         return _unique_items(_filter_items(items, split.prefix))
@@ -294,32 +278,31 @@ def complete_paths(prefix: str, cwd: Path, kind: str) -> list[CompletionItem]:
     """Complete files and directories relative to the session cwd."""
     separator = _preferred_separator(prefix)
     directory, name_prefix, display_dir = _split_path_prefix(prefix, cwd)
-    if directory is None or not directory.is_dir():
+    if directory is None:
         return []
 
     items: list[CompletionItem] = []
+    prefix_lower = name_prefix.lower()
     try:
-        entries = list(directory.iterdir())
+        with os.scandir(directory) as entries:
+            for entry in entries:
+                if not entry.name.lower().startswith(prefix_lower):
+                    continue
+                try:
+                    is_dir = entry.is_dir()
+                except OSError:
+                    continue
+                if kind == DIRECTORY_COMPLETION and not is_dir:
+                    continue
+                value = _join_display(display_dir, entry.name, separator)
+                items.append(CompletionItem(
+                    value=value + separator if is_dir else value,
+                    description="directory" if is_dir else "file",
+                    kind="path",
+                ))
     except OSError:
         return []
-
-    for entry in sorted(entries, key=lambda path: path.name.lower()):
-        if not _matches(entry.name, name_prefix):
-            continue
-        is_dir = entry.is_dir()
-        if kind == FILE_COMPLETION and is_dir:
-            value = _join_display(display_dir, entry.name,
-                                  separator) + separator
-            items.append(CompletionItem(
-                value=value, description="directory", kind="path"))
-            continue
-        if kind == DIRECTORY_COMPLETION and not is_dir:
-            continue
-        suffix = separator if is_dir else ""
-        value = _join_display(display_dir, entry.name, separator) + suffix
-        description = "directory" if is_dir else "file"
-        items.append(CompletionItem(
-            value=value, description=description, kind="path"))
+    items.sort(key=lambda item: item.value.rstrip("/\\").lower())
     return items
 
 
@@ -474,22 +457,6 @@ def _unique_items(items: Iterable[CompletionItem]) -> list[CompletionItem]:
         seen.add(key)
         unique.append(item)
     return unique
-
-
-def _insert_text(value: str, quote: str | None) -> str:
-    """Build the inserted completion text, quoting when needed."""
-    if quote:
-        escaped = value.replace(quote, quote * 2)
-        return f"{quote}{escaped}{quote}"
-    if _needs_quotes(value):
-        escaped = value.replace('"', '""')
-        return f'"{escaped}"'
-    return value
-
-
-def _needs_quotes(value: str) -> bool:
-    """Return whether a completion value contains token delimiters."""
-    return any(char in value for char in " \t\"'")
 
 
 def _completion_context(session: SessionState) -> CommandContext:

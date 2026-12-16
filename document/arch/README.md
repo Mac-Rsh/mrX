@@ -17,5 +17,7 @@
 
 - 平台安装规范与 `mr_port_*` 通用契约见 [平台移植层](../platform/platform.md)。
 -
+
 平台包安装、查看与卸载工具见 [platform 命令文档](../scripts/platform/platform.md)。
+
 - 外设驱动后端移植指南见 [设备驱动总览](../drivers/README.md)。

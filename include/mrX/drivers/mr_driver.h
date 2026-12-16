@@ -56,6 +56,7 @@ typedef enum mr_driver_type {
     MR_DRIVER_TYPE_SPI = 0x0b00,
     MR_DRIVER_TYPE_PWM = 0x0c00,
     MR_DRIVER_TYPE_ETH = 0x0d00,
+    MR_DRIVER_TYPE_CAN = 0x0e00,
     MR_DRIVER_TYPE_MASK = 0xff00,
 } mr_driver_type_t;
 
@@ -390,11 +391,11 @@ mr_err_t mr_driver_setup(mr_driver_t *drv);
  * @param _drv The driver.
  * @param _type The driver major type.
  *
- * @note It does not require the driver to be set up.
+ * @note Requires valid driver storage and class, but not init or setup.
  */
 #define MR_DRIVER_ASSERT_TYPE(_drv, _type)                                     \
     do {                                                                       \
-        MR_ASSERT(((_drv) != MR_NULL) && MR_OBJECT_IS_INITED(_drv));           \
+        MR_ASSERT((_drv) != MR_NULL);                                          \
         MR_ASSERT(MR_OBJECT_IS_CLAZZES((_drv), driver));                       \
         MR_ASSERT((MR_DRIVER_TYPE(_drv) & MR_DRIVER_TYPE_MASK) == (_type));    \
     } while (0)
@@ -408,6 +409,7 @@ mr_err_t mr_driver_setup(mr_driver_t *drv);
 #define MR_DRIVER_ASSERT(_drv, _type)                                          \
     do {                                                                       \
         MR_DRIVER_ASSERT_TYPE((_drv), (_type));                                \
+        MR_ASSERT(MR_OBJECT_IS_INITED(_drv));                                  \
         MR_ASSERT(MR_DRIVER_IS_SETUP(_drv));                                   \
     } while (0)
 

@@ -1,0 +1,63 @@
+compatible = "st,stm32-uart"
+description = "STM32 UART/USART controller"
+include = ["st,stm32-common"]
+bus = "uart"
+
+[properties."st,uartx"]
+type = "ident"
+required = true
+description = "CMSIS UART/USART peripheral identifier (e.g. USART2)"
+
+[properties."st,tx"]
+type = "tuple"
+elements = [
+    { type = "ref", target-bus = "gpio" },
+    { type = "int", min = 0, max = 15 },
+]
+description = "TX GPIO specifier <&gpio pin>"
+
+[properties."st,rx"]
+type = "tuple"
+elements = [
+    { type = "ref", target-bus = "gpio" },
+    { type = "int", min = 0, max = 15 },
+]
+description = "RX GPIO specifier <&gpio pin>"
+
+[properties."st,tx-af"]
+type = "int"
+min = 0
+max = 15
+description = "Alternate function index for TX pin"
+
+[properties."st,rx-af"]
+type = "int"
+min = 0
+max = 15
+description = "Alternate function index for RX pin"
+
+[properties."st,rx-dma"]
+type = "tuple"
+elements = [
+    { type = "ref", target-bus = "dma" },
+    { type = "int", min = 0, max = 15 },
+]
+description = "Optional RX DMA specifier <&dma channel>"
+
+[properties."st,tx-dma"]
+type = "tuple"
+elements = [
+    { type = "ref", target-bus = "dma" },
+    { type = "int", min = 0, max = 15 },
+]
+description = "Optional TX DMA specifier <&dma channel>"
+
+[properties."st,irqn"]
+type = "ident"
+required = true
+description = "UART NVIC IRQn identifier"
+
+[properties."st,irq-handler"]
+type = "ident"
+required = true
+description = "UART IRQ handler function name"

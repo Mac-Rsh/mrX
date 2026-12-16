@@ -12,6 +12,7 @@ resolution and validation.
 @license SPDX-License-Identifier: Apache-2.0
 """
 
+from collections.abc import Iterator
 from dataclasses import dataclass, field
 from .source import SourceSpan
 from enum import Enum
@@ -137,6 +138,16 @@ class ArrayValue(ValueExpr):
     elements: list[ValueExpr] = field(default_factory=list)
     mode: ArrayMode = ArrayMode.EXPANDED
     span: SourceSpan | None = None
+    cell_bits: int | None = None
+
+
+def iter_references(value: ValueExpr) -> Iterator[ReferenceValue]:
+    """Walk the node references nested in a property value."""
+    if isinstance(value, ReferenceValue):
+        yield value
+    elif isinstance(value, ArrayValue):
+        for element in value.elements:
+            yield from iter_references(element)
 
 
 @dataclass(frozen=True)
@@ -161,6 +172,7 @@ class NodeDecl:
     span: SourceSpan | None = None
     deleted_nodes: list[DeleteNodeDecl] = field(default_factory=list)
     labels: tuple[str, ...] = ()
+    omit_if_no_ref: bool = False
 
     @property
     def all_labels(self) -> list[str]:
@@ -205,9 +217,17 @@ class NodeOverrideDecl:
     deleted_nodes: list[DeleteNodeDecl] = field(default_factory=list)
     children: list[NodeDecl] = field(default_factory=list)
     span: SourceSpan | None = None
+    labels: tuple[str, ...] = ()
 
 
-DocumentOperation = RootNode | DeleteNodeDecl | NodeOverrideDecl
+@dataclass(frozen=True)
+class OmitNodeDecl:
+    """Mark an existing referenced node as optional."""
+
+    target: ReferenceValue
+
+
+DocumentOperation = RootNode | DeleteNodeDecl | NodeOverrideDecl | OmitNodeDecl
 
 
 @dataclass(frozen=True)

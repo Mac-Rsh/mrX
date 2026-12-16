@@ -12,7 +12,11 @@ the parsing stage rather than the lexer.
 @license SPDX-License-Identifier: Apache-2.0
 """
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
+from pathlib import Path
+import re
+from .conditions import ConditionEvaluator
+from .resolver import SourceResolver
 from .tokens import Token, TokenType
 from ..common import (
     ArrayMode,
@@ -43,6 +47,7 @@ from ..common import (
     StringValue,
     ValueExpr,
 )
+from ..common.syntax import OmitNodeDecl
 
 
 @dataclass
@@ -69,15 +74,23 @@ class Parser:
         TokenType.LBRACKET,
         TokenType.LPAREN,
     )
+    _NAME_PART = re.compile(r"[a-zA-Z0-9,._+*#?-]+")
+    _NAME_TOKEN_TYPES = {
+        TokenType.IDENTIFIER, TokenType.NUMBER, TokenType.FLOAT,
+        TokenType.COMMA, TokenType.PLUS, TokenType.MINUS, TokenType.STAR,
+        TokenType.QUESTION,
+    }
 
     def __init__(self, tokens: list[Token],
                  diagnostics: Diagnostics | None = None,
-                 strict: bool = False) -> None:
+                 strict: bool = False,
+                 resolver: SourceResolver | None = None) -> None:
         """Initialize parser state for one token stream."""
         self.tokens = tokens
         self.diagnostics = diagnostics
         self.pos = 0
         self.strict = strict
+        self.resolver = resolver
 
     def parse(self) -> Document:
         """Parse the full token stream into a DTS document."""
@@ -87,27 +100,18 @@ class Parser:
         """Parse an optional `/dts-v1/;` tag followed by top-level items."""
         document = Document()
 
-        # Optional `/dts-v1/;` tag
-        if self._check(TokenType.SLASH):
-            next_token = self._peek(1)
-            if (next_token is not None
-                    and next_token.type == TokenType.IDENTIFIER
-                    and next_token.value == "dts-v1"):
-                self._advance()
-                self._advance()
-                self._expect(TokenType.SLASH, ErrorCode.EXPECTED_SLASH,
-                             "expected '/' after 'dts-v1' in version tag")
-                self._expect(TokenType.SEMICOLON, ErrorCode.EXPECTED_SEMICOLON,
-                             "expected ';' after '/dts-v1/'")
-                document = Document(dts_v1=True, span=next_token.span)
-
         # Top-level roots, modifications, memreserves, and delete directives
         while not self._check(TokenType.EOF):
+            labels = self._parse_labels()
             if self._check(TokenType.AMPERSAND):
                 override = self._parse_node_override()
                 if override is not None:
-                    document.add_operation(override)
+                    document.add_operation(replace(override, labels=labels))
                 continue
+            if labels and not self._starts_directive("memreserve"):
+                self._error(ErrorCode.INVALID_NODE_DECL,
+                            "expected node reference or /memreserve/ after label",
+                            self._prev_token().span)
 
             if not self._check(TokenType.SLASH):
                 token = self._peek()
@@ -141,19 +145,20 @@ class Parser:
                     self._expect_semicolon(
                         "expected ';' after '/dts-v1/'")
                     if not document.dts_v1:
-                        document = Document(
-                            dts_v1=True,
-                            memreserves=document.memreserves,
-                            roots=document.roots,
-                            delete_nodes=document.delete_nodes,
-                            span=name.span,
-                            overrides=document.overrides,
-                            operations=document.operations,
-                        )
+                        document = replace(document, dts_v1=True, span=name.span)
                     continue
                 if name.value == "plugin":
                     self._expect_semicolon(
                         "expected ';' after '/plugin/'")
+                    self._warn(ErrorCode.INVALID_NODE_DECL,
+                               "/plugin/ does not enable runtime overlays in HTC",
+                               name.span)
+                    continue
+                if name.value == "omit-if-no-ref":
+                    target = self._parse_reference()
+                    self._expect_semicolon("expected ';' after '/omit-if-no-ref/'")
+                    if target is not None:
+                        document.add_operation(OmitNodeDecl(target))
                     continue
                 if name.value == "memreserve":
                     self._parse_memreserve(name, document)
@@ -204,13 +209,9 @@ class Parser:
         self._expect_semicolon("expected ';' after '/memreserve/'")
         document.memreserves.append(
             MemreserveDecl(values=values, span=name.span))
-        if self.strict:
-            self._warn(
-                ErrorCode.INVALID_NODE_DECL,
-                "strict: /memreserve/ is parsed but ignored by the HTC "
-                "macro backend",
-                name.span,
-            )
+        self._warn(ErrorCode.INVALID_NODE_DECL,
+                   "/memreserve/ does not reserve memory in the macro backend",
+                   name.span)
 
     def _parse_memreserve_values(self) -> list[ValueExpr]:
         """Parse the cell list inside a `/memreserve/` declaration."""
@@ -262,14 +263,9 @@ class Parser:
         elif self._check(TokenType.SLASH):
             target = self._parse_absolute_path()
             is_path = True
-        elif self._check(TokenType.IDENTIFIER):
-            identifier = self._advance()
-            target = self._finish_reference_segment(identifier)
         else:
-            token = self._peek()
-            self._error(ErrorCode.EXPECTED_IDENTIFIER,
-                        "expected node name or reference after '/delete-node/'",
-                        token.span if token is not None else directive.span)
+            target = self._parse_reference_segment(
+                "expected node name or reference after '/delete-node/'")
 
         self._expect_semicolon("expected ';' after '/delete-node/'")
         if target is None:
@@ -292,28 +288,19 @@ class Parser:
                 break
         return "/" if len(parts) == 1 else "/".join(parts)
 
-    def _starts_omit_if_no_ref(self) -> bool:
-        """Return True when the current tokens start `/omit-if-no-ref/`."""
+    def _starts_directive(self, name: str) -> bool:
+        """Check for a named slash-delimited DTS directive."""
         return self._check(TokenType.SLASH) \
             and self._peek(1) is not None \
             and self._peek(1).type == TokenType.IDENTIFIER \
-            and self._peek(1).value == "omit-if-no-ref" \
+            and self._peek(1).value == name \
             and self._peek(2) is not None \
             and self._peek(2).type == TokenType.SLASH
 
-    def _starts_delete_node(self) -> bool:
-        """Return True when the current tokens start `/delete-node/`."""
-        return self._check(TokenType.SLASH) \
-            and self._peek(1) is not None \
-            and self._peek(1).type == TokenType.IDENTIFIER \
-            and self._peek(1).value == "delete-node" \
-            and self._peek(2) is not None \
-            and self._peek(2).type == TokenType.SLASH
-
-    def _starts_delete_property(self) -> bool:
+    def _starts_delete_property(self, offset: int) -> bool:
         """Return True when tokens start `/delete-property/ prop;`."""
-        current = self._peek()
-        next_token = self._peek(1)
+        current = self._peek(offset)
+        next_token = self._peek(offset + 1)
         if current is None:
             return False
         if current.type == TokenType.IDENTIFIER:
@@ -324,8 +311,8 @@ class Parser:
             return next_token is not None \
                 and next_token.type == TokenType.IDENTIFIER \
                 and next_token.value == "delete-property" \
-                and self._peek(2) is not None \
-                and self._peek(2).type == TokenType.SLASH
+                and self._peek(offset + 2) is not None \
+                and self._peek(offset + 2).type == TokenType.SLASH
         return False
 
     def _parse_delete_property(self) -> DeletePropertyDecl | None:
@@ -344,10 +331,7 @@ class Parser:
                          "expected 'delete-property'")
         self._expect(TokenType.SLASH, ErrorCode.EXPECTED_SLASH,
                      "expected '/' after 'delete-property'")
-        target = self._expect(TokenType.IDENTIFIER,
-                              ErrorCode.EXPECTED_IDENTIFIER,
-                              "expected property name after "
-                              "'/delete-property/'")
+        target = self._expect_name("expected property name after '/delete-property/'")
         self._expect_semicolon("expected ';' after '/delete-property/'")
         if self.strict and legacy_form:
             self._warn(
@@ -367,8 +351,10 @@ class Parser:
 
         # Zero or more labels and optional `/omit-if-no-ref/` qualifiers
         labels: list[str] = []
+        omit_if_no_ref = False
         while True:
-            if self._starts_omit_if_no_ref():
+            if self._starts_directive("omit-if-no-ref"):
+                omit_if_no_ref = True
                 self._advance()
                 self._advance()
                 self._advance()
@@ -381,23 +367,21 @@ class Parser:
         label = labels[0] if labels else None
 
         # Name
-        name_token = self._expect(TokenType.IDENTIFIER,
-                                  ErrorCode.EXPECTED_IDENTIFIER,
-                                  "expected node name")
+        name_token = self._expect_name("expected node name")
         if name_token is None:
             self._sync()
             return None
 
-        # DTS unit address: one or more hexadecimal components without `0x`
+        # Unit addresses are normally hex, but may use bus-specific notation.
         address_parts: list[str] = []
         if self._match(TokenType.AT):
             address = self._parse_unit_address(
-                "expected hexadecimal address after '@'")
+                "expected unit address after '@'")
             if address is not None:
                 address_parts.append(address)
                 while self._match(TokenType.COMMA):
                     part = self._parse_unit_address(
-                        "expected hexadecimal address after ',' in "
+                        "expected address component after ',' in "
                         "unit address")
                     if part is not None:
                         address_parts.append(part)
@@ -435,6 +419,7 @@ class Parser:
             children=body.children,
             span=name_token.span,
             labels=tuple(labels),
+            omit_if_no_ref=omit_if_no_ref,
         )
 
     def _parse_node_override(self) -> NodeOverrideDecl | None:
@@ -478,22 +463,28 @@ class Parser:
         """Parse declarations shared by roots, nodes, and modifications."""
         body = _ParsedNodeBody()
         while not self._check(TokenType.RBRACE, TokenType.EOF):
-            if self._starts_delete_property():
+            if self._starts_delete_property(self._label_end()):
+                self._parse_labels()
                 deletion = self._parse_delete_property()
                 if deletion is not None:
                     body.deleted_properties.append(deletion)
+                    body.properties[:] = [prop for prop in body.properties
+                                          if prop.name != deletion.name]
                 continue
-            if self._starts_delete_node():
+            if self._starts_directive("delete-node"):
                 deletion = self._parse_delete_node()
                 if deletion is not None:
                     body.deleted_nodes.append(deletion)
+                    if not deletion.is_reference and not deletion.is_path:
+                        body.children[:] = [child for child in body.children
+                                            if not self._matches_child(child, deletion)]
                 continue
-            if self._starts_omit_if_no_ref():
+            if self._starts_directive("omit-if-no-ref"):
                 child = self._parse_node()
                 if child is not None:
                     body.children.append(child)
                 continue
-            if not self._check(TokenType.IDENTIFIER):
+            if self._name_end(0) == 0:
                 token = self._peek()
                 if token is not None:
                     self._error(
@@ -521,12 +512,19 @@ class Parser:
                 body.children.append(child)
         return body
 
+    @staticmethod
+    def _matches_child(child: NodeDecl, deletion: DeleteNodeDecl) -> bool:
+        """Match a local deletion against a preceding child declaration."""
+        if child.address is None:
+            return child.name == deletion.target
+        name, _, address = deletion.target.partition("@")
+        return child.name == name and child.address.lower() == address.lower()
+
     def _parse_property(self) -> PropertyDecl | None:
         """Parse a property declaration with optional strict-mode warnings."""
+        self._parse_labels()
         # Property name
-        name_token = self._expect(TokenType.IDENTIFIER,
-                                  ErrorCode.EXPECTED_IDENTIFIER,
-                                  "expected property name")
+        name_token = self._expect_name("expected property name")
         if name_token is None:
             return None
 
@@ -584,8 +582,13 @@ class Parser:
             self._warn(ErrorCode.INVALID_PROPERTY,
                        f"strict: property '{name_token.value}' uses a bare "
                        "identifier; use a string or a reference",
-                       value.span)
+                        value.span)
             return
+        if isinstance(value, ExpressionValue):
+            self._warn(ErrorCode.INVALID_PROPERTY,
+                       f"strict: property '{name_token.value}' uses a bare "
+                       "expression; use a cell list like '<(...)>'",
+                       value.span)
 
     def _warn(self, code: ErrorCode, message: str,
               span: SourceSpan | None = None) -> None:
@@ -601,6 +604,7 @@ class Parser:
         first = self._parse_value_atom()
         if first is None:
             return None
+        self._parse_labels()
 
         # Comma-separated list, like: `1, 2, 3` or `<&a 1>, <&b 2>`
         if self._match(TokenType.COMMA):
@@ -610,6 +614,7 @@ class Parser:
                 if element is None:
                     return None
                 elements.append(element)
+                self._parse_labels()
                 if not self._match(TokenType.COMMA):
                     break
             return ArrayValue(elements=elements, mode=ArrayMode.EXPANDED,
@@ -619,6 +624,7 @@ class Parser:
 
     def _parse_value_atom(self) -> ValueExpr | None:
         """Parse one atomic value expression."""
+        self._parse_labels()
         token = self._peek()
         if token is None:
             self._error(ErrorCode.EXPECTED_TOKEN, "expected value")
@@ -660,14 +666,10 @@ class Parser:
         if token.type == TokenType.AMPERSAND:
             return self._parse_reference()
 
-        # DTS `/bits/ <width> <...>` cell array
-        if (token.type == TokenType.SLASH
-                and self._peek(1) is not None
-                and self._peek(1).type == TokenType.IDENTIFIER
-                and self._peek(1).value == "bits"
-                and self._peek(2) is not None
-                and self._peek(2).type == TokenType.SLASH):
+        if self._starts_directive("bits"):
             return self._parse_bits_array()
+        if self._starts_directive("incbin"):
+            return self._parse_incbin()
 
         # Parenthesized C/DTS expression, like: `(1 << 4)` or `(FLAG_A | FLAG_B)`
         if token.type == TokenType.LPAREN:
@@ -695,12 +697,131 @@ class Parser:
         width = self._expect(TokenType.NUMBER, ErrorCode.EXPECTED_NUMBER,
                              "expected bit width (8, 16, 32, or 64) after "
                              "'/bits/'")
-        if width is not None and width.value not in {"8", "16", "32", "64"}:
+        width_value = self._parse_number_value(width) if width is not None else None
+        if width_value is None:
+            return self._parse_array()
+        bits = width_value.value
+        if bits not in {8, 16, 32, 64}:
             self._error(ErrorCode.INVALID_NUMBER,
                         f"invalid /bits/ width '{width.value}'; expected 8, "
                         "16, 32, or 64",
                         width.span)
-        return self._parse_array()
+            return self._parse_array()
+        return self._parse_array(bits=bits)
+
+    def _encode_cells(self, array: ArrayValue, bits: int | None) -> ArrayValue:
+        """Apply DTS cell arithmetic while preserving legacy C expressions."""
+        explicit = bits is not None
+        bits = 32 if bits is None else bits
+        mask = (1 << bits) - 1
+        cells = []
+        for element in array.elements:
+            if isinstance(element, ReferenceValue):
+                if bits == 32:
+                    cells.append(element)
+                else:
+                    self._error(ErrorCode.INVALID_NUMBER,
+                                "node references require 32-bit cells",
+                                element.span)
+                continue
+            if not explicit and not isinstance(element, (NumberValue, ExpressionValue)):
+                cells.append(element)
+                continue
+            if not explicit and isinstance(element, ExpressionValue) \
+                    and not ConditionEvaluator().is_integer_expression(element.text):
+                if self.strict:
+                    self._warn(ErrorCode.INVALID_PROPERTY,
+                               "strict: C expression in a cell is an HTC extension",
+                               element.span)
+                cells.append(element)
+                continue
+            try:
+                value = self._integer_value(element)
+                if not -(1 << 64) <= value <= ConditionEvaluator.CELL_MASK:
+                    raise ValueError("integer constant exceeds 64 bits")
+                value &= ConditionEvaluator.CELL_MASK
+            except ValueError as exc:
+                self._error(ErrorCode.INVALID_NUMBER, str(exc), element.span)
+                continue
+            encoded = value & mask
+            if value > mask and (value | mask) != ConditionEvaluator.CELL_MASK:
+                self._warn(ErrorCode.INVALID_NUMBER,
+                           f"value 0x{value:x} truncated to 0x{encoded:x} "
+                           f"in {bits}-bit cell", element.span)
+            # Existing C consumers use bare decimal/hex literals directly.
+            if not explicit and isinstance(element, NumberValue) and (
+                    value == encoded or element.value < 0
+                    and (value | mask) == ConditionEvaluator.CELL_MASK):
+                cells.append(element)
+                continue
+            literal = f"0x{encoded:x}" + ("ULL" if bits == 64 else "")
+            cells.append(NumberValue(encoded, literal, element.span))
+        return replace(array, elements=cells, cell_bits=bits)
+
+    @staticmethod
+    def _integer_value(value: ValueExpr | None) -> int:
+        """Read a literal or constant expression used in a DTS directive."""
+        if isinstance(value, NumberValue):
+            return value.value
+        if isinstance(value, ExpressionValue):
+            return ConditionEvaluator().evaluate_integer(value.text)
+        raise ValueError("expected an integer constant")
+
+    def _parse_incbin(self) -> ByteStringValue | None:
+        """Read a binary property from the source directory or an include path."""
+        directive = self._advance()
+        self._advance()  # 'incbin'
+        self._advance()  # '/'
+        self._expect(TokenType.LPAREN, ErrorCode.EXPECTED_TOKEN,
+                     "expected '(' after '/incbin/'")
+        path = self._expect(TokenType.STRING, ErrorCode.EXPECTED_STRING,
+                            "expected a file name in '/incbin/'")
+        offset = 0
+        length = None
+        if self._match(TokenType.COMMA):
+            start = self._parse_value_atom()
+            self._expect(TokenType.COMMA, ErrorCode.EXPECTED_TOKEN,
+                         "expected a byte count after '/incbin/' offset")
+            count = self._parse_value_atom()
+            try:
+                offset = self._integer_value(start)
+                length = self._integer_value(count)
+                if offset < 0 or length < 0:
+                    raise ValueError("offset and byte count must be nonnegative")
+            except ValueError as exc:
+                self._error(ErrorCode.INVALID_NUMBER, f"/incbin/: {exc}",
+                            directive.span)
+                return None
+        if self._expect(TokenType.RPAREN, ErrorCode.EXPECTED_TOKEN,
+                        "expected ')' to close '/incbin/'") is None or path is None:
+            return None
+
+        if not SourceResolver.is_relative_include(path.value):
+            self._error(ErrorCode.INCLUDE_ERROR,
+                        "/incbin/ requires a relative path without '..'", path.span)
+            return None
+        source_dir = Path(directive.span.file_path).parent
+        file = (self.resolver.resolve_include(
+            path.value, source_dir, SourceResolver.INCLUDE_KIND_QUOTE)
+            if self.resolver is not None else source_dir / path.value)
+        if file is None:
+            self._error(ErrorCode.FILE_NOT_FOUND,
+                        f"binary include not found: '{path.value}'", path.span)
+            return None
+        try:
+            with file.open("rb") as stream:
+                size = stream.seek(0, 2)
+                if offset > size or (length is not None and length > size - offset):
+                    raise ValueError("requested range exceeds the file size")
+                stream.seek(offset)
+                data = stream.read() if length is None else stream.read(length)
+                if length is not None and len(data) != length:
+                    raise ValueError("file changed while reading the requested range")
+        except (OSError, ValueError) as exc:
+            self._error(ErrorCode.FILE_READ_ERROR, f"/incbin/ '{path.value}': {exc}",
+                        path.span)
+            return None
+        return ByteStringValue(list(data), span=directive.span)
 
     def _parse_paren_expression(self) -> ExpressionValue | None:
         """Parse a parenthesized C/DTS expression preserving C syntax."""
@@ -811,11 +932,13 @@ class Parser:
             code = ord(escapes[inner])
         elif inner.startswith("\\x"):
             code = int(inner[2:], 16)
+        elif inner.startswith("\\") and all(char in "01234567" for char in inner[1:]):
+            code = int(inner[1:], 8) & 0xff
         elif len(inner) == 1:
             code = ord(inner)
         else:
             code = 0
-        return NumberValue(code, token.value, token.span)
+        return NumberValue(code, str(code), token.span)
 
     def _parse_reference(self) -> ReferenceValue | None:
         """Parse a label reference or absolute path reference."""
@@ -825,11 +948,11 @@ class Parser:
         if amp is None:
             return None
 
-        # Path reference, like: `&{/soc/uart0}`
+        # Absolute or label-relative reference, like `&{/soc/uart0}`
+        # or `&{soc_label/uart0}`.
         if self._match(TokenType.LBRACE):
-            self._expect(TokenType.SLASH, ErrorCode.EXPECTED_SLASH,
-                         "expected '/' after '{' in path reference")
-            parts = ["/"]
+            absolute = self._match(TokenType.SLASH)
+            parts = ["/"] if absolute else []
 
             # Path body
             while not self._check(TokenType.RBRACE, TokenType.EOF):
@@ -843,9 +966,18 @@ class Parser:
                 parts.append(segment)
 
             # Expect '}'
-            self._expect(TokenType.RBRACE, ErrorCode.EXPECTED_RBRACE,
-                         "expected '}' to close path reference")
-            return ReferenceValue(reference="".join(parts), is_path=True,
+            rbrace = self._expect(TokenType.RBRACE, ErrorCode.EXPECTED_RBRACE,
+                                  "expected '}' to close path reference")
+            if rbrace is None:
+                return None
+            if not parts:
+                self._error(
+                    ErrorCode.EXPECTED_IDENTIFIER,
+                    "expected path or label inside '&{...}'",
+                    SourceSpan(amp.span.start, rbrace.span.end),
+                )
+                return None
+            return ReferenceValue(reference="".join(parts), is_path=absolute,
                                   span=amp.span)
 
         # Label or shorthand path reference, like: `&uart0`
@@ -873,8 +1005,7 @@ class Parser:
 
     def _parse_reference_segment(self, message: str) -> str | None:
         """Parse one node-name segment in a reference path."""
-        identifier = self._expect(TokenType.IDENTIFIER,
-                                  ErrorCode.EXPECTED_IDENTIFIER, message)
+        identifier = self._expect_name(message)
         if identifier is None:
             return None
         return self._finish_reference_segment(identifier)
@@ -883,20 +1014,19 @@ class Parser:
         """Append an optional unit address to a parsed reference segment."""
         if not self._match(TokenType.AT):
             return identifier.value
-        address = self._parse_unit_address(
-            "expected hexadecimal address after '@' in reference")
+        address = self._parse_unit_address("expected address after '@' in reference")
         if address is None:
             return identifier.value
         address_parts = [address]
         while self._match(TokenType.COMMA):
             part = self._parse_unit_address(
-                "expected hexadecimal address after ',' in unit address")
+                "expected address component after ',' in unit address")
             if part is not None:
                 address_parts.append(part)
         return f"{identifier.value}@{','.join(address_parts)}"
 
     def _parse_unit_address(self, message: str) -> str | None:
-        """Parse one bare hexadecimal DTS unit-address component."""
+        """Parse an address component without interpreting its bus format."""
         token = self._peek()
         address_types = {
             TokenType.IDENTIFIER,
@@ -917,12 +1047,11 @@ class Parser:
             tokens.append(self._advance())
 
         raw = "".join(part.value for part in tokens)
-        if not raw or not all(char in "0123456789abcdefABCDEF"
-                              for char in raw):
+        if not raw or not all(part and self._NAME_PART.fullmatch(part)
+                              for part in raw.split(",")):
             self._error(
                 ErrorCode.INVALID_NUMBER,
-                f"invalid unit address '{raw}'; expected hexadecimal digits "
-                "without a prefix",
+                f"invalid unit address '{raw}'",
                 tokens[0].span,
             )
             return None
@@ -963,6 +1092,10 @@ class Parser:
             if suffix.endswith(candidate):
                 cleaned = raw[:-len(candidate)]
                 break
+        digits = cleaned.lstrip("-")
+        if base == 10 and len(digits) > 1 and digits.startswith("0"):
+            base = 8
+            kind = "octal"
 
         # Convert to integer
         try:
@@ -971,6 +1104,9 @@ class Parser:
             self._error(ErrorCode.INVALID_NUMBER,
                         f"invalid {kind} literal", token.span)
             return None
+        if lowered.lstrip("-").startswith("0o"):
+            raw = ("-" if cleaned.startswith("-") else "") + \
+                "0" + digits[2:] + raw[len(cleaned):]
         return NumberValue(value, raw, token.span)
 
     def _parse_float_value(self, token: Token) -> FloatValue | None:
@@ -984,7 +1120,7 @@ class Parser:
             return None
         return FloatValue(value, token.value, token.span)
 
-    def _parse_array(self) -> ArrayValue | None:
+    def _parse_array(self, *, bits: int | None = None) -> ArrayValue:
         """Parse an angle-bracket array value."""
         # Expect '<'
         lt = self._expect(TokenType.LT, ErrorCode.EXPECTED_LT,
@@ -992,6 +1128,7 @@ class Parser:
 
         # Elements
         elements: list[ValueExpr] = []
+        self._parse_labels()
         while not self._check(TokenType.GT, TokenType.SEMICOLON,
                               TokenType.RBRACE, TokenType.EOF):
             # Optional comma separators
@@ -1002,13 +1139,15 @@ class Parser:
                 self._sync()
                 break
             elements.append(element)
+            self._parse_labels()
 
         # Expect '>'
         if self._expect(TokenType.GT, ErrorCode.EXPECTED_GT,
                         "expected '>' to close array") is None:
             self._attach_opening_note("<", lt.span if lt else None)
-        return ArrayValue(elements=elements, mode=ArrayMode.EXPANDED,
-                          span=lt.span if lt else None)
+        array = ArrayValue(elements=elements, mode=ArrayMode.EXPANDED,
+                           span=lt.span if lt else None)
+        return self._encode_cells(array, bits)
 
     def _parse_inline_array(self) -> ValueExpr | None:
         """Parse a bracketed DTS bytestring or legacy inline array."""
@@ -1019,17 +1158,21 @@ class Parser:
             return None
 
         # DTS bytestring: `[00 11 ff]` (hex byte pairs without commas)
-        if self._starts_dts_bytestring():
+        self._parse_labels()
+        if self._check(TokenType.RBRACKET) or self._starts_dts_bytestring():
             values: list[int] = []
             while self._check(TokenType.NUMBER, TokenType.IDENTIFIER):
-                token = self._advance()
-                if not self._is_hex_byte(token.value):
+                first = self._peek()
+                raw, count = self._byte_run()
+                for _ in range(count):
+                    self._advance()
+                if not self._is_hex_run(raw):
                     self._error(ErrorCode.INVALID_NUMBER,
                                 "invalid byte value in bytestring: "
-                                f"'{token.value}'",
-                                token.span)
+                                f"'{raw}'", first.span)
                     break
-                values.append(int(token.value, 16))
+                values.extend(bytes.fromhex(raw))
+                self._parse_labels()
             if self._expect(TokenType.RBRACKET, ErrorCode.EXPECTED_TOKEN,
                             "expected ']' to close bytestring") is None:
                 self._attach_opening_note("[", lbracket.span)
@@ -1039,6 +1182,11 @@ class Parser:
                 span=lbracket.span)
 
         # Legacy inline array: `[1, 2, 3]`
+        if self.strict:
+            self._warn(ErrorCode.INVALID_ARRAY,
+                       "strict: bracketed inline arrays are an HTC extension; "
+                       "use a DTS byte string or cell list",
+                       lbracket.span)
         elements: list[ValueExpr] = []
         while not self._check(TokenType.RBRACKET, TokenType.SEMICOLON,
                               TokenType.RBRACE, TokenType.EOF):
@@ -1059,20 +1207,28 @@ class Parser:
 
     def _starts_dts_bytestring(self) -> bool:
         """Return True when the bracket content looks like a DTS bytestring."""
-        token = self._peek()
-        if token is None:
-            return False
-        if token.type not in {TokenType.NUMBER, TokenType.IDENTIFIER}:
-            return False
-        next_token = self._peek(1)
-        if next_token is not None and next_token.type == TokenType.COMMA:
-            return False
-        return self._is_hex_byte(token.value)
+        raw, count = self._byte_run()
+        next_token = self._peek(count)
+        return self._is_hex_run(raw) and (
+            next_token is None or next_token.type != TokenType.COMMA)
+
+    def _byte_run(self) -> tuple[str, int]:
+        """Collect one adjacent run of byte digits, regardless of token splits."""
+        parts = []
+        previous = None
+        while (token := self._peek(len(parts))) is not None:
+            if token.type not in {TokenType.NUMBER, TokenType.IDENTIFIER}:
+                break
+            if previous is not None and not self._tokens_are_adjacent(previous, token):
+                break
+            parts.append(token.value)
+            previous = token
+        return "".join(parts), len(parts)
 
     @staticmethod
-    def _is_hex_byte(raw: str) -> bool:
-        """Return True when raw is exactly two hexadecimal digits."""
-        return len(raw) == 2 and all(
+    def _is_hex_run(raw: str) -> bool:
+        """Return True for one or more complete hexadecimal byte pairs."""
+        return bool(raw) and len(raw) % 2 == 0 and all(
             char in "0123456789abcdefABCDEF" for char in raw)
 
     def _parse_optional_label(self) -> str | None:
@@ -1086,12 +1242,57 @@ class Parser:
         self._advance()
         return label
 
+    def _parse_labels(self) -> tuple[str, ...]:
+        """Consume labels before a declaration or a data position."""
+        labels = []
+        while (label := self._parse_optional_label()) is not None:
+            labels.append(label)
+        return tuple(labels)
+
     def _starts_property(self) -> bool:
         """Return True when the current token sequence starts a property."""
-        next_token = self._peek(1)
+        next_token = self._peek(self._name_end(self._label_end()))
         if next_token is None:
             return False
         return next_token.type in {TokenType.ASSIGN, TokenType.SEMICOLON}
+
+    def _label_end(self) -> int:
+        """Locate the first token beyond any leading labels."""
+        offset = 0
+        while (label := self._peek(offset)) is not None \
+                and label.type == TokenType.IDENTIFIER \
+                and (colon := self._peek(offset + 1)) is not None \
+                and colon.type == TokenType.COLON:
+            offset += 2
+        return offset
+
+    def _name_end(self, start: int) -> int:
+        """Locate the end of a DTS name split across adjacent lexer tokens."""
+        offset = start
+        previous = None
+        if (token := self._peek(offset)) is not None and token.type == TokenType.BACKSLASH:
+            previous = token
+            offset += 1
+        first = offset
+        while (token := self._peek(offset)) is not None \
+                and token.type in self._NAME_TOKEN_TYPES \
+                and self._NAME_PART.fullmatch(token.value):
+            if previous is not None and not self._tokens_are_adjacent(previous, token):
+                break
+            previous = token
+            offset += 1
+        return offset if offset > first else start
+
+    def _expect_name(self, message: str) -> Token | None:
+        """Consume a DTS node or property name."""
+        length = self._name_end(0)
+        if length == 0:
+            return self._expect(TokenType.IDENTIFIER, ErrorCode.EXPECTED_IDENTIFIER,
+                                message)
+        tokens = [self._advance() for _ in range(length)]
+        name = "".join(token.value for token in tokens).removeprefix("\\")
+        return Token(TokenType.IDENTIFIER, name,
+                     SourceSpan(tokens[0].span.start, tokens[-1].span.end))
 
     def _peek(self, offset: int = 0) -> Token | None:
         """Peek a token by relative offset."""

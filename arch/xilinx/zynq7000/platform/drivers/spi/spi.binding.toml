@@ -1,0 +1,8 @@
+compatible = "xlnx,zynq7000-spi"
+description = "Xilinx Zynq-7000 PS SPI controller"
+bus = "spi"
+
+[properties."xlnx,device-id"]
+type = ["int", "ident"]
+required = true
+description = "Xilinx XPAR_XSPIPS_*_DEVICE_ID identifier or integer"

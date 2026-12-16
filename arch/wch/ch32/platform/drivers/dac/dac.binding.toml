@@ -1,0 +1,27 @@
+compatible = "wch,ch32-dac"
+description = "WCH CH32 DAC controller"
+include = ["wch,ch32-common", "mrx,dac-controller"]
+
+[properties."wch,ref"]
+type = ["int", "ident"]
+description = "Optional DAC reference mode"
+
+[properties.tx-dma]
+type = "tuple"
+elements = [
+    { type = "ref", target-bus = "dma" },
+    { type = "int", min = 0 },
+]
+description = "Optional stream TX DMA specifier <&dma channel>"
+
+[properties."wch,dma-request"]
+type = "ident"
+description = "Optional hardware DMA request enable callback"
+
+[properties."wch,software-dma-request"]
+type = "ident"
+description = "Optional software DMA request callback"
+
+[properties."wch,trigger"]
+type = ["int", "ident"]
+description = "Optional DAC stream trigger source"

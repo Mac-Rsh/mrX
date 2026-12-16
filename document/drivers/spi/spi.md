@@ -1,7 +1,6 @@
 # SPI 驱动（SPI）
 
-提供 SPI 控制器级的按片选索引（`cs`）配置、同步全双工多消息传输、可选单消息异步
-stream、Slave 帧队列收发及 waitable 事件通知。
+提供 SPI 控制器级的按片选索引（`cs`）配置、同步全双工多消息传输、可选单消息异步 stream、Slave 帧队列收发及 waitable 事件通知。
 
 | 项目   | 说明                                                                                                                          |
 |--------|-------------------------------------------------------------------------------------------------------------------------------|
@@ -17,8 +16,7 @@ stream、Slave 帧队列收发及 waitable 事件通知。
 | `MR_USE_DRIVER_SPI`        | bool | n      | 启用 SPI 控制器驱动，依赖 `MR_USE_DRIVER`                             |
 | `MR_USE_DRIVER_SPI_STREAM` | bool | y      | 启用单消息异步 stream 传输与相关 `ops` 回调，依赖 `MR_USE_DRIVER_SPI` |
 
-> 内置软件模拟后端：`compatible = "spi_gpio"`（需同时启用 `MR_USE_DRIVER_GPIO`），在
-> HardTree 节点提供 `sck`、`mosi`、`miso` 与 `cs` 属性即可实例化为标准 SPI Master。
+> 内置软件模拟后端：`compatible = "spi_gpio"` 或 `"spi,gpio"`（需同时启用 `MR_USE_DRIVER_GPIO`），在 HardTree 节点提供 `sck`、`mosi`、可选 `miso` 与 `cs`（至少 1 项）属性即可实例化为标准 SPI Master。仅支持 `MR_SPI_ROLE_MASTER`、最高 `500000` Hz（500 kHz）、`data_bits` 范围 `1`~`32`、低有效推挽 CS 与 `mr_clock_busy_wait` 忙等时序；省略 `miso` 时仅支持发送（含非空 `rx_buf` 的消息返回 `-MR_ENOSYS`）；不支持 stream、Slave 与事件（返回 `-MR_ENOSYS`）。
 
 ## 快速上手
 
@@ -53,14 +51,8 @@ void spi_master_example(mr_driver_t *spi) {
 
 ## 核心机制与约束
 
-- **控制器与片选（CS）模型**：SPI 驱动代表一颗控制器（不单独创建 `spi_device`
-  对象），下挂从设备通过逻辑片选索引 `cs` 区分，配置按 `cs` 独立保存。HardTree 消费方可用
-  `[phandle, cs]` 属性通过 `MR_HT_SPI_SPEC` / `MR_HT_NODE_SPI_SPEC` 生成
-  `mr_ht_spi_spec_t`，再使用 `mr_ht_spi_*` 包装函数操作。
-- **配置与数据帧宽度**：`mr_spi_config_t` 包含 `clock_rate`（`0` 表示禁用该 CS）、
-  `data_bits`、`mode`（`MR_SPI_MODE_0`～`3`）、`bit_order`（`MSB`/`LSB`）与 `role`（
-  `MASTER`/`SLAVE`）。`mr_spi_msg_t` 中的 `tx_len`/`rx_len` 为 **字节数**，且必须按
-  `data_bits` 对应的元素宽度对齐：
+- **控制器与片选（CS）模型**：SPI 驱动代表一颗控制器（不单独创建 `spi_device` 对象），下挂从设备通过逻辑片选索引 `cs` 区分，配置按 `cs` 独立保存。HardTree 消费方可用 `[phandle, cs]` 属性通过 `MR_HT_SPI_SPEC` / `MR_HT_NODE_SPI_SPEC` 生成 `mr_ht_spi_spec_t`，再使用 `mr_ht_spi_*` 包装函数操作。
+- **配置与数据帧宽度**：`mr_spi_config_t` 包含 `clock_rate`（`0` 表示禁用该 CS）、`data_bits`、`mode`（`MR_SPI_MODE_0`～`3`）、`bit_order`（`MSB`/`LSB`）与 `role`（`MASTER`/`SLAVE`）。`mr_spi_msg_t` 中的 `tx_len`/`rx_len` 为 **字节数**，且必须按 `data_bits` 对应的元素宽度对齐：
 
 | `data_bits` | Buffer 元素类型 | 对齐字节数 |
 |-------------|-----------------|------------|
@@ -68,19 +60,10 @@ void spi_master_example(mr_driver_t *spi) {
 | 9～16       | `mr_uint16_t`   | 2          |
 | 17～32      | `mr_uint32_t`   | 4          |
 
-- **传输语义**：`mr_spi_transfer` 在整个 `msgs` 数组期间保持 CS 有效，`num == 0`
-  直接返回 0。每条消息时钟输出 `max(tx_len, rx_len)` 字节对应帧数：TX 缓冲区为空或耗尽时发送全
-  1 dummy 帧；RX 缓冲区为空或耗尽时丢弃接收数据；两个缓冲区均为空时仍可仅产生时钟。
-- **单消息异步 Stream**（`MR_USE_DRIVER_SPI_STREAM`）：`mr_spi_stream_start` 仅接受单条
-  `mr_spi_msg_t`（不支持消息数组）。非循环模式（`circular == MR_FALSE`）传输
-  `max(tx_len, rx_len)` 字节；循环模式（`circular == MR_TRUE`）下非空的 TX/RX
-  缓冲区各自按自身长度独立回绕。活动 stream **独占整个控制器**，运行期间调用方必须保持
-  `msg` 与缓冲区有效，且不得并发访问或重配同一控制器；`mr_spi_stream_stop` 返回 0
-  后硬件才释放缓冲区所有权。
-- **并发与总线互斥**：公共层不提供总线锁或跨调用 CS 保持，调用方必须串行化同一控制器的访问。
-- **Slave 与事件**：`mr_spi_slave_read` / `mr_spi_slave_write` 按 `cs` 访问 Slave
-  帧队列（`size` 须按元素宽度对齐）。`mr_spi_event_raise` 同步分发事件并携带
-  `mr_spi_event_data_t`（内含 `cs` 字段标识事件来源，回调不得保存该指针）。
+- **传输语义**：`mr_spi_transfer` 在整个 `msgs` 数组期间保持 CS 有效，`num == 0` 直接返回 0。每条消息时钟输出 `max(tx_len, rx_len)` 字节对应帧数：TX 缓冲区为空或耗尽时发送全 1 dummy 帧；RX 缓冲区为空或耗尽时丢弃接收数据；两个缓冲区均为空时仍可仅产生时钟。
+- **单消息异步 Stream**（`MR_USE_DRIVER_SPI_STREAM`）：`mr_spi_stream_start` 仅接受单条 `mr_spi_msg_t`（不支持消息数组）。非循环模式（`circular == MR_FALSE`）传输 `max(tx_len, rx_len)` 字节；循环模式（`circular == MR_TRUE`）下非空的 TX/RX 缓冲区各自按自身长度独立回绕。活动 stream **独占整个控制器**，运行期间调用方必须保持 `msg` 与缓冲区有效，且不得并发访问或重配同一控制器；`mr_spi_stream_stop` 返回 0 后硬件才释放缓冲区所有权。
+- **生命周期与总线互斥**：公共层不提供总线锁或跨调用 CS 保持，调用方必须串行化同一控制器的访问。`setup` 时初始化 `mr_spi_data_t.event`；`shutdown` 时若启用了 stream，会先尝试调用已实现的 `ops->stream_stop` 停止活动流（常规 `shutdown` 遇错中止并透传，`mr_driver_del` 销毁路径忽略错误继续销毁 `event`），再销毁 `event`（因 SPI 配置按 `cs` 独立管理，公共层不会自动调用 `configure(..., 0)`）。
+- **Slave 与事件**：`mr_spi_slave_read` / `mr_spi_slave_write` 按 `cs` 访问 Slave 帧队列（`size` 须按元素宽度对齐）。`mr_spi_event_raise` 同步分发事件并携带 `mr_spi_event_data_t`（内含 `cs` 字段标识事件来源，回调不得保存该指针）。
 
 | 事件常量                     | 位值       | 语义                                       |
 |------------------------------|------------|--------------------------------------------|
@@ -131,5 +114,5 @@ void spi_master_example(mr_driver_t *spi) {
 | `mr_spi_event_attach(drv, entry)`                                                | 挂载 waiter 到控制器事件队列                                            |
 | `mr_spi_event_enable(drv, cs, events)` / `mr_spi_event_disable(drv, cs, events)` | 使能 / 禁用指定 `cs` 的事件掩码                                         |
 | `mr_spi_event_raise(drv, events, data)`                                          | 同步触发事件并传递 `mr_spi_event_data_t`（供 backend 调用）             |
-| `MR_HT_NODE_SPI_SPEC(_node, _prop)` / `MR_HT_SPI_SPEC(_id, _prop)`               | 从 `[phandle, cs]` 属性展开 `mr_ht_spi_spec_t`（另有 `*_FOREACH` 变体） |
+| `MR_HT_NODE_SPI_SPEC(_node, _prop)` / `MR_HT_SPI_SPEC(_id, _prop)`               | 从 `[phandle, cs]` 属性展开 `mr_ht_spi_spec_t`（另有 `*_SPEC_OR` 与 `*_SPEC_FOREACH` 变体） |
 | `mr_ht_spi_*`                                                                    | 基于 `mr_ht_spi_spec_t` 调用对应 `mr_spi_*` 接口的包装函数              |

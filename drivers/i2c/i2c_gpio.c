@@ -265,7 +265,7 @@ static mr_err_t i2c_gpio_read_bit(drv_i2c_gpio_priv_t *priv, mr_uint8_t *bit) {
 }
 
 static mr_err_t i2c_gpio_write_byte(drv_i2c_gpio_priv_t *priv,
-                                    mr_uint8_t byte) {
+                                    mr_uint8_t byte, mr_err_t nack_err) {
     mr_uint32_t bit;
     mr_uint8_t ack;
     mr_err_t ret;
@@ -284,7 +284,7 @@ static mr_err_t i2c_gpio_write_byte(drv_i2c_gpio_priv_t *priv,
     if (ret != 0) {
         return ret;
     }
-    return (ack == 0U) ? 0 : -MR_EIO;
+    return (ack == 0U) ? 0 : nack_err;
 }
 
 static mr_err_t i2c_gpio_read_byte(drv_i2c_gpio_priv_t *priv, mr_uint8_t *byte,
@@ -318,16 +318,17 @@ static mr_err_t i2c_gpio_address(drv_i2c_gpio_priv_t *priv,
 
     /* Send 7-bit address and transfer direction */
     if (!(msg->flags & MR_I2C_MSG_ADDR10)) {
-        return i2c_gpio_write_byte(priv, (mr_uint8_t)((msg->addr << 1) | read));
+        return i2c_gpio_write_byte(priv, (mr_uint8_t)((msg->addr << 1) | read),
+                                   -MR_ENOENT);
     }
 
     /* A 10-bit transfer always starts with the write form of the header */
     write_header = (mr_uint8_t)(0xf0U | ((msg->addr >> 7) & 0x06U));
-    ret = i2c_gpio_write_byte(priv, write_header);
+    ret = i2c_gpio_write_byte(priv, write_header, -MR_ENOENT);
     if (ret != 0) {
         return ret;
     }
-    ret = i2c_gpio_write_byte(priv, (mr_uint8_t)msg->addr);
+    ret = i2c_gpio_write_byte(priv, (mr_uint8_t)msg->addr, -MR_ENOENT);
     if ((ret != 0) || !read) {
         return ret;
     }
@@ -338,7 +339,7 @@ static mr_err_t i2c_gpio_address(drv_i2c_gpio_priv_t *priv,
         return ret;
     }
     read_header = (mr_uint8_t)(0xf1U | ((msg->addr >> 7) & 0x06U));
-    return i2c_gpio_write_byte(priv, read_header);
+    return i2c_gpio_write_byte(priv, read_header, -MR_ENOENT);
 }
 
 static mr_err_t i2c_gpio_validate_messages(const mr_i2c_msg_t *msgs,
@@ -498,7 +499,7 @@ static mr_ssize_t drv_transfer(const mr_driver_t *drv, const mr_i2c_msg_t *msgs,
                 ret = i2c_gpio_read_byte(priv, &msg->buf[j],
                                          (j + 1U) < msg->len);
             } else {
-                ret = i2c_gpio_write_byte(priv, msg->buf[j]);
+                ret = i2c_gpio_write_byte(priv, msg->buf[j], -MR_EIO);
             }
             if (ret != 0) {
                 goto _error;

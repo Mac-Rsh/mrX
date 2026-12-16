@@ -1,0 +1,8 @@
+compatible = "wch,ch32-wwdg"
+description = "WCH CH32 Window Watchdog (WWDG)"
+include = ["wch,ch32-common"]
+bus = "wdt"
+
+[properties."wch,pretimeout-irq"]
+type = "bool"
+description = "Enable WWDG early-wakeup pretimeout interrupt handler"

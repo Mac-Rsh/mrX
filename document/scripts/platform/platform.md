@@ -11,26 +11,27 @@
 
 ```bash
 # 先预览安装计划，确认无误后再实际写入
-python ./scripts/cli.py platform install -i arch/win/install.toml --dry-run
-python ./scripts/cli.py platform install -i arch/win/install.toml
+python ./scripts platform install -i arch/win/install.toml --dry-run
+python ./scripts platform install -i arch/win/install.toml
 
 # 查看当前安装状态（不传 -i 时以当前会话目录为输出根）
-python ./scripts/cli.py platform status
-python ./scripts/cli.py platform status -i arch/win/install.toml
+python ./scripts platform status
+python ./scripts platform status -i arch/win/install.toml
 
 # 卸载当前平台并恢复安装前保存的文件
-python ./scripts/cli.py platform uninstall
-python ./scripts/cli.py platform uninstall --force
+python ./scripts platform uninstall
+python ./scripts platform uninstall --force
 ```
 
 ## 参数说明
 
-| 选项            | 默认值    | 说明                                                               |
-|-----------------|-----------|--------------------------------------------------------------------|
-| `action`        | `install` | 位置参数：`install`、`uninstall`、`status`                         |
-| `-i`, `--input` | 无        | 平台 `.toml` 描述文件；`install` 时必填，`status`/`uninstall` 可选 |
-| `--dry-run`     | 关闭      | 仅解析并打印执行计划，不实际复制、删除或恢复文件                   |
-| `--force`       | 关闭      | 卸载时忽略已安装文件被修改的警告，强制恢复或删除                   |
+| 选项             | 默认值    | 说明                                                                   |
+|------------------|-----------|------------------------------------------------------------------------|
+| `action`         | `install` | 位置参数：`install`、`uninstall`、`status`                             |
+| `-i`, `--input`  | 无        | 平台 `.toml` 描述文件；`install` 时必填，`status`/`uninstall` 可选     |
+| `-o`, `--output` | 无        | 覆盖目标输出根目录（默认从 `install.toml` `[dir].dst` 或当前会话推导） |
+| `--dry-run`      | 关闭      | 仅解析并打印执行计划，不实际复制、删除或恢复文件                       |
+| `--force`        | 关闭      | 卸载时忽略已安装文件被修改的警告，强制恢复或删除                       |
 
 ### `install.toml` 配置格式
 

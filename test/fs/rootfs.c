@@ -9,14 +9,8 @@
 #include <mrX/test/mr_test.h>
 #if defined(MR_USE_TEST) && defined(MR_USE_FS) && defined(MR_USE_FS_ROOTFS)
 #include <mrX.h>
+#include "expect.h"
 #include <mrX/test/fs/fs_test.h>
-
-static void rootfs_expect(volatile mr_uint32_t *__test_status, const char *name,
-                          mr_int64_t actual, mr_int64_t expected) {
-    MR_IGNORE(name);
-
-    MR_TEST_EXPECT_EQ_INT(actual, expected);
-}
 
 static void rootfs_stat_expect(volatile mr_uint32_t *__test_status,
                                const char *path, mr_err_t expected,
@@ -25,8 +19,8 @@ static void rootfs_stat_expect(volatile mr_uint32_t *__test_status,
     mr_err_t ret;
 
     ret = fs_test_stat(path, &stat);
-    rootfs_expect(__test_status, path, ret, expected);
-    if ((ret == 0) && (stat.type != type)) {
+    FS_EXPECT_EQ_INT(path, ret, expected);
+    if (ret == 0) {
         MR_TEST_EXPECT_EQ_INT(stat.type, type);
     }
     return;
@@ -47,7 +41,7 @@ static void rootfs_directory_expect(volatile mr_uint32_t *__test_status) {
 
     /* Open the directory */
     ret = mr_fs_open(&directory, "/system", MR_O_RDONLY | MR_O_DIRECTORY);
-    rootfs_expect(__test_status, "open rootfs directory", ret, 0);
+    FS_EXPECT_EQ_INT("open rootfs directory", ret, 0);
     if (ret != 0) {
         return;
     }
@@ -65,13 +59,11 @@ static void rootfs_directory_expect(volatile mr_uint32_t *__test_status) {
             found_config = MR_TRUE;
         }
     }
-    rootfs_expect(__test_status, "finish rootfs readdir", ret, 0);
-    rootfs_expect(__test_status, "find rootfs services", found_services,
-                  MR_TRUE);
-    rootfs_expect(__test_status, "find rootfs console", found_console, MR_TRUE);
-    rootfs_expect(__test_status, "find rootfs config", found_config, MR_TRUE);
-    rootfs_expect(__test_status, "close rootfs directory",
-                  mr_fs_close(&directory), 0);
+    FS_EXPECT_EQ_INT("finish rootfs readdir", ret, 0);
+    FS_EXPECT_EQ_INT("find rootfs services", found_services, MR_TRUE);
+    FS_EXPECT_EQ_INT("find rootfs console", found_console, MR_TRUE);
+    FS_EXPECT_EQ_INT("find rootfs config", found_config, MR_TRUE);
+    FS_EXPECT_EQ_INT("close rootfs directory", mr_fs_close(&directory), 0);
     return;
 }
 
@@ -95,20 +87,19 @@ MR_TEST(fs, rootfs) {
     heap_before = mr_heap_information(MR_TRUE);
 #endif /* defined(MR_USE_MALLOC) */
     ret = fs_test_mount_root("rootfs", 0, MR_NULL);
-    rootfs_expect(__test_status, "mount rootfs", ret, 0);
+    FS_EXPECT_EQ_INT("mount rootfs", ret, 0);
     if (ret != 0) {
         return;
     }
 
     /* Build a namespace tree */
-    rootfs_expect(__test_status, "mkdir rootfs system", mr_fs_mkdir("/system"),
-                  0);
-    rootfs_expect(__test_status, "mkdir rootfs services",
-                  mr_fs_mkdir("/system/services"), 0);
-    rootfs_expect(__test_status, "mknod rootfs config",
-                  mr_fs_mknod("/system/config", MR_INODE_REG, &metadata), 0);
-    rootfs_expect(__test_status, "mknod rootfs console",
-                  mr_fs_mknod("/system/console", MR_INODE_CHR, MR_NULL), 0);
+    FS_EXPECT_EQ_INT("mkdir rootfs system", mr_fs_mkdir("/system"), 0);
+    FS_EXPECT_EQ_INT("mkdir rootfs services", mr_fs_mkdir("/system/services"),
+                     0);
+    FS_EXPECT_EQ_INT("mknod rootfs config",
+                     mr_fs_mknod("/system/config", MR_INODE_REG, &metadata), 0);
+    FS_EXPECT_EQ_INT("mknod rootfs console",
+                     mr_fs_mknod("/system/console", MR_INODE_CHR, MR_NULL), 0);
     rootfs_stat_expect(__test_status, "/system", 0, MR_INODE_DIR);
     rootfs_stat_expect(__test_status, "/system/services", 0, MR_INODE_DIR);
     rootfs_stat_expect(__test_status, "/system/config", 0, MR_INODE_REG);
@@ -117,73 +108,70 @@ MR_TEST(fs, rootfs) {
 
     /* Nodes can be opened, but contain no file data */
     ret = mr_fs_open(&file, "/system/config", MR_O_RDWR);
-    rootfs_expect(__test_status, "open rootfs node", ret, 0);
+    FS_EXPECT_EQ_INT("open rootfs node", ret, 0);
     if (ret == 0) {
-        rootfs_expect(__test_status, "rootfs node private data",
-                      file.inode->priv == &metadata, MR_TRUE);
-        rootfs_expect(__test_status, "reject rootfs read",
-                      mr_fs_read(&file, buffer, sizeof(buffer)), -MR_ENOSYS);
-        rootfs_expect(__test_status, "reject rootfs write",
-                      mr_fs_write(&file, buffer, sizeof(buffer)), -MR_ENOSYS);
-        rootfs_expect(__test_status, "reject rootfs truncate",
-                      mr_fs_ftruncate(&file, 0), -MR_ENOSYS);
-        rootfs_expect(__test_status, "close rootfs node", mr_fs_close(&file),
-                      0);
+        FS_EXPECT_EQ_INT("rootfs node private data",
+                         file.inode->priv == &metadata, MR_TRUE);
+        FS_EXPECT_EQ_INT("reject rootfs read",
+                         mr_fs_read(&file, buffer, sizeof(buffer)), -MR_ENOSYS);
+        FS_EXPECT_EQ_INT("reject rootfs write",
+                         mr_fs_write(&file, buffer, sizeof(buffer)),
+                         -MR_ENOSYS);
+        FS_EXPECT_EQ_INT("reject rootfs truncate", mr_fs_ftruncate(&file, 0),
+                         -MR_ENOSYS);
+        FS_EXPECT_EQ_INT("close rootfs node", mr_fs_close(&file), 0);
     }
 
     /* Check node creation */
-    rootfs_expect(__test_status, "mknod rootfs directory",
-                  mr_fs_mknod("/system/devices", MR_INODE_DIR, MR_NULL), 0);
+    FS_EXPECT_EQ_INT("mknod rootfs directory",
+                     mr_fs_mknod("/system/devices", MR_INODE_DIR, MR_NULL), 0);
     rootfs_stat_expect(__test_status, "/system/devices", 0, MR_INODE_DIR);
 
     /* Nested RootFS can be mounted and unmounted */
-    rootfs_expect(__test_status, "mkdir rootfs mount",
-                  mr_fs_mkdir("/system/mnt"), 0);
-    rootfs_expect(__test_status, "mount nested rootfs",
-                  mr_fs_mount(MR_NULL, "/system/mnt", "rootfs", 0, MR_NULL), 0);
-    rootfs_expect(__test_status, "mkdir nested rootfs",
-                  mr_fs_mkdir("/system/mnt/child"), 0);
+    FS_EXPECT_EQ_INT("mkdir rootfs mount", mr_fs_mkdir("/system/mnt"), 0);
+    FS_EXPECT_EQ_INT("mount nested rootfs",
+                     mr_fs_mount(MR_NULL, "/system/mnt", "rootfs", 0, MR_NULL),
+                     0);
+    FS_EXPECT_EQ_INT("mkdir nested rootfs", mr_fs_mkdir("/system/mnt/child"),
+                     0);
     rootfs_stat_expect(__test_status, "/system/mnt/child", 0, MR_INODE_DIR);
-    rootfs_expect(__test_status, "umount nested rootfs",
-                  mr_fs_umount("/system/mnt"), 0);
+    FS_EXPECT_EQ_INT("umount nested rootfs", mr_fs_umount("/system/mnt"), 0);
 
     /* Generic file creation is not a RootFS operation */
-    rootfs_expect(__test_status, "reject rootfs file create",
-                  mr_fs_open(&file, "/created", MR_O_RDWR | MR_O_CREAT),
-                  -MR_ENOSYS);
+    FS_EXPECT_EQ_INT("reject rootfs file create",
+                     mr_fs_open(&file, "/created", MR_O_RDWR | MR_O_CREAT),
+                     -MR_ENOSYS);
     rootfs_stat_expect(__test_status, "/created", -MR_ENOENT, MR_INODE_NONE);
-    rootfs_expect(__test_status, "reject rootfs truncate open",
-                  mr_fs_open(&file, "/system/config", MR_O_WRONLY | MR_O_TRUNC),
-                  -MR_ENOSYS);
+    FS_EXPECT_EQ_INT(
+        "reject rootfs truncate open",
+        mr_fs_open(&file, "/system/config", MR_O_WRONLY | MR_O_TRUNC),
+        -MR_ENOSYS);
 
     /* Rename and remove structural nodes */
-    rootfs_expect(__test_status, "rmdir rootfs devices",
-                  mr_fs_rmdir("/system/devices"), 0);
-    rootfs_expect(__test_status, "rmdir rootfs mount point",
-                  mr_fs_rmdir("/system/mnt"), 0);
-    rootfs_expect(__test_status, "rename rootfs node",
-                  mr_fs_rename("/system/config", "/system/settings"), 0);
+    FS_EXPECT_EQ_INT("rmdir rootfs devices", mr_fs_rmdir("/system/devices"), 0);
+    FS_EXPECT_EQ_INT("rmdir rootfs mount point", mr_fs_rmdir("/system/mnt"), 0);
+    FS_EXPECT_EQ_INT("rename rootfs node",
+                     mr_fs_rename("/system/config", "/system/settings"), 0);
     rootfs_stat_expect(__test_status, "/system/config", -MR_ENOENT,
                        MR_INODE_NONE);
     rootfs_stat_expect(__test_status, "/system/settings", 0, MR_INODE_REG);
-    rootfs_expect(__test_status, "reject nonempty rootfs directory",
-                  mr_fs_rmdir("/system"), -MR_ENOTEMPTY);
-    rootfs_expect(__test_status, "unlink rootfs settings",
-                  mr_fs_unlink("/system/settings"), 0);
-    rootfs_expect(__test_status, "unlink rootfs console",
-                  mr_fs_unlink("/system/console"), 0);
-    rootfs_expect(__test_status, "rmdir rootfs services",
-                  mr_fs_rmdir("/system/services"), 0);
-    rootfs_expect(__test_status, "rmdir rootfs system", mr_fs_rmdir("/system"),
-                  0);
+    FS_EXPECT_EQ_INT("reject nonempty rootfs directory", mr_fs_rmdir("/system"),
+                     -MR_ENOTEMPTY);
+    FS_EXPECT_EQ_INT("unlink rootfs settings", mr_fs_unlink("/system/settings"),
+                     0);
+    FS_EXPECT_EQ_INT("unlink rootfs console", mr_fs_unlink("/system/console"),
+                     0);
+    FS_EXPECT_EQ_INT("rmdir rootfs services", mr_fs_rmdir("/system/services"),
+                     0);
+    FS_EXPECT_EQ_INT("rmdir rootfs system", mr_fs_rmdir("/system"), 0);
 
     /* Unmount and verify all namespace allocations were released */
-    rootfs_expect(__test_status, "umount rootfs", mr_fs_umount("/"), 0);
+    FS_EXPECT_EQ_INT("umount rootfs", mr_fs_umount("/"), 0);
 #if defined(MR_USE_MALLOC)
     /* Check heap information */
     heap_after = mr_heap_information(MR_TRUE);
-    rootfs_expect(__test_status, "rootfs heap restored",
-                  heap_after.used_bytes == heap_before.used_bytes, MR_TRUE);
+    FS_EXPECT_EQ_INT("rootfs heap restored",
+                     heap_after.used_bytes == heap_before.used_bytes, MR_TRUE);
 #endif /* defined(MR_USE_MALLOC) */
     return;
 }
@@ -193,33 +181,32 @@ MR_TEST(fs, rootfs_deep_mount_twice) {
 
     /* Mount RootFS at the namespace root */
     ret = fs_test_mount_root("rootfs", 0, MR_NULL);
-    rootfs_expect(__test_status, "mount rootfs", ret, 0);
+    FS_EXPECT_EQ_INT("mount rootfs", ret, 0);
     if (ret != 0) {
         return;
     }
 
     /* Mounting another super block over the root is refused */
-    rootfs_expect(__test_status, "repeat root mount",
-                  mr_fs_mount_root(MR_NULL, "rootfs", 0, MR_NULL), -MR_EBUSY);
+    FS_EXPECT_EQ_INT("repeat root mount",
+                     mr_fs_mount_root(MR_NULL, "rootfs", 0, MR_NULL),
+                     -MR_EBUSY);
 
     /* The same rule applies to a nested RootFS mount point */
-    rootfs_expect(__test_status, "mkdir mount dir", mr_fs_mkdir("/rf-m"), 0);
-    rootfs_expect(__test_status, "mount nested rootfs",
-                  mr_fs_mount(MR_NULL, "/rf-m", "rootfs", 0, MR_NULL), 0);
-    rootfs_expect(__test_status, "repeat nested mount",
-                  mr_fs_mount(MR_NULL, "/rf-m", "rootfs", 0, MR_NULL),
-                  -MR_EBUSY);
-    rootfs_expect(__test_status, "mkdir nested child",
-                  mr_fs_mkdir("/rf-m/child"), 0);
+    FS_EXPECT_EQ_INT("mkdir mount dir", mr_fs_mkdir("/rf-m"), 0);
+    FS_EXPECT_EQ_INT("mount nested rootfs",
+                     mr_fs_mount(MR_NULL, "/rf-m", "rootfs", 0, MR_NULL), 0);
+    FS_EXPECT_EQ_INT("repeat nested mount",
+                     mr_fs_mount(MR_NULL, "/rf-m", "rootfs", 0, MR_NULL),
+                     -MR_EBUSY);
+    FS_EXPECT_EQ_INT("mkdir nested child", mr_fs_mkdir("/rf-m/child"), 0);
     rootfs_stat_expect(__test_status, "/rf-m/child", 0, MR_INODE_DIR);
-    rootfs_expect(__test_status, "umount nested rootfs", mr_fs_umount("/rf-m"),
-                  0);
-    rootfs_expect(__test_status, "rmdir mount dir", mr_fs_rmdir("/rf-m"), 0);
+    FS_EXPECT_EQ_INT("umount nested rootfs", mr_fs_umount("/rf-m"), 0);
+    FS_EXPECT_EQ_INT("rmdir mount dir", mr_fs_rmdir("/rf-m"), 0);
 
     /* Best-effort teardown so a failure never blocks the root unmount */
     mr_fs_umount("/rf-m");
     mr_fs_rmdir("/rf-m");
-    rootfs_expect(__test_status, "umount rootfs", mr_fs_umount("/"), 0);
+    FS_EXPECT_EQ_INT("umount rootfs", mr_fs_umount("/"), 0);
     return;
 }
 
@@ -234,46 +221,44 @@ MR_TEST(fs, rootfs_deep_fifo_mknod) {
 
     /* Mount RootFS */
     ret = fs_test_mount_root("rootfs", 0, MR_NULL);
-    rootfs_expect(__test_status, "mount rootfs", ret, 0);
+    FS_EXPECT_EQ_INT("mount rootfs", ret, 0);
     if (ret != 0) {
         return;
     }
 
     /* mknod accepts a FIFO type even though RootFS has no file hooks */
-    rootfs_expect(__test_status, "mkdir device dir", mr_fs_mkdir("/rf-dev"), 0);
-    rootfs_expect(__test_status, "mknod fifo", mr_fs_mkfifo("/rf-dev/pipe"), 0);
+    FS_EXPECT_EQ_INT("mkdir device dir", mr_fs_mkdir("/rf-dev"), 0);
+    FS_EXPECT_EQ_INT("mknod fifo", mr_fs_mkfifo("/rf-dev/pipe"), 0);
     ret = fs_test_stat("/rf-dev/pipe", &stat);
-    rootfs_expect(__test_status, "stat fifo node", ret, 0);
+    FS_EXPECT_EQ_INT("stat fifo node", ret, 0);
     if (ret == 0) {
-        rootfs_expect(__test_status, "fifo node type", stat.type,
-                      MR_INODE_FIFO);
-        rootfs_expect(__test_status, "fifo node size", stat.size, 0);
+        FS_EXPECT_EQ_INT("fifo node type", stat.type, MR_INODE_FIFO);
+        FS_EXPECT_EQ_INT("fifo node size", stat.size, 0);
     }
 
     /* The node opens but every data operation is unsupported */
     ret = mr_fs_open(&file, "/rf-dev/pipe", MR_O_RDWR);
-    rootfs_expect(__test_status, "open fifo node", ret, 0);
+    FS_EXPECT_EQ_INT("open fifo node", ret, 0);
     if (ret == 0) {
-        rootfs_expect(__test_status, "read fifo node",
-                      mr_fs_read(&file, buffer, sizeof(buffer)), -MR_ENOSYS);
-        rootfs_expect(__test_status, "write fifo node",
-                      mr_fs_write(&file, buffer, sizeof(buffer)), -MR_ENOSYS);
-        rootfs_expect(__test_status, "seek fifo node",
-                      mr_fs_lseek(&file, 4, MR_SEEK_SET), 4);
-        rootfs_expect(__test_status, "truncate fifo node",
-                      mr_fs_ftruncate(&file, 0), -MR_EINVAL);
-        rootfs_expect(__test_status, "sync fifo node", mr_fs_fsync(&file),
-                      -MR_ENOSYS);
-        rootfs_expect(__test_status, "ioctl fifo node",
-                      mr_fs_ioctl(&file, 1, MR_NULL), -MR_ENOSYS);
-        rootfs_expect(__test_status, "close fifo node", mr_fs_close(&file), 0);
+        FS_EXPECT_EQ_INT("read fifo node",
+                         mr_fs_read(&file, buffer, sizeof(buffer)), -MR_ENOSYS);
+        FS_EXPECT_EQ_INT("write fifo node",
+                         mr_fs_write(&file, buffer, sizeof(buffer)),
+                         -MR_ENOSYS);
+        FS_EXPECT_EQ_INT("seek fifo node", mr_fs_lseek(&file, 4, MR_SEEK_SET),
+                         4);
+        FS_EXPECT_EQ_INT("truncate fifo node", mr_fs_ftruncate(&file, 0),
+                         -MR_EINVAL);
+        FS_EXPECT_EQ_INT("sync fifo node", mr_fs_fsync(&file), -MR_ENOSYS);
+        FS_EXPECT_EQ_INT("ioctl fifo node", mr_fs_ioctl(&file, 1, MR_NULL),
+                         -MR_ENOSYS);
+        FS_EXPECT_EQ_INT("close fifo node", mr_fs_close(&file), 0);
     }
 
     /* The node removes like any other namespace entry */
-    rootfs_expect(__test_status, "unlink fifo node",
-                  mr_fs_unlink("/rf-dev/pipe"), 0);
-    rootfs_expect(__test_status, "rmdir device dir", mr_fs_rmdir("/rf-dev"), 0);
-    rootfs_expect(__test_status, "umount rootfs", mr_fs_umount("/"), 0);
+    FS_EXPECT_EQ_INT("unlink fifo node", mr_fs_unlink("/rf-dev/pipe"), 0);
+    FS_EXPECT_EQ_INT("rmdir device dir", mr_fs_rmdir("/rf-dev"), 0);
+    FS_EXPECT_EQ_INT("umount rootfs", mr_fs_umount("/"), 0);
     return;
 }
 
@@ -303,24 +288,23 @@ MR_TEST(fs, rootfs_deep_node_ops) {
     heap_before = mr_heap_information(MR_TRUE);
 #endif /* defined(MR_USE_MALLOC) */
     ret = fs_test_mount_root("rootfs", 0, MR_NULL);
-    rootfs_expect(__test_status, "mount rootfs", ret, 0);
+    FS_EXPECT_EQ_INT("mount rootfs", ret, 0);
     if (ret != 0) {
         return;
     }
 
     /* A fresh RootFS root enumerates as empty */
     ret = mr_fs_open(&dir, "/", MR_O_RDONLY | MR_O_DIRECTORY);
-    rootfs_expect(__test_status, "open rootfs root", ret, 0);
+    FS_EXPECT_EQ_INT("open rootfs root", ret, 0);
     if (ret == 0) {
-        rootfs_expect(__test_status, "root empty", mr_fs_readdir(&dir, &dirent),
-                      0);
-        rootfs_expect(__test_status, "close rootfs root", mr_fs_close(&dir), 0);
+        FS_EXPECT_EQ_INT("root empty", mr_fs_readdir(&dir, &dirent), 0);
+        FS_EXPECT_EQ_INT("close rootfs root", mr_fs_close(&dir), 0);
     }
 
     /* Exactly one entry appears after a creation */
-    rootfs_expect(__test_status, "mkdir node dir", mr_fs_mkdir("/rf-node"), 0);
+    FS_EXPECT_EQ_INT("mkdir node dir", mr_fs_mkdir("/rf-node"), 0);
     ret = mr_fs_open(&dir, "/", MR_O_RDONLY | MR_O_DIRECTORY);
-    rootfs_expect(__test_status, "reopen rootfs root", ret, 0);
+    FS_EXPECT_EQ_INT("reopen rootfs root", ret, 0);
     if (ret == 0) {
         while ((ret = mr_fs_readdir(&dir, &dirent)) > 0) {
             if ((mr_strcmp(dirent.name, "rf-node") == 0)
@@ -330,46 +314,44 @@ MR_TEST(fs, rootfs_deep_node_ops) {
                 extra = MR_TRUE;
             }
         }
-        rootfs_expect(__test_status, "finish readdir", ret, 0);
-        rootfs_expect(__test_status, "found node dir", found, MR_TRUE);
-        rootfs_expect(__test_status, "no unexpected entries", extra, MR_FALSE);
-        rootfs_expect(__test_status, "close rootfs root", mr_fs_close(&dir), 0);
+        FS_EXPECT_EQ_INT("finish readdir", ret, 0);
+        FS_EXPECT_EQ_INT("found node dir", found, MR_TRUE);
+        FS_EXPECT_EQ_INT("no unexpected entries", extra, MR_FALSE);
+        FS_EXPECT_EQ_INT("close rootfs root", mr_fs_close(&dir), 0);
     }
 
     /* A mknod node keeps its private pointer and reports generic status */
-    rootfs_expect(__test_status, "mknod reg node",
-                  mr_fs_mknod("/rf-node/data", MR_INODE_REG, &metadata), 0);
+    FS_EXPECT_EQ_INT("mknod reg node",
+                     mr_fs_mknod("/rf-node/data", MR_INODE_REG, &metadata), 0);
     ret = mr_fs_open(&file, "/rf-node/data", MR_O_RDWR);
-    rootfs_expect(__test_status, "open reg node", ret, 0);
+    FS_EXPECT_EQ_INT("open reg node", ret, 0);
     if (ret == 0) {
-        rootfs_expect(__test_status, "reg node private",
-                      file.inode->priv == &metadata, MR_TRUE);
-        rootfs_expect(__test_status, "seek reg node end",
-                      mr_fs_lseek(&file, 0, MR_SEEK_END), 0);
-        rootfs_expect(__test_status, "seek reg node set",
-                      mr_fs_lseek(&file, 7, MR_SEEK_SET), 7);
-        rootfs_expect(__test_status, "seek reg node cur",
-                      mr_fs_lseek(&file, 0, MR_SEEK_CUR), 7);
+        FS_EXPECT_EQ_INT("reg node private", file.inode->priv == &metadata,
+                         MR_TRUE);
+        FS_EXPECT_EQ_INT("seek reg node end",
+                         mr_fs_lseek(&file, 0, MR_SEEK_END), 0);
+        FS_EXPECT_EQ_INT("seek reg node set",
+                         mr_fs_lseek(&file, 7, MR_SEEK_SET), 7);
+        FS_EXPECT_EQ_INT("seek reg node cur",
+                         mr_fs_lseek(&file, 0, MR_SEEK_CUR), 7);
         ret = mr_fs_fstat(&file, &stat);
-        rootfs_expect(__test_status, "stat reg node", ret, 0);
+        FS_EXPECT_EQ_INT("stat reg node", ret, 0);
         if (ret == 0) {
-            rootfs_expect(__test_status, "reg node size", stat.size, 0);
-            rootfs_expect(__test_status, "reg node type", stat.type,
-                          MR_INODE_REG);
+            FS_EXPECT_EQ_INT("reg node size", stat.size, 0);
+            FS_EXPECT_EQ_INT("reg node type", stat.type, MR_INODE_REG);
         }
-        rootfs_expect(__test_status, "close reg node", mr_fs_close(&file), 0);
+        FS_EXPECT_EQ_INT("close reg node", mr_fs_close(&file), 0);
     }
 
     /* Clean up */
-    rootfs_expect(__test_status, "unlink reg node",
-                  mr_fs_unlink("/rf-node/data"), 0);
-    rootfs_expect(__test_status, "rmdir node dir", mr_fs_rmdir("/rf-node"), 0);
-    rootfs_expect(__test_status, "umount rootfs", mr_fs_umount("/"), 0);
+    FS_EXPECT_EQ_INT("unlink reg node", mr_fs_unlink("/rf-node/data"), 0);
+    FS_EXPECT_EQ_INT("rmdir node dir", mr_fs_rmdir("/rf-node"), 0);
+    FS_EXPECT_EQ_INT("umount rootfs", mr_fs_umount("/"), 0);
 #if defined(MR_USE_MALLOC)
     /* Check heap information */
     heap_after = mr_heap_information(MR_TRUE);
-    rootfs_expect(__test_status, "rootfs heap restored",
-                  heap_after.used_bytes == heap_before.used_bytes, MR_TRUE);
+    FS_EXPECT_EQ_INT("rootfs heap restored",
+                     heap_after.used_bytes == heap_before.used_bytes, MR_TRUE);
 #endif /* defined(MR_USE_MALLOC) */
     return;
 }
@@ -379,30 +361,26 @@ MR_TEST(fs, rootfs_deep_umount_lifecycle) {
 
     /* Mount RootFS and confirm the root is a directory */
     ret = fs_test_mount_root("rootfs", 0, MR_NULL);
-    rootfs_expect(__test_status, "mount rootfs", ret, 0);
+    FS_EXPECT_EQ_INT("mount rootfs", ret, 0);
     if (ret != 0) {
         return;
     }
     rootfs_stat_expect(__test_status, "/", 0, MR_INODE_DIR);
 
     /* Unmounting twice reports the missing mount once */
-    rootfs_expect(__test_status, "umount rootfs", mr_fs_umount("/"), 0);
-    rootfs_expect(__test_status, "umount unmounted", mr_fs_umount("/"),
-                  -MR_ENOENT);
+    FS_EXPECT_EQ_INT("umount rootfs", mr_fs_umount("/"), 0);
+    FS_EXPECT_EQ_INT("umount unmounted", mr_fs_umount("/"), -MR_ENOENT);
 
     /* A fresh RootFS mounts cleanly over the bare root again */
     ret = fs_test_mount_root("rootfs", 0, MR_NULL);
-    rootfs_expect(__test_status, "remount rootfs", ret, 0);
+    FS_EXPECT_EQ_INT("remount rootfs", ret, 0);
     if (ret != 0) {
         return;
     }
-    rootfs_expect(__test_status, "mkdir after remount",
-                  mr_fs_mkdir("/rf-again"), 0);
+    FS_EXPECT_EQ_INT("mkdir after remount", mr_fs_mkdir("/rf-again"), 0);
     rootfs_stat_expect(__test_status, "/rf-again", 0, MR_INODE_DIR);
-    rootfs_expect(__test_status, "rmdir after remount",
-                  mr_fs_rmdir("/rf-again"), 0);
-    rootfs_expect(__test_status, "umount remounted rootfs", mr_fs_umount("/"),
-                  0);
+    FS_EXPECT_EQ_INT("rmdir after remount", mr_fs_rmdir("/rf-again"), 0);
+    FS_EXPECT_EQ_INT("umount remounted rootfs", mr_fs_umount("/"), 0);
     return;
 }
 

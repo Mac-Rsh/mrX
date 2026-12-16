@@ -1,0 +1,3 @@
+compatible = "st,stm32-flash"
+description = "STM32 internal Flash controller"
+bus = "flash"

@@ -433,9 +433,10 @@ MR_INLINE mr_bool_t mr_tmr_put(mr_driver_t *drv) {
  * @param _ops The TMR operations.
  */
 #define MR_HT_TMR_INSTALL(_id, _priv, _ops)                                    \
-    static mr_tmr_data_t MR_CAT(__mr_tmr_data_, _id) = {0};                    \
+    static mr_tmr_data_t MR_CAT(__mr_tmr_data_, MR_HT_DRIVER_NAME(_id)) = {0}; \
     MR_HT_DRIVER_INSTALL(_id, MR_DRIVER_CLAZZES_STATIK(tmr),                   \
-                         MR_DRIVER_TYPE_TMR, &MR_CAT(__mr_tmr_data_, _id),     \
+                         MR_DRIVER_TYPE_TMR,                                   \
+                         &MR_CAT(__mr_tmr_data_, MR_HT_DRIVER_NAME(_id)),      \
                          _priv, _ops)
 #endif /* defined(MR_USE_DRIVER_TMR) */
 

@@ -1,8 +1,6 @@
 # 设备驱动（Drivers）
 
-设备驱动层基于统一的设备模型与生命周期契约，屏蔽芯片厂商 SDK
-与外设硬件差异，提供面向应用的标准外设接口、面向移植者的 Backend
-移植规范以及常见串行外设扩展芯片驱动。
+设备驱动层基于统一的设备模型与生命周期契约，屏蔽芯片厂商 SDK 与外设硬件差异，提供面向应用的标准外设接口、面向移植者的 Backend 移植规范以及常见串行外设扩展芯片驱动。
 
 ## 框架与通用指南
 
@@ -29,6 +27,7 @@
 | RAM   | [ram.md](ram/ram.md)       | [porting.md](ram/porting.md)   | —                                                                                                                                                             |
 | FLASH | [flash.md](flash/flash.md) | [porting.md](flash/porting.md) | [SPI NOR](flash/flash_spi_nor.md)                                                                                                                             |
 | ETH   | [eth.md](eth/eth.md)       | [porting.md](eth/porting.md)   | —                                                                                                                                                             |
+| CAN   | [can.md](can/can.md)       | [porting.md](can/porting.md)   | —                                                                                                                                                             |
 
 ## 相关文档
 

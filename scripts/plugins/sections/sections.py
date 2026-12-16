@@ -2,10 +2,12 @@
 # -*- coding: utf-8 -*-
 
 """
-Sections command - Insert managed linker section collection rules.
+Sections command - Insert managed linker section collection rules or emit
+standalone GNU ld INSERT AFTER/BEFORE fragments.
 
-Loads one TOML section description file, groups entries by output section, then
-updates the managed blocks inside one GNU ld style linker script.
+Loads one or more TOML section description files, merges and groups entries by
+output section, then updates managed blocks inside a GNU ld linker script or
+generates an independent fragment script.
 
 @copyright (c) 2024-2026, MacRsh
 
@@ -13,14 +15,41 @@ updates the managed blocks inside one GNU ld style linker script.
 """
 
 from argparse import ArgumentParser, Namespace
+from collections.abc import Iterator
 from dataclasses import dataclass
+from difflib import unified_diff
 from pathlib import Path
 import re
+from shutil import copymode
+from tempfile import NamedTemporaryFile
 import tomllib
 
 from framework.completion import FILE_COMPLETION, attach_path_completion
 from framework.command import Command, CommandResult, CommandSpec
 from framework.context import CommandContext
+
+_ALLOWED_SECTION_KEYS = frozenset({
+    "name",
+    "input",
+    "output",
+    "keep",
+    "sort",
+    "comment",
+    "align",
+    "start_symbol",
+    "end_symbol",
+    "region",
+    "load_region",
+    "type",
+})
+_ALLOWED_SECTION_TYPES = frozenset({"NOLOAD", "DSECT", "COPY", "INFO", "OVERLAY"})
+_SYMBOL_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+_OUTPUT_RE = re.compile(r'^[^\s{}():;="]+$')
+_ALIGN_LINE_RE = re.compile(r"^\.\s*=\s*ALIGN\(\d+\)\s*;$")
+_PROVIDE_LINE_RE = re.compile(
+    r"^PROVIDE\(\s*[A-Za-z_][A-Za-z0-9_]*\s*=\s*\.\s*\)\s*;$"
+)
+_RULE_LINE_RE = re.compile(r"^(?:\*\(.+\)|KEEP\(\*\(.+\)\))$")
 
 
 @dataclass(slots=True, frozen=True)
@@ -33,6 +62,16 @@ class SectionEntry:
     keep: bool
     sort: bool
     comment: str = ""
+    align: int | None = None
+    start_symbol: str = ""
+    end_symbol: str = ""
+    region: str = ""
+    load_region: str = ""
+    section_type: str = ""
+
+    def has_extra_directives(self) -> bool:
+        """Return whether the entry emits ALIGN or PROVIDE directives."""
+        return bool(self.align is not None or self.start_symbol or self.end_symbol)
 
 
 @dataclass(slots=True, frozen=True)
@@ -54,10 +93,14 @@ class SectionsCommand(Command):
     SECTIONS_ERROR = (
         f"Failed to find `{SECTIONS_NAME} {{ ... }}` in linker script"
     )
+    NON_CODE = re.compile(
+        r'/\*[\s\S]*?(?:\*/|\Z)|//[^\r\n]*|#[^\r\n]*|"(?:\\[\s\S]|[^"\\])*(?:"|\Z)'
+    )
 
     spec = CommandSpec(
         name="sections",
-        description="Insert managed linker section rules",
+        description="Insert managed linker section rules or emit INSERT fragments",
+        version="1.1.0",
     )
 
     def configure(self, parser: ArgumentParser) -> None:
@@ -65,106 +108,291 @@ class SectionsCommand(Command):
         attach_path_completion(parser.add_argument(
             "-i",
             "--input",
-            required=True,
-            help="Target linker script '.ld' file path",
+            default=None,
+            help="Target linker script '.ld' file path (inject mode)",
+        ), FILE_COMPLETION)
+        attach_path_completion(parser.add_argument(
+            "-o",
+            "--output",
+            default=None,
+            help=("Write to a separate file (default: update --input in inject "
+                  "mode; required with --insert-after/--insert-before)"),
         ), FILE_COMPLETION)
         attach_path_completion(parser.add_argument(
             "-c",
             "--config",
+            action="append",
             default=None,
-            help=("Section TOML file path "
-                  f"(default: {self.DEFAULT_CONFIG_PATH})"),
+            help=("Section TOML file path (can be repeated; "
+                  f"default: {self.DEFAULT_CONFIG_PATH})"),
         ), FILE_COMPLETION)
+        insert_group = parser.add_mutually_exclusive_group()
+        insert_group.add_argument(
+            "--insert-after",
+            default=None,
+            metavar="SECTION",
+            help="Emit a standalone linker fragment with `INSERT AFTER SECTION;`",
+        )
+        insert_group.add_argument(
+            "--insert-before",
+            default=None,
+            metavar="SECTION",
+            help="Emit a standalone linker fragment with `INSERT BEFORE SECTION;`",
+        )
+        parser.add_argument(
+            "--dry-run",
+            action="store_true",
+            help="Show the linker script diff without writing files",
+        )
+        parser.add_argument(
+            "--check",
+            action="store_true",
+            help="Verify target output is up to date without writing files",
+        )
 
     def execute(self, context: CommandContext,
                 arguments: Namespace) -> CommandResult:
-        """Execute the linker section update workflow."""
-        config_path = context.resolve_optional_path(
-            arguments.config, self.DEFAULT_CONFIG_PATH)
-        if not config_path.exists():
+        """Execute the linker section update or fragment generation workflow."""
+        if arguments.config:
+            config_paths = [context.resolve_path(path) for path in arguments.config]
+        else:
+            config_paths = [
+                context.resolve_path(self.DEFAULT_CONFIG_PATH, project=True)
+            ]
+
+        for config_path in config_paths:
+            if not config_path.is_file():
+                return CommandResult.failure(
+                    f"Section config file not found: {config_path}"
+                )
+
+        insert_clause = self._resolve_insert_clause(arguments)
+        if isinstance(insert_clause, CommandResult):
+            return insert_clause
+
+        try:
+            sections = self._load_sections_many(config_paths)
+        except (OSError, ValueError) as exc:
+            return CommandResult.failure(str(exc))
+
+        if insert_clause is not None:
+            return self._execute_fragment_mode(
+                context, arguments, config_paths, sections, insert_clause
+            )
+        return self._execute_inject_mode(
+            context, arguments, config_paths, sections
+        )
+
+    def _resolve_insert_clause(
+        self, arguments: Namespace
+    ) -> tuple[str, str] | CommandResult | None:
+        if arguments.insert_after is not None:
+            anchor = arguments.insert_after.strip()
+            direction = "AFTER"
+        elif arguments.insert_before is not None:
+            anchor = arguments.insert_before.strip()
+            direction = "BEFORE"
+        else:
+            return None
+
+        if not self._is_valid_output_section(anchor):
             return CommandResult.failure(
-                "Section config file not found: "
-                f"{arguments.config or self.DEFAULT_CONFIG_PATH}"
+                f"Invalid insert anchor section: {anchor!r}"
+            )
+        if arguments.input is not None:
+            return CommandResult.failure(
+                "--input cannot be used with --insert-after or --insert-before"
+            )
+        if arguments.output is None:
+            return CommandResult.failure(
+                "--output is required with --insert-after or --insert-before"
+            )
+        return (direction, anchor)
+
+    def _execute_fragment_mode(
+        self,
+        context: CommandContext,
+        arguments: Namespace,
+        config_paths: list[Path],
+        sections: list[SectionEntry],
+        insert_clause: tuple[str, str],
+    ) -> CommandResult:
+        output_path = context.resolve_path(arguments.output)
+        if output_path in config_paths:
+            return CommandResult.failure(
+                "The output cannot overwrite a section config"
+            )
+
+        try:
+            direction, anchor = insert_clause
+            rendered_text = self._render_fragment(sections, direction, anchor)
+            rendered_bytes = rendered_text.encode("utf-8")
+            existing_bytes = (
+                output_path.read_bytes() if output_path.is_file() else None
+            )
+            existing_text = (
+                existing_bytes.decode("utf-8") if existing_bytes is not None else ""
+            )
+
+            if arguments.dry_run:
+                self._print_diff(
+                    context, output_path, output_path, existing_text, rendered_text
+                )
+                return CommandResult.success()
+
+            if arguments.check:
+                if existing_bytes == rendered_bytes:
+                    context.console.write(f"Up to date: {output_path}")
+                    return CommandResult.success()
+                self._print_diff(
+                    context, output_path, output_path, existing_text, rendered_text
+                )
+                return CommandResult.failure(
+                    f"Linker fragment is out of date: {output_path}"
+                )
+
+            if existing_bytes == rendered_bytes:
+                context.console.write(f"Up to date: {output_path}")
+                return CommandResult.success()
+
+            self._write_output(output_path, rendered_bytes, None)
+        except (OSError, UnicodeDecodeError, ValueError) as exc:
+            return CommandResult.failure(str(exc))
+
+        context.console.write(f"Build: {output_path}")
+        return CommandResult.success()
+
+    def _execute_inject_mode(
+        self,
+        context: CommandContext,
+        arguments: Namespace,
+        config_paths: list[Path],
+        sections: list[SectionEntry],
+    ) -> CommandResult:
+        if arguments.input is None:
+            return CommandResult.failure(
+                "--input is required unless --insert-after or --insert-before is used"
             )
 
         input_path = context.resolve_path(arguments.input)
-        if not input_path.exists():
+        if not input_path.is_file():
             return CommandResult.failure(
                 f"Linker script file not found: {arguments.input}"
             )
 
-        try:
-            sections = self._load_sections(config_path)
-        except ValueError as exc:
-            return CommandResult.failure(str(exc))
-
-        linker_text = self._read_text(input_path, "linker script")
-        if linker_text is None:
+        output_path = context.resolve_optional_path(arguments.output, input_path)
+        if output_path in config_paths:
             return CommandResult.failure(
-                f"Failed to read linker script: {input_path}"
+                "The output cannot overwrite a section config"
             )
 
         try:
+            original = input_path.read_bytes()
+            linker_text = original.decode("utf-8")
             updated_text = self._update_linker_script(linker_text, sections)
-        except ValueError as exc:
+            updated_bytes = updated_text.encode("utf-8")
+
+            if arguments.dry_run:
+                self._print_diff(
+                    context, input_path, output_path, linker_text, updated_text
+                )
+                return CommandResult.success()
+
+            if output_path == input_path:
+                target_bytes = original
+            else:
+                target_bytes = output_path.read_bytes() if output_path.is_file() else None
+            if target_bytes == updated_bytes:
+                context.console.write(f"Up to date: {output_path}")
+                return CommandResult.success()
+
+            if arguments.check:
+                target_text = (
+                    target_bytes.decode("utf-8") if target_bytes is not None else ""
+                )
+                self._print_diff(
+                    context, output_path, output_path, target_text, updated_text
+                )
+                return CommandResult.failure(
+                    f"Linker script is out of date: {output_path}"
+                )
+
+            self._write_output(output_path, updated_bytes, input_path)
+        except (OSError, UnicodeDecodeError, ValueError) as exc:
             return CommandResult.failure(str(exc))
 
-        if not self._write_text(input_path, updated_text, "linker script"):
-            return CommandResult.failure(
-                f"Failed to write linker script: {input_path}"
-            )
-
-        context.console.write(f"Build: {input_path}")
+        context.console.write(f"Build: {output_path}")
         return CommandResult.success()
 
     @staticmethod
-    def _read_text(path: Path, description: str) -> str | None:
-        """Read one UTF-8 text file with a consistent error message.
-
-        Arguments:
-            path: Target file path.
-            description: Human-readable file description.
-
-        Returns:
-            File text on success, or `None` when reading fails.
-        """
-        try:
-            return path.read_text(encoding="utf-8")
-        except OSError:
-            return None
+    def _print_diff(context: CommandContext, source: Path, output: Path,
+                    original: str, updated: str) -> None:
+        if original == updated:
+            context.console.write(f"No section changes: {source}")
+            return
+        diff = unified_diff(original.splitlines(), updated.splitlines(),
+                            fromfile=str(source), tofile=str(output), lineterm="")
+        for line in diff:
+            context.console.write(line)
 
     @staticmethod
-    def _write_text(path: Path, text: str, description: str) -> bool:
-        """Write one UTF-8 text file with a consistent error message.
-
-        Arguments:
-            path: Target file path.
-            text: File content to write.
-            description: Human-readable file description.
-
-        Returns:
-            `True` when writing succeeds, else `False`.
-        """
+    def _write_output(path: Path, content: bytes, source: Path | None) -> None:
+        """Stage the complete output beside its destination before replacing it."""
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with NamedTemporaryFile(dir=path.parent, delete=False) as handle:
+            staged = Path(handle.name)
         try:
-            path.write_text(text, encoding="utf-8")
-        except OSError:
-            return False
-        return True
+            staged.write_bytes(content)
+            mode_source = path if path.exists() else source
+            if mode_source is not None and mode_source.exists():
+                copymode(mode_source, staged)
+            staged.replace(path)
+        finally:
+            staged.unlink(missing_ok=True)
+
+    @classmethod
+    def _load_sections_many(
+        cls, config_paths: list[Path]
+    ) -> list[SectionEntry]:
+        """Load, merge, and conflict-check one or more section TOML files."""
+        merged: list[SectionEntry] = []
+        seen_by_name: dict[str, tuple[SectionEntry, Path]] = {}
+        seen_symbols: dict[str, tuple[str, Path]] = {}
+
+        for config_path in config_paths:
+            entries = cls._load_sections(config_path)
+            for entry in entries:
+                existing = seen_by_name.get(entry.name)
+                if existing is not None:
+                    prev_entry, prev_path = existing
+                    if prev_entry == entry:
+                        continue
+                    raise ValueError(
+                        f"Conflicting section '{entry.name}' between "
+                        f"{prev_path} and {config_path}"
+                    )
+
+                for sym in (entry.start_symbol, entry.end_symbol):
+                    if not sym:
+                        continue
+                    sym_owner = seen_symbols.get(sym)
+                    if sym_owner is not None:
+                        prev_name, prev_path = sym_owner
+                        raise ValueError(
+                            f"Duplicate section symbol '{sym}' in section "
+                            f"'{entry.name}' ({config_path}); already declared "
+                            f"by '{prev_name}' ({prev_path})"
+                        )
+                    seen_symbols[sym] = (entry.name, config_path)
+
+                seen_by_name[entry.name] = (entry, config_path)
+                merged.append(entry)
+
+        return merged
 
     @classmethod
     def _load_sections(cls, config_path: Path) -> list[SectionEntry]:
-        """Load and validate one section TOML file.
-
-        Arguments:
-            config_path: Resolved TOML file path.
-
-        Returns:
-            Validated section entries in file order.
-
-        Raises:
-            ValueError: The TOML file is invalid.
-        """
-        # Parse the TOML document first
+        """Load and validate one section TOML file."""
         try:
             with config_path.open("rb") as file:
                 data = tomllib.load(file)
@@ -172,7 +400,6 @@ class SectionsCommand(Command):
             raise ValueError(
                 f"Invalid section TOML file: {config_path} ({exc})") from exc
 
-        # Validate the top-level section array
         section_items = data.get("section")
         if not isinstance(section_items, list):
             raise ValueError(f"Missing table: [[section]] ({config_path})")
@@ -186,38 +413,55 @@ class SectionsCommand(Command):
 
         return sections
 
-    @staticmethod
-    def _build_section_entry(config_path: Path, index: int,
+    @classmethod
+    def _build_section_entry(cls, config_path: Path, index: int,
                              item: object) -> SectionEntry:
-        """Validate one `[[section]]` entry.
-
-        Arguments:
-            config_path: Resolved TOML file path.
-            index: One-based entry index.
-            item: Raw TOML value.
-
-        Returns:
-            Validated section entry.
-
-        Raises:
-            ValueError: The entry is invalid.
-        """
+        """Validate one `[[section]]` entry."""
         if not isinstance(item, dict):
             raise ValueError(
                 f"Invalid [[section]] entry #{index}: {config_path}")
 
-        name = SectionsCommand._require_text_field(config_path, index, item,
-                                                   "name")
-        input_name = SectionsCommand._require_text_field(config_path, index,
-                                                         item, "input")
-        output = SectionsCommand._require_text_field(config_path, index, item,
-                                                     "output")
-        keep = SectionsCommand._require_bool_field(config_path, index, item,
-                                                   "keep")
-        sort = SectionsCommand._require_bool_field(config_path, index, item,
-                                                   "sort")
-        comment = SectionsCommand._optional_text_field(config_path, index, item,
-                                                       "comment")
+        unknown = sorted(set(item.keys()) - _ALLOWED_SECTION_KEYS)
+        if unknown:
+            raise ValueError(
+                f"Unknown field(s) {', '.join(unknown)} in "
+                f"section[{index}] ({config_path})"
+            )
+
+        name = cls._require_text_field(config_path, index, item, "name")
+        input_name = cls._require_text_field(config_path, index, item, "input")
+        output = cls._require_text_field(config_path, index, item, "output")
+        keep = cls._require_bool_field(config_path, index, item, "keep")
+        sort = cls._require_bool_field(config_path, index, item, "sort")
+        comment = cls._optional_text_field(config_path, index, item, "comment")
+        align = cls._optional_align_field(config_path, index, item)
+        start_symbol = cls._optional_symbol_field(
+            config_path, index, item, "start_symbol"
+        )
+        end_symbol = cls._optional_symbol_field(
+            config_path, index, item, "end_symbol"
+        )
+        region = cls._optional_symbol_field(config_path, index, item, "region")
+        load_region = cls._optional_symbol_field(
+            config_path, index, item, "load_region"
+        )
+        section_type = cls._optional_section_type_field(config_path, index, item)
+
+        if start_symbol and end_symbol and start_symbol == end_symbol:
+            raise ValueError(
+                f"start_symbol and end_symbol must differ: "
+                f"section[{index}] ({config_path})"
+            )
+        if any(delimiter in (comment or name) for delimiter in ("\n", "\r", "*/")):
+            raise ValueError(
+                f"Invalid section tag: section[{index}] ({config_path})")
+        if not cls._is_valid_output_section(output):
+            raise ValueError(
+                f"Invalid output section: section[{index}].output ({config_path})")
+        if any(delimiter in input_name
+               for delimiter in ("\n", "\r", "{", "}", "/*", "*/")):
+            raise ValueError(
+                f"Invalid input pattern: section[{index}].input ({config_path})")
 
         return SectionEntry(
             name=name,
@@ -226,6 +470,19 @@ class SectionsCommand(Command):
             keep=keep,
             sort=sort,
             comment=comment,
+            align=align,
+            start_symbol=start_symbol,
+            end_symbol=end_symbol,
+            region=region,
+            load_region=load_region,
+            section_type=section_type,
+        )
+
+    @staticmethod
+    def _is_valid_output_section(output: str) -> bool:
+        return bool(
+            _OUTPUT_RE.fullmatch(output)
+            and not any(delim in output for delim in ("/*", "//", "#"))
         )
 
     @staticmethod
@@ -258,223 +515,329 @@ class SectionsCommand(Command):
                 f"Invalid field: section[{index}].{key} ({config_path})")
         return value
 
+    @staticmethod
+    def _optional_align_field(config_path: Path, index: int,
+                              item: dict) -> int | None:
+        """Read an optional positive power-of-two alignment."""
+        if "align" not in item:
+            return None
+        value = item["align"]
+        if (not isinstance(value, int) or isinstance(value, bool)
+                or value <= 0 or (value & (value - 1)) != 0):
+            raise ValueError(
+                f"Invalid field: section[{index}].align must be a positive "
+                f"power of two ({config_path})"
+            )
+        return value
+
+    @staticmethod
+    def _optional_symbol_field(config_path: Path, index: int, item: dict,
+                               key: str) -> str:
+        """Read an optional linker symbol identifier."""
+        value = item.get(key, "")
+        if not isinstance(value, str):
+            raise ValueError(
+                f"Invalid field: section[{index}].{key} ({config_path})")
+        stripped = value.strip()
+        if stripped and not _SYMBOL_RE.fullmatch(stripped):
+            raise ValueError(
+                f"Invalid linker symbol '{stripped}': "
+                f"section[{index}].{key} ({config_path})"
+            )
+        return stripped
+
+    @staticmethod
+    def _optional_section_type_field(config_path: Path, index: int,
+                                     item: dict) -> str:
+        """Read an optional GNU ld output section type (e.g. NOLOAD)."""
+        value = item.get("type", "")
+        if not isinstance(value, str):
+            raise ValueError(
+                f"Invalid field: section[{index}].type ({config_path})")
+        stripped = value.strip().upper()
+        if stripped and stripped not in _ALLOWED_SECTION_TYPES:
+            allowed = ", ".join(sorted(_ALLOWED_SECTION_TYPES))
+            raise ValueError(
+                f"Invalid section type '{value.strip()}': "
+                f"section[{index}].type must be one of {allowed} ({config_path})"
+            )
+        return stripped
+
+    @classmethod
+    def _resolve_output_attrs(
+        cls, output: str, items: list[SectionEntry]
+    ) -> tuple[str, str, str]:
+        """Resolve and consistency-check output-level type/region/load_region."""
+        section_type = ""
+        region = ""
+        load_region = ""
+        for item in items:
+            if item.section_type:
+                if section_type and section_type != item.section_type:
+                    raise ValueError(
+                        f"Conflicting section types for output '{output}': "
+                        f"'{section_type}' vs '{item.section_type}'"
+                    )
+                section_type = item.section_type
+            if item.region:
+                if region and region != item.region:
+                    raise ValueError(
+                        f"Conflicting memory regions for output '{output}': "
+                        f"'{region}' vs '{item.region}'"
+                    )
+                region = item.region
+            if item.load_region:
+                if load_region and load_region != item.load_region:
+                    raise ValueError(
+                        f"Conflicting load regions for output '{output}': "
+                        f"'{load_region}' vs '{item.load_region}'"
+                    )
+                load_region = item.load_region
+        return section_type, region, load_region
+
+    @classmethod
+    def _render_output_block(
+        cls, output: str, items: list[SectionEntry],
+        output_indent: str, newline: str
+    ) -> str:
+        """Render a complete GNU ld output section block."""
+        section_type, region, load_region = cls._resolve_output_attrs(
+            output, items
+        )
+        body_indent = output_indent + cls.INDENT
+        managed_block = cls._render_managed_block(items, body_indent, newline)
+        header = (
+            f"{output_indent}{output} ({section_type}) :"
+            if section_type
+            else f"{output_indent}{output} :"
+        )
+        footer_parts = [f"{output_indent}}}"]
+        if region:
+            footer_parts.append(f"> {region}")
+        if load_region:
+            footer_parts.append(f"AT> {load_region}")
+        footer = " ".join(footer_parts)
+        return newline.join((
+            header,
+            f"{output_indent}{{",
+            managed_block,
+            footer,
+        ))
+
+    @classmethod
+    def _render_fragment(
+        cls, sections: list[SectionEntry], direction: str, anchor: str
+    ) -> str:
+        """Render a standalone GNU ld INSERT AFTER/BEFORE fragment script."""
+        newline = "\n"
+        grouped = cls._group_sections(sections)
+        output_blocks = [
+            cls._render_output_block(output, items, cls.INDENT, newline)
+            for output, items in grouped.items()
+        ]
+        body = (newline * 2).join(output_blocks)
+        return (
+            "/* Generated by mrX sections. */\n\n"
+            "SECTIONS\n"
+            "{\n"
+            f"{body}\n"
+            "}\n"
+            f"INSERT {direction} {anchor};\n"
+        )
+
     @classmethod
     def _update_linker_script(cls, linker_text: str,
                               sections: list[SectionEntry]) -> str:
-        """Update the managed blocks inside one linker script text.
+        """Update the managed blocks inside one linker script text."""
+        grouped = cls._group_sections(sections)
+        code = cls._mask_non_code(linker_text)
+        blocks = cls._find_sections_blocks(code)
+        if not blocks:
+            raise ValueError(cls.SECTIONS_ERROR)
 
-        Arguments:
-            linker_text: Original linker script text.
-            sections: Validated section entries.
+        # Only legacy scripts need a second scan after removing old markers.
+        if "/* mrX sections " in linker_text:
+            for output in grouped:
+                legacy = cls._find_managed_block(linker_text, output, blocks)
+                if legacy is None:
+                    continue
+                start, end = legacy
+                linker_text = linker_text[:start] + linker_text[end:]
+                code = cls._mask_non_code(linker_text)
+                blocks = cls._find_sections_blocks(code)
+                if not blocks:
+                    raise ValueError(cls.SECTIONS_ERROR)
 
-        Returns:
-            Updated linker script text.
+        # Work in source order against immutable offsets, then assemble once.
+        newline = cls._newline(linker_text)
+        seen: set[str] = set()
+        bodies = []
+        for block in blocks:
+            cursor = block.open_brace + 1
+            parts = []
+            for output, span in cls._find_output_blocks(linker_text, code, block, grouped):
+                if output in seen or span.open_brace < cursor:
+                    raise ValueError(f"Ambiguous output section in linker script: {output}")
+                seen.add(output)
+                parts.append(linker_text[cursor:span.open_brace + 1])
+                parts.append(cls._updated_output_body(
+                    linker_text, span, grouped[output], newline))
+                cursor = span.close_brace
+            parts.append(linker_text[cursor:block.close_brace])
+            bodies.append("".join(parts))
 
-        Raises:
-            ValueError: The linker script structure is not supported.
-        """
-        # Group all input rules by their destination output section first
-        grouped_sections = cls._group_sections(sections)
-        updated_text = linker_text
+        indent = cls._line_indent(linker_text, blocks[0].start)
+        missing = [
+            cls._render_output_block(output, items, indent + cls.INDENT, newline)
+            for output, items in grouped.items() if output not in seen
+        ]
+        if missing:
+            bodies[0] = cls._insert_before_close(
+                bodies[0], (newline * 2).join(missing), indent, newline)
 
-        # Update one output section at a time
-        for output, items in grouped_sections.items():
-            updated_text = cls._upsert_output_block(updated_text, output, items)
-
-        return updated_text
+        parts = []
+        cursor = 0
+        for block, body in zip(blocks, bodies):
+            parts.extend((linker_text[cursor:block.open_brace + 1], body))
+            cursor = block.close_brace
+        parts.append(linker_text[cursor:])
+        return "".join(parts)
 
     @staticmethod
     def _group_sections(
             sections: list[SectionEntry]) -> dict[str, list[SectionEntry]]:
         """Group section entries by output section while preserving order."""
         grouped: dict[str, list[SectionEntry]] = {}
-
-        # Preserve file order inside each output section group
         for item in sections:
             grouped.setdefault(item.output, []).append(item)
         return grouped
 
     @classmethod
-    def _upsert_output_block(cls, linker_text: str, output: str,
-                             items: list[SectionEntry]) -> str:
-        """Insert or replace one managed block for the requested output.
-
-        Arguments:
-            linker_text: Current linker script text.
-            output: Output section name to update.
-            items: Section entries assigned to the output section.
-
-        Returns:
-            Updated linker script text.
-
-        Raises:
-            ValueError: `SECTIONS` was not found or the script is malformed.
-        """
-        sections_span = cls._find_sections_block(linker_text)
-        if sections_span is None:
-            raise ValueError(cls.SECTIONS_ERROR)
-
-        # Remove any previous managed marker block for this output first
-        linker_text = cls._remove_managed_block(linker_text, output)
-        sections_span = cls._find_sections_block(linker_text)
-        if sections_span is None:
-            raise ValueError(cls.SECTIONS_ERROR)
-
-        # Update an existing output section when it already exists
-        output_span = cls._find_output_block(linker_text, sections_span, output)
-        if output_span is not None:
-            return cls._insert_into_output_block(linker_text, output_span,
-                                                 output,
-                                                 items)
-
-        # Create a new output section block inside `SECTIONS`
-        return cls._append_output_block(linker_text, sections_span, output,
-                                        items)
-
-    @classmethod
-    def _insert_into_output_block(cls, linker_text: str, output_span: BlockSpan,
-                                  output: str,
-                                  items: list[SectionEntry]) -> str:
-        """Insert the managed block into an existing output section."""
-        # Reuse the output section indentation so generated text follows style
+    def _updated_output_body(cls, linker_text: str, output_span: BlockSpan,
+                             items: list[SectionEntry], newline: str) -> str:
+        """Render just the body, preserving the existing header and footer."""
         section_indent = cls._line_indent(linker_text, output_span.start)
-        body_indent = section_indent + cls.INDENT
-        managed_block = cls._render_managed_block(output, items, body_indent)
         body_start = output_span.open_brace + 1
         body_end = output_span.close_brace
         body = linker_text[body_start:body_end]
+        managed_entries = cls._find_generated_entries(body)
+        if managed_entries:
+            parts = []
+            cursor = 0
+            for start, end in managed_entries:
+                parts.append(body[cursor:start])
+                cursor = end
+            parts.append(body[cursor:])
+            body = "".join(parts)
 
-        # Remove previously generated tagged entries before rewriting them
-        body = cls._remove_generated_entries(body, items, body_indent)
+        # An identical hand-written rule already satisfies a plain declaration.
+        manual_rules = {line.strip() for line in cls._mask_non_code(body).splitlines()}
+        items = [
+            item for item in items
+            if item.has_extra_directives() or cls._build_rule(item) not in manual_rules
+        ]
+        new_body = body
+        if items:
+            managed_block = cls._render_managed_block(
+                items, section_indent + cls.INDENT, newline
+            )
+            if managed_entries:
+                at = managed_entries[0][0]
+                new_body = body[:at] + managed_block + newline + body[at:]
+            else:
+                new_body = cls._insert_before_close(body, managed_block,
+                                                    section_indent, newline)
 
-        # Keep user content untouched and append the managed block at the end
-        new_body = cls._append_managed_block(body, managed_block)
-
-        return linker_text[:body_start] + new_body + linker_text[body_end:]
-
-    @classmethod
-    def _append_output_block(cls, linker_text: str, sections_span: BlockSpan,
-                             output: str, items: list[SectionEntry]) -> str:
-        """Append a new output section before the closing `SECTIONS` brace."""
-        # Indent the generated output section relative to the `SECTIONS` block
-        sections_indent = cls._line_indent(linker_text, sections_span.start)
-        output_indent = sections_indent + cls.INDENT
-        body_indent = output_indent + cls.INDENT
-        managed_block = cls._render_managed_block(output, items, body_indent)
-        insert_at = cls._line_start(linker_text, sections_span.close_brace)
-        prefix = linker_text[:insert_at]
-        suffix = linker_text[insert_at:]
-
-        # Build one complete output section block with the managed content only
-        block = "\n".join((
-            f"{output_indent}{output} :",
-            f"{output_indent}{{",
-            managed_block,
-            f"{output_indent}}}",
-        ))
-
-        # Add one separating blank line unless this is the first `SECTIONS` item
-        insertion = cls._build_output_insertion(prefix, block)
-
-        return prefix + insertion + suffix
+        return new_body
 
     @classmethod
-    def _append_managed_block(cls, body: str, managed_block: str) -> str:
-        """Append one managed block to an existing output section body."""
-        nl = "\n"
-        trailing = cls._trailing_whitespace(body)
-        trailing_suffix = trailing if trailing else nl
-        trimmed_body = body[:len(body) - len(trailing)] if trailing else body
-        trimmed_body = trimmed_body.rstrip()
-
-        # Start on a fresh line when the output section body was empty
-        if not trimmed_body:
-            return f"{nl}{managed_block}{trailing_suffix}"
-
-        # Keep one blank line between user content and generated content
-        return f"{trimmed_body}{nl}{nl}{managed_block}{trailing_suffix}"
+    def _insert_before_close(cls, body: str, block: str,
+                             indent: str, newline: str) -> str:
+        """Insert complete lines without moving a closing brace's existing indent."""
+        line_start = cls._line_start(body, len(body))
+        if line_start and not body[line_start:].strip():
+            prefix, suffix = body[:line_start], body[line_start:]
+            separator = newline if prefix.strip() else ""
+        else:
+            prefix, suffix, separator = body, indent, newline
+        return f"{prefix}{separator}{block}{newline}{suffix}"
 
     @staticmethod
-    def _build_output_insertion(prefix: str, block: str) -> str:
-        """Build the text inserted before the closing `SECTIONS` brace."""
-        nl = "\n"
-        if prefix.rstrip().endswith("{"):
-            return f"{nl}{block}{nl}"
-        return f"{nl}{nl}{block}{nl}"
-
-    @staticmethod
-    def _trailing_whitespace(text: str) -> str:
-        """Return the trailing whitespace suffix of one text block."""
-        index = len(text)
-
-        # Walk backwards until the first non-whitespace character is found
-        while index > 0 and text[index - 1] in (" ", "\t", "\r", "\n"):
-            index -= 1
-        return text[index:]
+    def _newline(text: str) -> str:
+        match = re.search(r"\r?\n", text)
+        return match.group() if match is not None else "\n"
 
     @classmethod
-    def _render_managed_block(cls, output: str, items: list[SectionEntry],
-                              indent: str) -> str:
+    def _render_managed_block(cls, items: list[SectionEntry],
+                              indent: str, newline: str) -> str:
         """Render one managed block for one output section."""
-        del output
-        blocks: list[str] = []
-
-        # Emit one tagged comment plus one rule per entry
+        lines: list[str] = []
         for item in items:
-            blocks.append("\n".join((
-                f"{indent}{cls._build_tag_comment(item)}",
-                f"{indent}{cls._build_rule(item)}",
-            )))
-
-        # Keep generated entries compact and contiguous
-        return "\n".join(blocks)
+            lines.append(f"{indent}{cls._build_tag_comment(item)}")
+            if item.align is not None:
+                lines.append(f"{indent}. = ALIGN({item.align});")
+            if item.start_symbol:
+                lines.append(f"{indent}PROVIDE({item.start_symbol} = .);")
+            lines.append(f"{indent}{cls._build_rule(item)}")
+            if item.end_symbol:
+                lines.append(f"{indent}PROVIDE({item.end_symbol} = .);")
+        return newline.join(lines)
 
     @classmethod
-    def _remove_generated_entries(cls, body: str, items: list[SectionEntry],
-                                  indent: str) -> str:
-        """Remove previously generated entries from one output body."""
-        lines = body.splitlines()
-        filtered: list[str] = []
-        legacy_lines = cls._build_legacy_lines(items, indent)
-        trailing = cls._trailing_whitespace(body)
-        index = 0
-
-        # Drop tagged entries and compatible legacy lines for the current items
-        while index < len(lines):
-            line = lines[index]
-
-            if cls._is_tagged_comment(line, indent):
-                index += 1
-
-                # Consume blank spacer lines that may belong to older output.
-                while index < len(lines) and lines[index].strip() == "":
-                    index += 1
-
-                # Consume the generated rule line when it exists.
-                if index < len(lines) and cls._is_generated_rule(lines[index],
-                                                                 indent):
-                    index += 1
-
-                # Consume one trailing blank after the generated entry.
-                while index < len(lines) and lines[index].strip() == "":
-                    index += 1
+    def _find_generated_entries(cls, body: str) -> list[tuple[int, int]]:
+        """Return spans of standalone ownership comments and their generated rules."""
+        entries: list[tuple[int, int]] = []
+        for comment in cls.NON_CODE.finditer(body):
+            tag = comment.group()
+            if not tag.startswith(f"/* {cls.TAG_PREFIX.rstrip()}") or "\n" in tag:
                 continue
-            if line in legacy_lines:
-                index += 1
+            start = cls._line_start(body, comment.start())
+            cursor = cls._line_end(body, comment.end())
+            if body[start:comment.start()].strip() or body[comment.end():cursor].strip():
                 continue
 
-            filtered.append(line)
-            index += 1
+            # Optional ALIGN line
+            line_text, next_cursor = cls._next_nonempty_line(body, cursor)
+            if line_text is None:
+                continue
+            if _ALIGN_LINE_RE.fullmatch(line_text):
+                cursor = next_cursor
+                line_text, next_cursor = cls._next_nonempty_line(body, cursor)
+                if line_text is None:
+                    continue
 
-        # Trim trailing blank lines left after removing generated content
-        while filtered and filtered[-1].strip() == "":
-            filtered.pop()
+            # Optional start_symbol PROVIDE line
+            if _PROVIDE_LINE_RE.fullmatch(line_text):
+                cursor = next_cursor
+                line_text, next_cursor = cls._next_nonempty_line(body, cursor)
+                if line_text is None:
+                    continue
 
-        if not filtered:
-            return ""
+            # Required section collection rule line
+            if not _RULE_LINE_RE.fullmatch(line_text):
+                continue
+            entry_end = next_cursor
 
-        # Keep the original suffix so the closing brace indent stays intact
-        return "\n".join(filtered) + trailing
+            # Optional end_symbol PROVIDE line
+            trailing_text, trailing_end = cls._next_nonempty_line(body, entry_end)
+            if trailing_text is not None and _PROVIDE_LINE_RE.fullmatch(trailing_text):
+                entry_end = trailing_end
+
+            entries.append((start, entry_end))
+        return entries
+
+    @classmethod
+    def _next_nonempty_line(
+        cls, body: str, cursor: int
+    ) -> tuple[str | None, int]:
+        """Skip blank lines and return (stripped_line, end_offset)."""
+        while cursor < len(body):
+            line_end = cls._line_end(body, cursor)
+            stripped = body[cursor:line_end].strip()
+            if stripped:
+                return stripped, line_end
+            cursor = line_end
+        return None, cursor
 
     @classmethod
     def _build_tag_comment(cls, item: SectionEntry) -> str:
@@ -483,213 +846,141 @@ class SectionsCommand(Command):
             return f"/* {cls.TAG_PREFIX}{item.comment} */"
         return f"/* {cls.TAG_PREFIX}{item.name} */"
 
-    @classmethod
-    def _build_legacy_lines(cls, items: list[SectionEntry],
-                            indent: str) -> set[str]:
-        """Build untagged lines compatible with older generated output."""
-        lines: set[str] = set()
-
-        # Keep compatibility with the old `/* comment */` plus rule format
-        for item in items:
-            if item.comment:
-                lines.add(f"{indent}/* {item.comment} */")
-            lines.add(f"{indent}{cls._build_rule(item)}")
-
-        return lines
-
-    @classmethod
-    def _is_tagged_comment(cls, line: str, indent: str) -> bool:
-        """Check whether one line is an owned `@mrX:` comment line."""
-        stripped = cls._strip_indent(line, indent)
-        return stripped.startswith("/* @mrX:") and stripped.endswith("*/")
-
-    @classmethod
-    def _is_generated_rule(cls, line: str, indent: str) -> bool:
-        """Check whether one line looks like a generated linker rule line."""
-        stripped = cls._strip_indent(line, indent)
-        return stripped.startswith(("KEEP(", "*("))
-
-    @staticmethod
-    def _strip_indent(line: str, indent: str) -> str:
-        """Strip one expected indentation prefix from a linker script line."""
-        if line.startswith(indent):
-            return line[len(indent):]
-        return line.lstrip()
-
     @staticmethod
     def _build_rule(item: SectionEntry) -> str:
         """Build one linker collection rule from one section entry."""
-        # Wrap the input section pattern with `SORT(...)` when requested
         if item.sort:
             rule = f"*(SORT({item.input}))"
         else:
             rule = f"*({item.input})"
 
-        # Wrap the final rule with `KEEP(...)` when requested
         if item.keep:
             rule = f"KEEP({rule})"
         return rule
 
     @classmethod
-    def _remove_managed_block(cls, linker_text: str, output: str) -> str:
-        """Remove the managed block for one output section if it exists."""
-        span = cls._find_managed_block(linker_text, output)
-        if span is None:
-            return linker_text
-        return linker_text[:span[0]] + linker_text[span[1]:]
-
-    @classmethod
     def _find_managed_block(cls, linker_text: str,
-                            output: str) -> tuple[int, int] | None:
-        """Find the full line span of one managed block."""
+                            output: str, blocks: list[BlockSpan]) -> tuple[int, int] | None:
+        """Find an older marker pair on standalone comment lines in SECTIONS."""
         begin_marker = f"/* mrX sections begin: {output} */"
         end_marker = f"/* mrX sections end: {output} */"
-
-        # Locate the begin marker first to avoid deleting unrelated content
-        begin = linker_text.find(begin_marker)
-        if begin < 0:
-            return None
-
-        # Match the end marker from the located begin marker forward only
-        end = linker_text.find(end_marker, begin)
-        if end < 0:
-            raise ValueError(f"Missing managed block end marker: {output}")
-
-        # Expand to whole lines so surrounding formatting stays predictable
-        block_start = cls._line_start(linker_text, begin)
-        block_end = cls._line_end(linker_text, end)
-
-        # Remove one extra trailing blank line when it belongs to this block
-        if block_end < len(linker_text) and linker_text.startswith("\n",
-                                                                   block_end):
-            next_line_end = cls._line_end(linker_text, block_end)
-            if linker_text[block_end:next_line_end].strip() == "":
-                block_end = next_line_end
-
-        return block_start, block_end
-
-    @classmethod
-    def _find_sections_block(cls, linker_text: str) -> BlockSpan | None:
-        """Find the top-level `SECTIONS { ... }` block."""
-        # Search the top-level `SECTIONS` keyword first
-        word_boundary = r"\b"
-        match = re.search(f"{word_boundary}{cls.SECTIONS_NAME}{word_boundary}",
-                          linker_text)
-        if match is None:
-            return None
-
-        # Find the owning brace pair of the `SECTIONS` body
-        open_brace = linker_text.find("{", match.end())
-        if open_brace < 0:
-            return None
-        close_brace = cls._find_matching_brace(linker_text, open_brace)
-        if close_brace is None:
-            return None
-        return BlockSpan(start=match.start(), open_brace=open_brace,
-                         close_brace=close_brace)
-
-    @classmethod
-    def _find_output_block(cls, linker_text: str, sections_span: BlockSpan,
-                           output: str) -> BlockSpan | None:
-        """Find one output section block inside `SECTIONS`."""
-        search_start = sections_span.open_brace + 1
-        search_end = sections_span.close_brace
-        pat_prefix = r"(?m)^[ \t]*"
-        pat_suffix = r"(?=[ \t:(])"
-        pattern = re.compile(f"{pat_prefix}{re.escape(output)}{pat_suffix}")
-
-        # Scan every matching output section header candidate in order
-        for match in pattern.finditer(linker_text, search_start, search_end):
-            open_brace = cls._find_output_open_brace(linker_text, match.start(),
-                                                     search_end)
-            if open_brace is None:
+        markers = []
+        for match in cls.NON_CODE.finditer(linker_text):
+            if match.group() not in (begin_marker, end_marker):
                 continue
-            close_brace = cls._find_matching_brace(linker_text, open_brace)
-            if close_brace is None or close_brace > search_end:
+            start = cls._line_start(linker_text, match.start())
+            end = cls._line_end(linker_text, match.end())
+            if linker_text[start:match.start()].strip() or linker_text[match.end():end].strip():
                 continue
-            return BlockSpan(start=match.start(), open_brace=open_brace,
-                             close_brace=close_brace)
-        return None
-
-    @staticmethod
-    def _find_output_open_brace(linker_text: str, start: int,
-                                search_end: int) -> int | None:
-        """Find the opening brace for one output section header."""
-        colon_seen = False
-        index = start
-
-        # Walk the section header until `:` then the matching `{` appears
-        while index < search_end:
-            char = linker_text[index]
-            if char == ":":
-                colon_seen = True
-            elif char == "{":
-                return index if colon_seen else None
-            elif char == ";":
-                return None
-            index += 1
-
-        return None
-
-    @staticmethod
-    def _find_matching_brace(text: str, open_brace: int) -> int | None:
-        """Find the matching closing brace for one opening brace."""
+            for block in blocks:
+                if block.open_brace < start < end <= block.close_brace:
+                    markers.append((match.group(), start, end, block))
+                    break
+        if not markers:
+            return None
+        if ([marker[0] for marker in markers] != [begin_marker, end_marker]
+                or markers[0][3] != markers[1][3]):
+            raise ValueError(f"Unpaired managed block markers: {output}")
+        start, end = markers[0][1], markers[1][2]
         depth = 0
-        index = open_brace
-        in_block_comment = False
-        in_line_comment = False
-        in_string = False
+        for token in re.findall(r"[{}]", cls._mask_non_code(linker_text[start:end])):
+            depth += 1 if token == "{" else -1
+            if depth < 0:
+                break
+        if depth:
+            raise ValueError(f"Managed block crosses section boundaries: {output}")
+        return start, end
 
-        # Skip braces inside comments and strings while tracking nesting depth
-        while index < len(text):
-            char = text[index]
-            next_char = text[index + 1] if index + 1 < len(text) else ""
+    @classmethod
+    def _mask_non_code(cls, text: str) -> str:
+        """Hide comments and string contents without shifting byte-independent offsets."""
+        def mask(match: re.Match[str]) -> str:
+            token = match.group()
+            if token.startswith('"') and len(token) > 1 and token.endswith('"'):
+                return '"' + re.sub(r"[^\r\n]", "~", token[1:-1]) + '"'
+            return re.sub(r"[^\r\n]", " ", token)
 
-            if in_block_comment:
-                if char == "*" and next_char == "/":
-                    in_block_comment = False
-                    index += 2
-                    continue
-                index += 1
-                continue
+        return cls.NON_CODE.sub(mask, text)
 
-            if in_line_comment:
-                if char == "\n":
-                    in_line_comment = False
-                index += 1
-                continue
-
-            if in_string:
-                if char == "\\":
-                    index += 2
-                    continue
-                if char == '"':
-                    in_string = False
-                index += 1
-                continue
-
-            if char == "/" and next_char == "*":
-                in_block_comment = True
-                index += 2
-                continue
-            if char == "/" and next_char == "/":
-                in_line_comment = True
-                index += 2
-                continue
-            if char == '"':
-                in_string = True
-                index += 1
-                continue
-            if char == "{":
-                depth += 1
-            elif char == "}":
+    @classmethod
+    def _find_sections_blocks(cls, code: str) -> list[BlockSpan]:
+        """Find top-level `SECTIONS { ... }` blocks in masked code."""
+        blocks = []
+        depth = 0
+        header = None
+        for match in re.finditer(r"\bSECTIONS\s*\{|[{}]", code):
+            token = match.group()
+            if token == "}":
                 depth -= 1
-                if depth == 0:
-                    return index
+                if depth < 0:
+                    raise ValueError("Unmatched closing brace in linker script")
+                if depth == 0 and header is not None:
+                    blocks.append(BlockSpan(header.start(), header.end() - 1,
+                                            match.start()))
+                    header = None
+            else:
+                if depth == 0 and token.startswith("SECTIONS"):
+                    header = match
+                depth += 1
+        if depth:
+            raise ValueError("Unclosed brace in linker script")
+        return blocks
 
-            index += 1
+    @classmethod
+    def _find_output_blocks(
+        cls, text: str, code: str, sections_span: BlockSpan,
+        grouped: dict[str, list[SectionEntry]],
+    ) -> Iterator[tuple[str, BlockSpan]]:
+        """Match headers at the immediate level of a SECTIONS body."""
+        start, end = sections_span.open_brace + 1, sections_span.close_brace
+        tokens = re.compile(
+            r'(?P<name>(?<![^\s{};])(?:[^\s{}():;="]+|"~*")(?=[\s:(]))|[{}()]'
+        )
+        depth = 0
+        for token in tokens.finditer(code, start, end):
+            if token.group("name"):
+                if depth:
+                    continue
+                name = text[token.start():token.end()].strip('"')
+                if name in grouped:
+                    open_brace = cls._find_output_open_brace(code, token.end(), end)
+                    if open_brace is not None:
+                        yield name, BlockSpan(token.start(), open_brace,
+                                              cls._find_matching_brace(code, open_brace))
+            elif token.group() in ("{", "("):
+                depth += 1
+            else:
+                depth -= 1
 
+    @staticmethod
+    def _find_output_open_brace(code: str, start: int, end: int) -> int | None:
+        """Find the header's colon and opening brace, ignoring expression parentheses."""
+        delimiters = re.compile(r"[():;{}]")
+        parentheses = 0
+        colon_seen = False
+        for match in delimiters.finditer(code, start, end):
+            token = match.group()
+            if token == "(":
+                parentheses += 1
+            elif token == ")":
+                parentheses -= 1
+            elif not parentheses:
+                if token == "{":
+                    return match.start() if colon_seen else None
+                if token in (";", "}"):
+                    break
+                colon_seen = True
         return None
+
+    @staticmethod
+    def _find_matching_brace(code: str, open_brace: int) -> int:
+        """Find the matching closing brace in masked code."""
+        depth = 1
+        for match in re.compile(r"[{}]").finditer(code, open_brace + 1):
+            depth += 1 if match.group() == "{" else -1
+            if depth == 0:
+                return match.start()
+        raise ValueError("Unclosed brace in linker script")
 
     @staticmethod
     def _line_indent(text: str, index: int) -> str:
@@ -700,8 +991,6 @@ class SectionsCommand(Command):
             line_end = len(text)
 
         indent = []
-
-        # Collect only leading spaces and tabs from the current line
         for char in text[line_start:line_end]:
             if char not in (" ", "\t"):
                 break

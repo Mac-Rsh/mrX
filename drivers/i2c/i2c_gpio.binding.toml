@@ -1,0 +1,26 @@
+compatible = ["i2c_gpio", "i2c,gpio"]
+description = "Bit-banged GPIO I2C master controller"
+bus = "i2c"
+
+[properties.scl]
+type = "tuple"
+required = true
+elements = [
+    { type = "ref", target-bus = "gpio" },
+    { type = "int", min = 0 },
+]
+description = "SCL GPIO pin specifier <&gpio pin>"
+
+[properties.sda]
+type = "tuple"
+required = true
+elements = [
+    { type = "ref", target-bus = "gpio" },
+    { type = "int", min = 0 },
+]
+description = "SDA GPIO pin specifier <&gpio pin>"
+
+[properties.stretch-timeout-us]
+type = "int"
+min = 1
+description = "Clock-stretching timeout in microseconds"

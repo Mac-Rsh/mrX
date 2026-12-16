@@ -1,0 +1,10 @@
+compatible = "xlnx,zynq7000-gpio"
+description = "Xilinx Zynq-7000 PS GPIO bank controller"
+include = ["mrx,gpio-controller"]
+
+[properties."xlnx,bank"]
+type = "int"
+required = true
+min = 0
+max = 3
+description = "Zynq PS GPIO bank index (0..3)"

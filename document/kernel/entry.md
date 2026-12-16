@@ -31,7 +31,7 @@ int main(void) {
     /* 若启用 MR_USE_ENTRY，此处 mr_kernel_init() 已完成 */
     mr_user_init(); /* 执行所有 MR_INIT_EXPORT 项（内部会自动幂等补做 mr_kernel_init） */
 
-    for (;;) {
+    while (1) {
         /* 主循环 */
     }
     return 0;

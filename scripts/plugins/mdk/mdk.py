@@ -14,10 +14,12 @@ or renames the project file set.
 
 from argparse import ArgumentParser, Namespace
 from dataclasses import dataclass, field
+from fnmatch import fnmatchcase
 from pathlib import Path
 from tempfile import NamedTemporaryFile
-from xml.etree.ElementTree import Element, ElementTree, ParseError
-from xml.etree.ElementTree import SubElement, indent, parse
+from xml.etree.ElementTree import (
+    Element, ElementTree, ParseError, SubElement, TreeBuilder, XMLParser, indent, parse,
+)
 import os
 
 from framework.command import Command, CommandResult, CommandSpec
@@ -59,9 +61,8 @@ class MDKFileRecord:
     """One existing file entry inside the selected target."""
 
     group_name: str
-    file_name: str
-    file_type: int
     file_path: str
+    resolved_path: Path
     path_key: str
     files_element: Element
     file_element: Element
@@ -115,8 +116,7 @@ class MDKCommand(Command):
         attach_path_completion(parser.add_argument(
             "-p",
             "--project",
-            required=True,
-            help="Target MDK '.uvprojx' or '.uvproj' file path",
+            help="MDK project path (default: the only .uvprojx/.uvproj in the current directory)",
         ), FILE_COMPLETION)
         attach_path_completion(parser.add_argument(
             "-s",
@@ -145,15 +145,31 @@ class MDKCommand(Command):
             action="store_true",
             help="Keep empty groups after del or sync removes files",
         )
+        parser.add_argument(
+            "-x",
+            "--exclude",
+            action="append",
+            default=[],
+            metavar="PATTERN",
+            help=("Sync only: skip a filename or a source-relative path such as "
+                  "'vendor/*'. Repeat for multiple patterns. Existing entries are kept."),
+        )
+        parser.add_argument(
+            "--dry-run",
+            action="store_true",
+            help="Sync only: show changes without writing the project",
+        )
 
     def execute(self, context: CommandContext,
                 arguments: Namespace) -> CommandResult:
         """Execute the MDK project update workflow."""
-        paths = self._parse_paths(context, arguments)
-        if isinstance(paths, str):
-            return CommandResult.failure(paths)
-
+        if arguments.action != "sync" and (arguments.exclude or arguments.dry_run):
+            return CommandResult.failure("`--exclude` and `--dry-run` require `sync` mode")
         try:
+            paths = self._parse_paths(context, arguments)
+            if isinstance(paths, str):
+                return CommandResult.failure(paths)
+
             if arguments.action == "rename":
                 renamed_project = self._rename_project(paths.project,
                                                        arguments.name,
@@ -161,15 +177,16 @@ class MDKCommand(Command):
                 context.console.write(f"Build: {renamed_project}")
                 return CommandResult.success()
 
-            updated_project = self._update_project(paths, arguments, context)
-            context.console.write(f"Build: {updated_project}")
+            self._update_project(paths, arguments, context)
+            if not arguments.dry_run:
+                context.console.write(f"Build: {paths.project}")
             return CommandResult.success()
-        except ValueError as exc:
+        except (OSError, ValueError) as exc:
             return CommandResult.failure(str(exc))
 
     @classmethod
     def _update_project(cls, paths: MDKPaths, arguments: Namespace,
-                        context: CommandContext) -> Path:
+                        context: CommandContext) -> None:
         """Apply add, del, or sync mode updates to one MDK project file."""
         if paths.source is None or paths.source_text is None:
             raise ValueError(
@@ -180,65 +197,103 @@ class MDKCommand(Command):
         target = cls._select_target(tree.getroot(), arguments.target)
         existing_files = cls._collect_existing_files(target,
                                                      paths.project.parent)
-        project_updated = False
+        entries: list[MDKAddEntry] = []
+        removals: list[MDKFileRecord] = []
+        sync = arguments.action == "sync"
+        if arguments.dry_run:
+            context.console.write(f"Preview: {paths.project} (target `{target.name}`)")
+            if not arguments.group and paths.source.is_dir() and any(
+                    path.is_file() and not cls._has_hidden_name(path.name)
+                    for path in paths.source.iterdir()):
+                context.console.warning(
+                    "Skip: source directory's top-level files; use --group to include them")
 
-        # Apply the requested in-memory update before writing the project
         if arguments.action in {"add", "sync"}:
             entries = cls._collect_requested_add_entries(
                 paths,
                 arguments.group,
                 paths.project.parent,
-                allow_empty=(arguments.action == "sync"),
+                allow_empty=sync,
             )
-            entries, skipped_messages = cls._filter_add_entries(entries,
-                                                                existing_files)
-            for message in skipped_messages:
-                context.console.warning(f"Skip: {message}")
+            if arguments.exclude:
+                included = []
+                for entry in entries:
+                    if cls._is_excluded(entry.source, paths.source, arguments.exclude):
+                        context.console.write(f"Exclude: {entry.file_path}")
+                    else:
+                        included.append(entry)
+                entries = included
+            entries, skipped_messages = cls._filter_add_entries(entries, existing_files)
 
-            if arguments.action == "sync":
-                missing_files = cls._collect_sync_remove_files(
-                    paths, existing_files, paths.project.parent)
-                for record in missing_files:
-                    context.console.write(
-                        "Remove: missing source file in group "
-                        f"`{record.group_name}`: {record.file_path}"
-                    )
-                if missing_files:
-                    cls._remove_files(target, missing_files,
-                                      arguments.keep_empty_groups)
-                    project_updated = True
-
-            if entries:
-                cls._add_entries(target, entries)
-                project_updated = True
+            if sync:
+                for record in cls._collect_source_scope_files(paths, existing_files):
+                    file_path = record.resolved_path
+                    if file_path.is_file():
+                        continue
+                    if cls._is_excluded(file_path, paths.source, arguments.exclude):
+                        context.console.write(f"Exclude: {record.file_path} (keep existing entry)")
+                    else:
+                        removals.append(record)
         else:
-            matched_files, skipped_messages = (
-                cls._collect_requested_remove_files(
-                    paths,
-                    arguments.group,
-                    existing_files,
-                    paths.project.parent,
-                )
-            )
-            for message in skipped_messages:
-                context.console.warning(f"Skip: {message}")
-            if matched_files:
-                cls._remove_files(target, matched_files,
-                                  arguments.keep_empty_groups)
-                project_updated = True
+            removals, skipped_messages = cls._collect_requested_remove_files(
+                paths, arguments.group, existing_files, paths.project.parent)
+        for message in skipped_messages:
+            context.console.warning(f"Skip: {message}")
 
-        # Write the updated project only after all checks succeed
-        if project_updated:
+        if sync:
+            for record in removals:
+                context.console.write(
+                    "Remove: missing source file in group "
+                    f"`{record.group_name}`: {record.file_path}")
+            for entry in entries:
+                context.console.write(f"Add: `{entry.group_name}`: {entry.file_path}")
+        if arguments.dry_run:
+            context.console.write(f"Preview: {len(entries)} to add, {len(removals)} to remove")
+            return
+
+        if removals:
+            cls._remove_files(target, removals, arguments.keep_empty_groups)
+        if entries:
+            cls._add_entries(target, entries)
+        if removals or entries:
             cls._write_project(tree, paths.project)
-        return paths.project
+
+    @staticmethod
+    def _is_excluded(file_path: Path, source: Path, patterns: list[str]) -> bool:
+        """Match bare names anywhere, or paths relative to the sync directory."""
+        if not patterns:
+            return False
+        root = source.parent if source == file_path else source
+        relative = os.path.relpath(file_path, root)
+        relative = os.path.normcase(relative).replace(os.sep, "/")
+        name = relative.rsplit("/", 1)[-1]
+        for raw_pattern in patterns:
+            pattern = os.path.normcase(raw_pattern).replace("\\", "/")
+            if pattern.endswith("/"):
+                pattern += "*"
+            candidate = relative if "/" in pattern else name
+            if fnmatchcase(candidate, pattern.removeprefix("./")):
+                return True
+        return False
 
     @staticmethod
     def _parse_paths(context: CommandContext,
                      arguments: Namespace) -> MDKPaths | str:
         """Parse and validate command input paths."""
-        project_path = context.resolve_path(arguments.project)
+        if arguments.project is None:
+            projects = sorted(path for path in context.cwd.iterdir()
+                              if path.suffix.lower() in MDKCommand.PROJECT_OPTION_SUFFIXES
+                              and path.is_file())
+            if not projects:
+                return "No MDK project in the current directory; specify --project"
+            if len(projects) > 1:
+                names = ", ".join(path.name for path in projects)
+                return f"Multiple MDK projects found; specify --project: {names}"
+            project_path = projects[0].resolve()
+        else:
+            project_path = context.resolve_path(arguments.project)
 
-        if not project_path.exists():
+        if not project_path.is_file():
             return f"MDK project file not found: {arguments.project}"
         suffix = project_path.suffix.lower()
         if suffix not in {".uvprojx", ".uvproj"}:
@@ -306,26 +361,24 @@ class MDKCommand(Command):
         cls._check_target_rename_conflict(project_tree.getroot(),
                                           old_target_name, new_name)
         cls._update_project_target(project_tree, old_target_name, new_name)
-        staged_updates = [
-            (cls._stage_xml_tree(project_tree, rename_entries[0].destination),
-             rename_entries[0].destination)
-        ]
+        updates = [(project_tree, rename_entries[0].destination)]
         option_suffix = cls.PROJECT_OPTION_SUFFIXES.get(
             project_path.suffix.lower())
+        if option_suffix is not None:
+            option_path = project_path.with_suffix(option_suffix)
+            if option_path.exists():
+                option_tree = cls._load_option_file(option_path)
+                cls._update_option_target(option_tree, old_target_name, new_name)
+                destination = rename_entries[0].destination.with_suffix(option_suffix)
+                updates.append((option_tree, destination))
 
-        if option_suffix is None:
-            return staged_updates
-        option_path = project_path.with_suffix(option_suffix)
-        if not option_path.exists():
-            return staged_updates
-
-        option_tree = cls._load_option_file(option_path)
-        cls._update_option_target(option_tree, old_target_name, new_name)
-        staged_updates.append(
-            (cls._stage_xml_tree(option_tree,
-                                 rename_entries[0].destination.with_suffix(
-                                     option_suffix)),
-             rename_entries[0].destination.with_suffix(option_suffix)))
+        staged_updates = []
+        try:
+            for tree, destination in updates:
+                staged_updates.append((cls._stage_xml_tree(tree, destination), destination))
+        except ValueError:
+            cls._cleanup_staged_updates(staged_updates)
+            raise
         return staged_updates
 
     @classmethod
@@ -387,24 +440,23 @@ class MDKCommand(Command):
         try:
             cls._write_xml_file(tree, staged_path)
         except ValueError:
-            try:
-                staged_path.unlink()
-            except OSError:
-                pass
+            cls._remove_temp_file(staged_path)
             raise
         return staged_path
 
     @staticmethod
-    def _cleanup_staged_updates(
-            staged_updates: list[tuple[Path, Path]]) -> None:
+    def _remove_temp_file(path: Path) -> None:
+        """Best-effort cleanup without hiding the original error."""
+        try:
+            path.unlink(missing_ok=True)
+        except OSError:
+            pass
+
+    @classmethod
+    def _cleanup_staged_updates(cls, staged_updates: list[tuple[Path, Path]]) -> None:
         """Remove any temporary XML files that are still present."""
         for staged_path, _ in staged_updates:
-            if not staged_path.exists():
-                continue
-            try:
-                staged_path.unlink()
-            except OSError:
-                continue
+            cls._remove_temp_file(staged_path)
 
     @classmethod
     def _install_staged_updates(cls,
@@ -416,25 +468,30 @@ class MDKCommand(Command):
         try:
             for staged_path, destination_path in staged_updates:
                 backup_path = cls._create_temp_path(destination_path, ".bak")
-                os.replace(destination_path, backup_path)
+                try:
+                    os.replace(destination_path, backup_path)
+                except OSError:
+                    cls._remove_temp_file(backup_path)
+                    raise
                 backups.append((backup_path, destination_path))
                 os.replace(staged_path, destination_path)
         except (OSError, ValueError) as exc:
+            rollback_errors = []
             for backup_path, destination_path in reversed(backups):
                 try:
                     os.replace(backup_path, destination_path)
-                except OSError:
-                    continue
-            raise ValueError(
-                f"Failed to update renamed MDK project files: {exc}") from exc
+                except OSError as rollback_exc:
+                    rollback_errors.append(
+                        f"{backup_path} -> {destination_path} ({rollback_exc})")
+            message = f"Failed to update renamed MDK project files: {exc}"
+            if rollback_errors:
+                message += "\nCould not restore XML backups: " + "; ".join(rollback_errors)
+            raise ValueError(message) from exc
         finally:
             cls._cleanup_staged_updates(staged_updates)
 
         for backup_path, _ in backups:
-            try:
-                backup_path.unlink()
-            except OSError:
-                continue
+            cls._remove_temp_file(backup_path)
 
     @classmethod
     def _normalize_project_name(cls, project_path: Path,
@@ -508,15 +565,15 @@ class MDKCommand(Command):
         rename_entries: list[MDKRenameEntry] = []
         project_name = project_path.stem
 
-        for marker in cls.PROJECT_USER_FILE_MARKERS:
-            pattern = f"{project_name}{marker}*"
-            for source_path in sorted(project_path.parent.glob(pattern)):
+        prefixes = tuple(os.path.normcase(project_name + marker)
+                         for marker in cls.PROJECT_USER_FILE_MARKERS)
+        for source_path in sorted(project_path.parent.iterdir()):
+            if source_path.is_file() and os.path.normcase(source_path.name).startswith(prefixes):
                 suffix_text = source_path.name[len(project_name):]
                 rename_entries.append(
                     MDKRenameEntry(
                         source=source_path,
-                        destination=source_path.with_name(
-                            f"{new_name}{suffix_text}"),
+                        destination=source_path.with_name(f"{new_name}{suffix_text}"),
                     ))
         return rename_entries
 
@@ -556,8 +613,13 @@ class MDKCommand(Command):
             for entry in rename_entries:
                 cls._rename_path(entry.source, entry.destination)
                 applied_entries.append(entry)
-        except OSError as exc:
-            cls._rollback_rename_entries(applied_entries)
+        except (OSError, ValueError) as exc:
+            try:
+                cls._rollback_rename_entries(applied_entries)
+            except ValueError as rollback_exc:
+                raise ValueError(
+                    f"Failed to rename MDK project files: {exc}\n"
+                    f"Rollback failed: {rollback_exc}") from exc
             raise ValueError(
                 f"Failed to rename MDK project files: {exc}") from exc
 
@@ -572,7 +634,7 @@ class MDKCommand(Command):
                 continue
             try:
                 cls._rename_path(entry.destination, entry.source)
-            except OSError as exc:
+            except (OSError, ValueError) as exc:
                 rollback_errors.append(
                     f"{entry.destination} -> {entry.source} ({exc})")
 
@@ -586,9 +648,21 @@ class MDKCommand(Command):
             if source_path.name == destination_path.name:
                 return
             temporary_path = cls._create_temp_path(source_path, ".rename")
-            temporary_path.unlink()
-            os.replace(source_path, temporary_path)
-            os.replace(temporary_path, destination_path)
+            try:
+                os.replace(source_path, temporary_path)
+            except OSError:
+                cls._remove_temp_file(temporary_path)
+                raise
+            try:
+                os.replace(temporary_path, destination_path)
+            except OSError as exc:
+                try:
+                    os.replace(temporary_path, source_path)
+                except OSError as rollback_exc:
+                    raise ValueError(
+                        f"{exc}\nCould not restore {temporary_path} to "
+                        f"{source_path}: {rollback_exc}") from exc
+                raise
             return
         os.replace(source_path, destination_path)
 
@@ -596,7 +670,8 @@ class MDKCommand(Command):
     def _load_option_file(option_path: Path) -> ElementTree:
         """Load one MDK option file."""
         try:
-            return parse(option_path)
+            return parse(option_path, parser=XMLParser(target=TreeBuilder(
+                insert_comments=True, insert_pis=True)))
         except ParseError as exc:
             raise ValueError(
                 f"Invalid MDK option file: {option_path} ({exc})") from exc
@@ -645,7 +720,8 @@ class MDKCommand(Command):
             ValueError: The project file cannot be parsed.
         """
         try:
-            return parse(project_path)
+            return parse(project_path, parser=XMLParser(target=TreeBuilder(
+                insert_comments=True, insert_pis=True)))
         except ParseError as exc:
             raise ValueError(
                 f"Invalid MDK project file: {project_path} ({exc})") from exc
@@ -773,7 +849,6 @@ class MDKCommand(Command):
                             file_element.findtext("FileName") or "").strip()
                     file_path = (
                             file_element.findtext("FilePath") or "").strip()
-                    file_type = cls._parse_file_type(file_element)
                     if not file_name or not file_path:
                         raise ValueError(
                             "Invalid MDK file entry in group "
@@ -781,36 +856,17 @@ class MDKCommand(Command):
                         )
 
                     # Resolve one stable path key for duplicate detection
-                    path_key = cls._path_key(
-                        cls._resolve_project_path(project_dir, file_path))
+                    resolved = cls._resolve_project_path(project_dir, file_path)
                     records.append(
                         MDKFileRecord(
                             group_name=group.name,
-                            file_name=file_name,
-                            file_type=file_type,
                             file_path=file_path,
-                            path_key=path_key,
+                            resolved_path=resolved,
+                            path_key=os.path.normcase(resolved),
                             files_element=files_element,
                             file_element=file_element,
                         ))
         return records
-
-    @staticmethod
-    def _parse_file_type(file_element: Element) -> int:
-        """Parse one MDK file type value.
-
-        Arguments:
-            file_element: MDK `File` XML element.
-
-        Returns:
-            Parsed file type.
-        """
-        text = (file_element.findtext("FileType") or "5").strip()
-
-        try:
-            return int(text)
-        except ValueError:
-            return 5
 
     @classmethod
     def _collect_add_entries(
@@ -846,16 +902,14 @@ class MDKCommand(Command):
             )
 
         # Resolve the source file list and the default root group name
-        if resolved_source.is_file():
+        is_file = resolved_source.is_file()
+        if is_file:
             files = [resolved_source]
             if not root_group_name:
                 root_group_name = cls._normalize_group_name(
                     resolved_source.parent.name) or cls.DEFAULT_GROUP_NAME
         else:
-            files = sorted(path.resolve() for path in resolved_source.rglob("*")
-                           if
-                           path.is_file() and not cls._has_hidden_relative_path(
-                               resolved_source, path))
+            files = cls._visible_files(resolved_source)
             if not files:
                 if allow_empty:
                     return []
@@ -868,8 +922,8 @@ class MDKCommand(Command):
 
         # Build the final MDK file entries in one pass
         for resolved_path in files:
-            relative_dir = cls._relative_group_dir(resolved_source,
-                                                   resolved_path)
+            relative_dir = "" if is_file else cls._relative_group_dir(
+                resolved_source, resolved_path)
             target_group_name = root_group_name
             if relative_dir:
                 target_group_name = cls._normalize_group_name(
@@ -884,7 +938,7 @@ class MDKCommand(Command):
                     file_name=file_name,
                     file_type=file_type,
                     file_path=file_path,
-                    path_key=cls._path_key(resolved_path),
+                    path_key=os.path.normcase(resolved_path),
                 ))
         return entries
 
@@ -928,15 +982,13 @@ class MDKCommand(Command):
             )
 
         for child_path in child_directories:
-            if not cls._contains_visible_files(child_path):
-                continue
             child_group_name = child_path.name
             if root_group_name:
                 child_group_name = cls._normalize_group_name(
                     f"{root_group_name}/{child_group_name}")
             entries.extend(
                 cls._collect_add_entries(child_path, child_group_name,
-                                         project_dir, allow_empty=allow_empty))
+                                         project_dir, allow_empty=True))
 
         if not entries:
             if allow_empty:
@@ -1011,51 +1063,32 @@ class MDKCommand(Command):
         return name.startswith(".") and name not in {".", ".."}
 
     @classmethod
-    def _has_hidden_relative_path(cls, source_root: Path,
-                                  file_path: Path) -> bool:
-        """Check whether one source file sits below any hidden path segment."""
-        relative_path = file_path.relative_to(source_root)
-        return any(cls._has_hidden_name(part) for part in relative_path.parts)
+    def _visible_files(cls, source_root: Path) -> list[Path]:
+        """Prune hidden trees before descent and retain stable project order."""
+        files = []
+        for directory, children, names in os.walk(source_root):
+            children[:] = [name for name in children if not cls._has_hidden_name(name)]
+            parent = Path(directory)
+            for name in names:
+                if cls._has_hidden_name(name):
+                    continue
+                path = parent / name
+                if path.is_file():
+                    files.append(path.resolve())
+        files.sort()
+        return files
 
     @classmethod
-    def _contains_visible_files(cls, source_root: Path) -> bool:
-        """Check whether one directory contains any visible descendant file."""
-        return any(path.is_file() and not cls._has_hidden_relative_path(
-            source_root, path) for path in source_root.rglob("*"))
-
-    @classmethod
-    def _collect_sync_remove_files(
-            cls,
-            paths: MDKPaths,
-            existing_files: list[MDKFileRecord],
-            project_dir: Path,
-    ) -> list[MDKFileRecord]:
-        """Collect project file entries that no longer exist on disk."""
-        if paths.source is None:
-            return []
-
-        scope_files = cls._collect_sync_scope_files(paths, existing_files)
-        missing_files: list[MDKFileRecord] = []
-
-        for record in scope_files:
-            resolved_path = cls._resolve_project_path(project_dir,
-                                                      record.file_path)
-            if resolved_path.exists():
-                continue
-            missing_files.append(record)
-        return missing_files
-
-    @classmethod
-    def _collect_sync_scope_files(
+    def _collect_source_scope_files(
             cls,
             paths: MDKPaths,
             existing_files: list[MDKFileRecord],
     ) -> list[MDKFileRecord]:
-        """Collect existing project file entries covered by one sync request."""
+        """Match a source path against existing target file entries."""
         descendants: list[MDKFileRecord] = []
         exact_matches: list[MDKFileRecord] = []
         path_key = cls._path_key(paths.source)
-        prefix = path_key + os.sep
+        prefix = os.path.join(path_key, "")
 
         for record in existing_files:
             if record.path_key == path_key:
@@ -1075,8 +1108,6 @@ class MDKCommand(Command):
     @staticmethod
     def _relative_group_dir(source_root: Path, file_path: Path) -> str:
         """Build the relative directory portion used for group naming."""
-        if source_root.is_file():
-            return ""
         relative_path = file_path.relative_to(source_root)
         relative_dir = relative_path.parent
         if str(relative_dir) == ".":
@@ -1120,13 +1151,12 @@ class MDKCommand(Command):
     @staticmethod
     def _path_key(path: Path) -> str:
         """Normalize one path into a stable conflict-detection key."""
-        return os.path.normcase(
-            os.path.normpath(str(path.resolve(strict=False))))
+        return os.path.normcase(path.resolve(strict=False))
 
     @staticmethod
     def _resolve_project_path(project_dir: Path, file_path: str) -> Path:
         """Resolve one MDK `FilePath` string against the project directory."""
-        path = Path(file_path)
+        path = Path(file_path.replace("\\", os.sep))
 
         if path.is_absolute():
             return path.resolve(strict=False)
@@ -1188,11 +1218,11 @@ class MDKCommand(Command):
         """Match del entries by path and keep unmatched paths as warnings."""
         matched_files: list[MDKFileRecord] = []
         skipped_messages: list[str] = []
-        existing_by_path: dict[str, MDKFileRecord] = {}
+        existing_by_path: dict[str, list[MDKFileRecord]] = {}
         seen_paths: dict[str, Path] = {}
 
         for existing_record in existing_files:
-            existing_by_path[existing_record.path_key] = existing_record
+            existing_by_path.setdefault(existing_record.path_key, []).append(existing_record)
 
         for entry in entries:
             previous_owner = seen_paths.get(entry.path_key)
@@ -1204,13 +1234,13 @@ class MDKCommand(Command):
                 continue
             seen_paths[entry.path_key] = entry.source
 
-            existing_record = existing_by_path.get(entry.path_key)
-            if existing_record is None:
+            records = existing_by_path.get(entry.path_key)
+            if records is None:
                 skipped_messages.append(
                     f"Path not found in project: {entry.file_path}"
                 )
                 continue
-            matched_files.append(existing_record)
+            matched_files.extend(records)
         return matched_files, skipped_messages
 
     @classmethod
@@ -1221,7 +1251,7 @@ class MDKCommand(Command):
 
         # Create missing groups and append files in sorted group order
         for group_name in sorted(grouped_entries):
-            group, _ = cls._ensure_group(target, group_name)
+            group = cls._ensure_group(target, group_name)
             cls._append_group_files(group, grouped_entries[group_name])
 
     @staticmethod
@@ -1239,12 +1269,12 @@ class MDKCommand(Command):
 
     @classmethod
     def _ensure_group(cls, target: MDKTargetContext,
-                      group_name: str) -> tuple[MDKGroupContext, bool]:
+                      group_name: str) -> MDKGroupContext:
         """Ensure the selected target contains one specific group."""
         group = target.groups.get(group_name)
 
         if group is not None:
-            return group, False
+            return group
         if target.groups_element is None:
             target.groups_element = SubElement(target.element, "Groups")
 
@@ -1254,7 +1284,7 @@ class MDKCommand(Command):
         name_element.text = group_name
         group = MDKGroupContext(name=group_name, element=group_element)
         target.groups[group_name] = group
-        return group, True
+        return group
 
     @classmethod
     def _append_group_files(cls, group: MDKGroupContext,
@@ -1302,30 +1332,11 @@ class MDKCommand(Command):
         Returns:
             Matched file records and skipped path messages.
         """
-        descendants: list[MDKFileRecord] = []
-        exact_matches: list[MDKFileRecord] = []
-        is_directory = cls._has_directory_intent(paths)
-        path_key = cls._path_key(paths.source)
-        prefix = path_key + os.sep
-
-        # Match exact file entries and directory descendants separately
-        for record in existing_files:
-            if record.path_key == path_key:
-                exact_matches.append(record)
-                continue
-            if record.path_key.startswith(prefix):
-                descendants.append(record)
-
-        if is_directory:
-            if not descendants:
-                return [], [
-                    f"No MDK files matched directory path: {paths.source_text}"
-                ]
-            return descendants, []
-        if exact_matches:
-            return exact_matches, []
-        if descendants:
-            return descendants, []
+        matches = cls._collect_source_scope_files(paths, existing_files)
+        if matches:
+            return matches, []
+        if cls._has_directory_intent(paths):
+            return [], [f"No MDK files matched directory path: {paths.source_text}"]
         return [], [f"No MDK files matched path: {paths.source_text}"]
 
     @staticmethod
@@ -1343,43 +1354,29 @@ class MDKCommand(Command):
             target: MDKTargetContext,
             matched_files: list[MDKFileRecord],
             keep_empty_groups: bool,
-    ) -> int:
+    ) -> None:
         """Remove matched file entries and optionally prune empty groups."""
-        emptied_files_elements: list[tuple[str, Element]] = []
-        group_names: set[str] = set()
-        removed_groups = 0
-
-        # Remove matched `File` entries first and collect emptied `Files` blocks
+        # Filter each XML container once, even when deleting an entire tree.
+        removals: dict[str, dict[Element, set[Element]]] = {}
         for record in matched_files:
-            record.files_element.remove(record.file_element)
-            if not record.files_element.findall("./File"):
-                emptied_files_elements.append((record.group_name,
-                                               record.files_element))
-            group_names.add(record.group_name)
+            containers = removals.setdefault(record.group_name, {})
+            containers.setdefault(record.files_element, set()).add(record.file_element)
 
-        # Remove empty `Files` containers before deciding whether groups are empty
-        for group_name, files_element in emptied_files_elements:
-            group = target.groups.get(group_name)
-            if group is None:
-                continue
-            if files_element in list(group.element):
-                group.element.remove(files_element)
-
-        if keep_empty_groups or target.groups_element is None:
-            return 0
-
-        # Remove groups that no longer contain any file entries
-        for group_name in list(group_names):
-            group = target.groups.get(group_name)
-            if group is None:
-                continue
-            group.files_elements = group.element.findall("./Files")
-            if group.element.findall("./Files/File"):
-                continue
-            target.groups_element.remove(group.element)
-            del target.groups[group_name]
-            removed_groups += 1
-        return removed_groups
+        for group_name, containers in removals.items():
+            group = target.groups[group_name]
+            empty = set()
+            for container, files in containers.items():
+                container[:] = [child for child in container if child not in files]
+                if container.find("File") is None:
+                    empty.add(container)
+            if empty:
+                group.element[:] = [child for child in group.element if child not in empty]
+                group.files_elements[:] = [item for item in group.files_elements
+                                           if item not in empty]
+            if (not keep_empty_groups and target.groups_element is not None
+                    and group.element.find("./Files/File") is None):
+                target.groups_element.remove(group.element)
+                del target.groups[group_name]
 
     @staticmethod
     def _write_xml_file(tree: ElementTree, xml_path: Path) -> None:
@@ -1410,4 +1407,10 @@ class MDKCommand(Command):
         Raises:
             ValueError: The project file cannot be written.
         """
-        cls._write_xml_file(tree, project_path)
+        staged = cls._stage_xml_tree(tree, project_path)
+        try:
+            os.replace(staged, project_path)
+        except OSError as exc:
+            raise ValueError(f"Failed to update MDK project file: {project_path} ({exc})") from exc
+        finally:
+            cls._remove_temp_file(staged)

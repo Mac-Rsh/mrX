@@ -12,6 +12,9 @@
 #include <mrX/libc/mr_string.h>
 #include <stdio.h>
 
+/* HardTree compatible */
+#define MR_HT_COMPAT                    win_uart
+
 /* Driver UART operations */
 static mr_err_t uart_configure(const mr_driver_t *drv,
                                const mr_uart_config_t *config);
@@ -38,7 +41,6 @@ static mr_err_t uart_tx_stream_offset(const mr_driver_t *drv,
 #endif /* defined(MR_USE_DRIVER_UART_STREAM) */
 static mr_err_t uart_event_control(const mr_driver_t *drv, mr_uint32_t events,
                                    mr_bool_t enable);
-
 static const mr_uart_ops_t __win_uart_ops = {
     .configure = uart_configure,
     .configuration = uart_configuration,
@@ -58,6 +60,7 @@ static const mr_uart_ops_t __win_uart_ops = {
 };
 
 #if defined(MR_USE_WIN_UART_TCP)
+/* Winsock initialization state */
 static volatile LONG __wsa_inited = 0;
 
 static mr_err_t win_uart_wsa_ensure(void) {
@@ -79,6 +82,7 @@ static mr_size_t ring_push(mr_uint8_t *ring, mr_size_t cap, mr_size_t *head,
                            mr_size_t len) {
     mr_size_t i, space, to_copy;
 
+    /* Copy only as much as the ring can accept */
     space = cap - *count;
     to_copy = (len < space) ? len : space;
     for (i = 0U; i < to_copy; i++) {
@@ -94,6 +98,7 @@ static mr_size_t ring_pop(const mr_uint8_t *ring, mr_size_t cap,
                           mr_size_t len) {
     mr_size_t i, to_copy;
 
+    /* Drain at most the number of queued bytes */
     to_copy = (len < *count) ? len : *count;
     for (i = 0U; i < to_copy; i++) {
         dst[i] = ring[*tail];
@@ -115,7 +120,9 @@ static mr_size_t win_uart_ingest_rx(mr_sim_uart_t *sim, const mr_uint8_t *data,
 
     state = mr_spinlock_lock_irqsave(&sim->lock);
 #if defined(MR_USE_DRIVER_UART_STREAM)
-    if (sim->rx_stream_busy && sim->rx_stream_buf && (sim->rx_stream_size > 0U)) {
+    /* Route incoming bytes to an active RX stream */
+    if (sim->rx_stream_busy && sim->rx_stream_buf
+        && (sim->rx_stream_size > 0U)) {
         mr_size_t half = sim->rx_stream_size / 2U;
         mr_size_t i;
 
@@ -141,6 +148,7 @@ static mr_size_t win_uart_ingest_rx(mr_sim_uart_t *sim, const mr_uint8_t *data,
     } else
 #endif /* defined(MR_USE_DRIVER_UART_STREAM) */
     {
+        /* Queue bytes for polling reads when no stream is active */
         pushed = ring_push(sim->rx_buf, MR_CFG_WIN_UART_RX_BUF_SIZE,
                            &sim->rx_head, &sim->rx_count, data, size);
         if (pushed > 0U) {
@@ -150,6 +158,7 @@ static mr_size_t win_uart_ingest_rx(mr_sim_uart_t *sim, const mr_uint8_t *data,
     raise_events &= sim->event_mask;
     mr_spinlock_unlock_irqrestore(&sim->lock, state);
 
+    /* Raise subscribed events outside the simulator lock */
     if ((raise_events != 0U) && sim->drv) {
         mr_uart_event_raise((mr_driver_t *)sim->drv, raise_events);
     }
@@ -169,6 +178,7 @@ static DWORD WINAPI win_uart_stdio_thread(LPVOID param) {
     file_type = GetFileType(h_stdin);
     while (InterlockedCompareExchange(&sim->running, 1, 1) != 0) {
         if (file_type == FILE_TYPE_PIPE) {
+            /* Check the pipe before reading so an idle pipe cannot block */
             avail = 0;
             if (!PeekNamedPipe(h_stdin, NULL, 0, NULL, &avail, NULL)) {
                 break;
@@ -180,11 +190,13 @@ static DWORD WINAPI win_uart_stdio_thread(LPVOID param) {
             if (avail > sizeof(chunk)) {
                 avail = (DWORD)sizeof(chunk);
             }
-            if (!ReadFile(h_stdin, chunk, avail, &nread, NULL) || (nread == 0)) {
+            if (!ReadFile(h_stdin, chunk, avail, &nread, NULL)
+                || (nread == 0)) {
                 break;
             }
             win_uart_ingest_rx(sim, chunk, (mr_size_t)nread);
         } else if (file_type == FILE_TYPE_CHAR) {
+            /* Poll console records and accept ASCII key-down events */
             DWORD wait_res = WaitForSingleObject(h_stdin, 20);
             INPUT_RECORD rec;
             DWORD events_read = 0;
@@ -202,6 +214,7 @@ static DWORD WINAPI win_uart_stdio_thread(LPVOID param) {
                 win_uart_ingest_rx(sim, &ch, 1U);
             }
         } else {
+            /* Read redirected input in chunks until EOF */
             if (!ReadFile(h_stdin, chunk, (DWORD)sizeof(chunk), &nread, NULL)
                 || (nread == 0)) {
                 break;
@@ -233,6 +246,7 @@ static DWORD WINAPI win_uart_tcp_thread(LPVOID param) {
             break;
         }
 
+        /* Watch the listener and current client with a bounded wait */
         FD_ZERO(&read_fds);
         FD_SET(listen_s, &read_fds);
         if (client_s != INVALID_SOCKET) {
@@ -246,6 +260,7 @@ static DWORD WINAPI win_uart_tcp_thread(LPVOID param) {
             continue;
         }
 
+        /* Replace the current client when a new connection arrives */
         if (FD_ISSET(listen_s, &read_fds)) {
             SOCKET accepted = accept(listen_s, NULL, NULL);
             if (accepted != INVALID_SOCKET) {
@@ -265,6 +280,7 @@ static DWORD WINAPI win_uart_tcp_thread(LPVOID param) {
             }
         }
 
+        /* Feed received bytes or drop a closed connection */
         if ((client_s != INVALID_SOCKET) && FD_ISSET(client_s, &read_fds)) {
             int n = recv(client_s, (char *)chunk, (int)sizeof(chunk), 0);
             if (n > 0) {
@@ -299,14 +315,16 @@ static mr_err_t win_uart_tcp_start(mr_sim_uart_t *sim) {
     if (s == INVALID_SOCKET) {
         return -MR_EIO;
     }
-    setsockopt(s, SOL_SOCKET, SO_REUSEADDR, (const char *)&reuse, sizeof(reuse));
+    setsockopt(s, SOL_SOCKET, SO_REUSEADDR, (const char *)&reuse,
+               sizeof(reuse));
 
+    /* Bind the configured IPv4 address, defaulting to loopback */
     mr_memset(&addr, 0, sizeof(addr));
     addr.sin_family = AF_INET;
     addr.sin_port = htons(sim->sim_cfg.port);
     host = (sim->sim_cfg.host && (sim->sim_cfg.host[0] != '\0'))
-               ? sim->sim_cfg.host
-               : "127.0.0.1";
+             ? sim->sim_cfg.host
+             : "127.0.0.1";
     if (inet_pton(AF_INET, host, &addr.sin_addr) != 1) {
         closesocket(s);
         return -MR_EINVAL;
@@ -318,6 +336,7 @@ static mr_err_t win_uart_tcp_start(mr_sim_uart_t *sim) {
         return -MR_EIO;
     }
 
+    /* Record the actual port, including a system-assigned port */
     addr_len = sizeof(addr);
     if (getsockname(s, (struct sockaddr *)&addr, &addr_len) == 0) {
         sim->bound_port = ntohs(addr.sin_port);
@@ -325,6 +344,7 @@ static mr_err_t win_uart_tcp_start(mr_sim_uart_t *sim) {
         sim->bound_port = sim->sim_cfg.port;
     }
 
+    /* Publish the listener before starting the receive thread */
     sim->listen_sock = s;
     sim->client_sock = INVALID_SOCKET;
     InterlockedExchange(&sim->running, 1);
@@ -371,6 +391,7 @@ static mr_err_t win_uart_backend_start(const mr_driver_t *drv,
 #endif /* defined(MR_USE_WIN_UART_TCP) */
     }
 
+    /* Memory mode needs no host worker */
     if (sim->sim_cfg.mode == MR_SIM_UART_MODE_MEM) {
         sim->started = MR_TRUE;
         return 0;
@@ -384,6 +405,7 @@ static void win_uart_backend_stop(mr_sim_uart_t *sim) {
         return;
     }
 
+    /* Signal the worker to stop and close any sockets */
     InterlockedExchange(&sim->running, 0);
 #if defined(MR_USE_WIN_UART_TCP)
     if (sim->sim_cfg.mode == MR_SIM_UART_MODE_TCP) {
@@ -407,6 +429,7 @@ static void win_uart_backend_stop(mr_sim_uart_t *sim) {
     }
 #endif /* defined(MR_USE_WIN_UART_TCP) */
 
+    /* Give the worker time to exit before releasing the thread handle */
     if (sim->thread) {
         WaitForSingleObject(sim->thread, 1000);
         CloseHandle(sim->thread);
@@ -421,16 +444,35 @@ static mr_err_t uart_configure(const mr_driver_t *drv,
     int state;
     mr_err_t ret;
 
-    if ((!sim) || (!config) || (config->baud_rate == 0U)) {
+    if ((!sim) || (!config)) {
         return -MR_EINVAL;
     }
 
+    /* Disable controller when baud_rate == 0 */
+    if (config->baud_rate == 0U) {
+        state = mr_spinlock_lock_irqsave(&sim->lock);
+#if defined(MR_USE_DRIVER_UART_STREAM)
+        if ((sim->rx_stream_busy || sim->tx_stream_busy)
+            && (!MR_DRIVER_IS_DYING(drv))) {
+            mr_spinlock_unlock_irqrestore(&sim->lock, state);
+            return -MR_EBUSY;
+        }
+#endif /* defined(MR_USE_DRIVER_UART_STREAM) */
+        sim->uart_cfg = *config;
+        sim->event_mask = 0U;
+        mr_spinlock_unlock_irqrestore(&sim->lock, state);
+        win_uart_backend_stop(sim);
+        return 0;
+    }
+
+    /* Start the backend for a lazily configured HardTree instance */
     ret = win_uart_backend_start(drv, sim);
     if (ret != 0) {
         return ret;
     }
 
     state = mr_spinlock_lock_irqsave(&sim->lock);
+    /* Save the logical UART configuration */
     sim->uart_cfg = *config;
     mr_spinlock_unlock_irqrestore(&sim->lock, state);
     return 0;
@@ -446,6 +488,7 @@ static mr_err_t uart_configuration(const mr_driver_t *drv,
     }
 
     state = mr_spinlock_lock_irqsave(&sim->lock);
+    /* Read the saved UART configuration */
     *config = sim->uart_cfg;
     mr_spinlock_unlock_irqrestore(&sim->lock, state);
     return 0;
@@ -467,6 +510,7 @@ static mr_ssize_t uart_read(const mr_driver_t *drv, void *buf, mr_size_t size) {
         return -MR_EBUSY;
     }
 #endif /* defined(MR_USE_DRIVER_UART_STREAM) */
+    /* Return only bytes already queued by the receive backend */
     n = ring_pop(sim->rx_buf, MR_CFG_WIN_UART_RX_BUF_SIZE, &sim->rx_tail,
                  &sim->rx_count, (mr_uint8_t *)buf, size);
     mr_spinlock_unlock_irqrestore(&sim->lock, state);
@@ -474,13 +518,14 @@ static mr_ssize_t uart_read(const mr_driver_t *drv, void *buf, mr_size_t size) {
 }
 
 static mr_ssize_t win_uart_write_raw(const mr_driver_t *drv, mr_sim_uart_t *sim,
-                                    const void *buf, mr_size_t size,
-                                    mr_bool_t whole) {
+                                     const void *buf, mr_size_t size,
+                                     mr_bool_t whole) {
     mr_uint32_t events = 0U;
     mr_ssize_t written = 0;
     int state;
 
     if (sim->sim_cfg.mode == MR_SIM_UART_MODE_STDIO) {
+        /* Flush diagnostic output immediately */
         size_t n = fwrite(buf, 1U, (size_t)size, stdout);
         fflush(stdout);
         if ((n != (size_t)size) && ferror(stdout)) {
@@ -498,9 +543,9 @@ static mr_ssize_t win_uart_write_raw(const mr_driver_t *drv, mr_sim_uart_t *sim,
             mr_spinlock_unlock_irqrestore(&sim->lock, state);
             return -MR_EAGAIN;
         }
-        written = (mr_ssize_t)ring_push(sim->tx_buf, MR_CFG_WIN_UART_RX_BUF_SIZE,
-                                        &sim->tx_head, &sim->tx_count,
-                                        (const mr_uint8_t *)buf, size);
+        written = (mr_ssize_t)ring_push(
+            sim->tx_buf, MR_CFG_WIN_UART_RX_BUF_SIZE, &sim->tx_head,
+            &sim->tx_count, (const mr_uint8_t *)buf, size);
         mr_spinlock_unlock_irqrestore(&sim->lock, state);
     }
 #if defined(MR_USE_WIN_UART_TCP)
@@ -517,6 +562,7 @@ static mr_ssize_t win_uart_write_raw(const mr_driver_t *drv, mr_sim_uart_t *sim,
             return 0;
         }
 
+        /* Retry short sends and preserve progress on disconnect */
         while (total < size) {
             int n = send(client_s, p + total, (int)(size - total), 0);
             if (n <= 0) {
@@ -537,6 +583,7 @@ static mr_ssize_t win_uart_write_raw(const mr_driver_t *drv, mr_sim_uart_t *sim,
         return -MR_ENOSYS;
     }
 
+    /* Report the ordinary TX event for bytes accepted by the backend */
     if (written > 0) {
         state = mr_spinlock_lock_irqsave(&sim->lock);
         events = sim->event_mask & MR_UART_WAIT_TX_DONE;
@@ -592,6 +639,7 @@ static mr_err_t uart_rx_stream_start(const mr_driver_t *drv, void *buf,
         mr_spinlock_unlock_irqrestore(&sim->lock, state);
         return -MR_EBUSY;
     }
+    /* Route subsequent input to the caller's stream buffer */
     sim->rx_stream_buf = (mr_uint8_t *)buf;
     sim->rx_stream_size = size;
     sim->rx_stream_pos = 0U;
@@ -610,6 +658,7 @@ static mr_err_t uart_rx_stream_stop(const mr_driver_t *drv) {
     }
 
     state = mr_spinlock_lock_irqsave(&sim->lock);
+    /* Release the stream buffer so input returns to the RX ring */
     sim->rx_stream_busy = MR_FALSE;
     sim->rx_stream_buf = MR_NULL;
     sim->rx_stream_size = 0U;
@@ -666,6 +715,7 @@ static mr_err_t uart_tx_stream_start(const mr_driver_t *drv, const void *buf,
         mr_spinlock_unlock_irqrestore(&sim->lock, state);
         return -MR_EBUSY;
     }
+    /* Reserve the TX stream before invoking the backend */
     sim->tx_stream_buf = (const mr_uint8_t *)buf;
     sim->tx_stream_size = size;
     sim->tx_stream_pos = 0U;
@@ -673,6 +723,7 @@ static mr_err_t uart_tx_stream_start(const mr_driver_t *drv, const void *buf,
     sim->tx_stream_busy = MR_TRUE;
     mr_spinlock_unlock_irqrestore(&sim->lock, state);
 
+    /* A short write is an error for the stream operation */
     written = win_uart_write_raw(drv, sim, buf, size, MR_TRUE);
     if (written < 0) {
         ret = (mr_err_t)written;
@@ -689,7 +740,7 @@ static mr_err_t uart_tx_stream_start(const mr_driver_t *drv, const void *buf,
     sim->tx_stream_busy = (ret == 0) && sim->tx_stream_circular;
     if (ret == 0) {
         events = sim->event_mask
-                 & (MR_UART_WAIT_TX_STREAM_HALF | MR_UART_WAIT_TX_STREAM_DONE);
+               & (MR_UART_WAIT_TX_STREAM_HALF | MR_UART_WAIT_TX_STREAM_DONE);
     }
     mr_spinlock_unlock_irqrestore(&sim->lock, state);
 
@@ -708,6 +759,7 @@ static mr_err_t uart_tx_stream_stop(const mr_driver_t *drv) {
     }
 
     state = mr_spinlock_lock_irqsave(&sim->lock);
+    /* Clear the TX stream state and byte offset */
     sim->tx_stream_busy = MR_FALSE;
     sim->tx_stream_buf = MR_NULL;
     sim->tx_stream_size = 0U;
@@ -757,6 +809,7 @@ static mr_err_t uart_event_control(const mr_driver_t *drv, mr_uint32_t events,
     }
 
     state = mr_spinlock_lock_irqsave(&sim->lock);
+    /* Update the event subscription mask */
     if (enable) {
         sim->event_mask |= events;
     } else {
@@ -766,8 +819,7 @@ static mr_err_t uart_event_control(const mr_driver_t *drv, mr_uint32_t events,
     return 0;
 }
 
-/* =========================== Simulation Helpers =========================== */
-
+/* UART simulation helpers */
 mr_err_t mr_sim_uart_init(mr_driver_t *drv, mr_sim_uart_t *sim,
                           const mr_sim_uart_config_t *cfg) {
     mr_err_t ret;
@@ -776,6 +828,7 @@ mr_err_t mr_sim_uart_init(mr_driver_t *drv, mr_sim_uart_t *sim,
         return -MR_EINVAL;
     }
 
+    /* Init the simulator with 115200 baud, 8N1 and no flow control */
     mr_memset(sim, 0, sizeof(*sim));
     mr_spinlock_init(&sim->lock);
     sim->uart_cfg.baud_rate = 115200U;
@@ -794,6 +847,7 @@ mr_err_t mr_sim_uart_init(mr_driver_t *drv, mr_sim_uart_t *sim,
         sim->sim_cfg.mode = MR_SIM_UART_MODE_STDIO;
     }
 
+    /* Set up the driver before starting the receive backend */
     ret = mr_uart_init(drv, &sim->data, sim, (mr_uart_ops_t *)&__win_uart_ops);
     if (ret != 0) {
         return ret;
@@ -821,6 +875,7 @@ mr_err_t mr_sim_uart_deinit(mr_driver_t *drv) {
 
     sim = (mr_sim_uart_t *)MR_DRIVER_PRIV(drv);
     if (sim) {
+        /* Stop the backend before releasing the driver */
         win_uart_backend_stop(sim);
     }
     mr_driver_shutdown(drv);
@@ -839,6 +894,7 @@ mr_ssize_t mr_sim_uart_rx_push(mr_driver_t *drv, const void *buf,
     if (!sim) {
         return -MR_EINVAL;
     }
+    /* Use the same receive path as the host workers */
     sim->drv = drv;
     return (mr_ssize_t)win_uart_ingest_rx(sim, (const mr_uint8_t *)buf, size);
 }
@@ -858,6 +914,7 @@ mr_ssize_t mr_sim_uart_tx_pop(mr_driver_t *drv, void *buf, mr_size_t size) {
     }
 
     state = mr_spinlock_lock_irqsave(&sim->lock);
+    /* Drain bytes written by the memory backend */
     n = ring_pop(sim->tx_buf, MR_CFG_WIN_UART_RX_BUF_SIZE, &sim->tx_tail,
                  &sim->tx_count, (mr_uint8_t *)buf, size);
     mr_spinlock_unlock_irqrestore(&sim->lock, state);
@@ -895,16 +952,15 @@ mr_bool_t mr_sim_uart_tcp_connected(mr_driver_t *drv) {
 }
 #endif /* defined(MR_USE_WIN_UART_TCP) */
 
-/* ============================ HardTree Install ============================ */
-#define MR_HT_COMPAT                    win_uart
 #if MR_HT_HAS_DRIVER()
+/* Infer TCP only when a nonzero port is supplied without an explicit mode */
 #define WIN_HT_UART_MODE(_id)                                                  \
-    MR_HT_DRIVER_PROP_OR(                                                      \
-        _id, win_mode,                                                         \
-        ((MR_HT_DRIVER_PROP_OR(_id, win_port, 0U) > 0U)                        \
-             ? MR_SIM_UART_MODE_TCP                                            \
-             : MR_SIM_UART_MODE_STDIO))
+    MR_HT_DRIVER_PROP_OR(_id, win_mode,                                        \
+                         ((MR_HT_DRIVER_PROP_OR(_id, win_port, 0U) > 0U)       \
+                              ? MR_SIM_UART_MODE_TCP                           \
+                              : MR_SIM_UART_MODE_STDIO))
 
+/* HardTree driver install */
 #define WIN_HT_UART_INSTALL(_id, _ops)                                         \
     static mr_sim_uart_t MR_CAT(__win_uart_priv_, _id) = {                     \
         .uart_cfg = {                                                          \

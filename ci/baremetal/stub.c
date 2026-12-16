@@ -29,7 +29,7 @@ void mr_port_assert(const char *file, int line, const char *expr) {
     MR_IGNORE(file);
     MR_IGNORE(line);
     MR_IGNORE(expr);
-    for (;;) {
+    while (1) {
     }
 }
 
@@ -45,9 +45,9 @@ void mr_port_clock_busy_wait(mr_uint32_t us) {
     MR_IGNORE(us);
 }
 
-void mr_port_trace(mr_uint64_t timestamp, mr_uint32_t type,
-                   const char *tag, const char *name,
-                   const mr_uintptr_t *args, mr_size_t argc) {
+MR_WEAK void mr_port_trace(mr_uint64_t timestamp, mr_uint32_t type,
+                           const char *tag, const char *name,
+                           const mr_uintptr_t *args, mr_size_t argc) {
     MR_IGNORE(timestamp);
     MR_IGNORE(type);
     MR_IGNORE(tag);
@@ -63,7 +63,9 @@ mr_err_t mr_port_dcache_enable(void) {
 mr_err_t mr_port_dcache_disable(void) {
     return 0;
 }
-mr_size_t mr_port_dcache_line_size(void) { return 0; }
+mr_size_t mr_port_dcache_line_size(void) {
+    return 0;
+}
 mr_err_t mr_port_dcache_clean(const void *addr, mr_size_t size) {
     MR_IGNORE(addr);
     MR_IGNORE(size);
@@ -97,7 +99,9 @@ mr_err_t mr_port_icache_enable(void) {
 mr_err_t mr_port_icache_disable(void) {
     return 0;
 }
-mr_size_t mr_port_icache_line_size(void) { return 0; }
+mr_size_t mr_port_icache_line_size(void) {
+    return 0;
+}
 mr_err_t mr_port_icache_invalidate(const void *addr, mr_size_t size) {
     MR_IGNORE(addr);
     MR_IGNORE(size);
@@ -156,19 +160,7 @@ int memcmp(const void *s1, const void *s2, mr_size_t n) {
     return 0;
 }
 
-/* Link-time stubs for host libc symbols referenced by sscanf/xboot tests */
-int setjmp(void *env) {
-    MR_IGNORE(env);
-    return 0;
-}
-
-void longjmp(void *env, int val) {
-    MR_IGNORE(env);
-    MR_IGNORE(val);
-    for (;;) {
-    }
-}
-
+/* Link-time stubs for host libc symbols referenced by sscanf tests */
 int vsscanf(const char *str, const char *fmt, va_list ap) {
     MR_IGNORE(str);
     MR_IGNORE(fmt);
@@ -194,6 +186,6 @@ void mr_ci_entry(void) {
 #if defined(MR_USE_TEST)
     (void)mr_test_run();
 #endif /* defined(MR_USE_TEST) */
-    for (;;) {
+    while (1) {
     }
 }

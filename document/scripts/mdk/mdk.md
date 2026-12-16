@@ -10,11 +10,11 @@ Git 等版本控制下。
 ### 接入 mrX 工程的约定
 
 - 只对编译单元目录（如 `kernel/`、`libc/`、安装后的 `platform/`、`drivers/`、
-  `modules/`、`fs/`，以及按需加入的 `test/`）执行 `add` 或 `sync`， **不要把
+  `fs/`，以及按需加入的 `test/`）执行 `add` 或 `sync`， **不要把
   `include/` 加入工程文件组**，也不要加入 `arch/` 和 `scripts/`。
 - 头文件搜索路径在 MDK 的 **Options for Target → C/C++ → Include Paths** 中手动配置为
   `mrX/include`（不是 `mrX/include/mrX`，因为源码使用 `#include <mrX/...>`）。
-- 注册段（`initcall`、`driver`、`xrpc`、`testcase`）在 MDK 下无需配置 scatter 文件或
+- 注册段（`initcall`、`driver`、`testcase`）在 MDK 下无需配置 scatter 文件或
   `--keep`：注册条目带 `used` 属性，armlink 默认按段名字典序连续放置同类只读段，
   `initcall.c` 自身通过首尾哨兵符号定界。 **不要对 MDK 工程执行 `sections`
   命令**。
@@ -23,32 +23,34 @@ Git 等版本控制下。
 
 ```bash
 # 添加单个文件到指定分组
-python ./scripts/cli.py mdk add -p app.uvprojx -s src/main.c -g Sources
+python ./scripts mdk add -p app.uvprojx -s src/main.c -g Sources
 
 # 递归添加目录并自动按首层子目录分组（省略 -g）
-python ./scripts/cli.py mdk add -p app.uvprojx -s mrX/kernel
+python ./scripts mdk add -p app.uvprojx -s mrX/kernel
 
 # 从工程中移除文件或目录条目（不删除磁盘文件）
-python ./scripts/cli.py mdk del -p app.uvprojx -s src/old.c
+python ./scripts mdk del -p app.uvprojx -s src/old.c
 
 # 同步目录：补充新增文件并清理磁盘上已不存在的条目
-python ./scripts/cli.py mdk sync -p app.uvprojx -s src -g Sources
+python ./scripts mdk sync -p app.uvprojx -s src -g Sources
 
 # 重命名工程及 Target（同步处理配套的 .uvoptx 和 .uvguix.*）
-python ./scripts/cli.py mdk rename -p app.uvprojx -n demo
+python ./scripts mdk rename -p app.uvprojx -n demo
 ```
 
 ## 参数说明
 
-| 选项                  | 适用动作             | 说明                                                   |
-|-----------------------|----------------------|--------------------------------------------------------|
-| `action`              | 全部                 | 位置参数：`add`、`del`、`sync`、`rename`               |
-| `-p`, `--project`     | 全部                 | 必填，目标 `.uvprojx` 或 `.uvproj` 工程路径            |
-| `-s`, `--source`      | `add`、`del`、`sync` | 源文件或源码目录路径                                   |
-| `-n`, `--name`        | `rename`             | 必填，新工程及 Target 名称                             |
-| `-t`, `--target`      | 全部                 | 指定 Target 名称；多 Target 工程必须显式指定           |
-| `-g`, `--group`       | `add`、`del`、`sync` | 根分组名；目录模式省略 `-g` 时按首层可见子目录自动分组 |
-| `--keep-empty-groups` | `del`、`sync`        | 移除文件后保留空分组（默认会清理空分组）               |
+| 选项                  | 适用动作             | 说明                                                                                            |
+|-----------------------|----------------------|-------------------------------------------------------------------------------------------------|
+| `action`              | 全部                 | 位置参数：`add`、`del`、`sync`、`rename`                                                        |
+| `-p`, `--project`     | 全部                 | 目标 `.uvprojx`/`.uvproj` 工程路径；省略时自动查找当前目录下唯一的 MDK 工程（0 个或多个时报错） |
+| `-s`, `--source`      | `add`、`del`、`sync` | 源文件或源码目录路径                                                                            |
+| `-n`, `--name`        | `rename`             | 必填，新工程及 Target 名称                                                                      |
+| `-t`, `--target`      | 全部                 | 指定 Target 名称；多 Target 工程必须显式指定                                                    |
+| `-g`, `--group`       | `add`、`del`、`sync` | 根分组名；目录模式省略 `-g` 时按首层可见子目录自动分组                                          |
+| `--keep-empty-groups` | `del`、`sync`        | 移除文件后保留空分组（默认会清理空分组）                                                        |
+| `-x`, `--exclude`     | `sync`               | 仅 `sync` 可用；按文件名或相对路径模式排除条目（可重复传入）                                    |
+| `--dry-run`           | `sync`               | 仅 `sync` 可用；预览变更但不写回工程文件                                                        |
 
 ### 分组与类型映射规则
 

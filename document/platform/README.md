@@ -13,6 +13,8 @@
 ## 相关文档
 
 -
+
 平台包安装、查看与卸载工具见 [platform 命令文档](../scripts/platform/platform.md)。
+
 - 各芯片厂商适配规范与目标说明见 [芯片厂商适配总览](../arch/README.md)。
 - 框架接入与构建流程见 [框架使用指南](../usage.md)。

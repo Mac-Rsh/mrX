@@ -1,6 +1,6 @@
-# CLI（scripts/cli.py）
+# CLI（python scripts）
 
-`scripts/cli.py` 是 mrX 的主机端统一命令行入口，支持交互式
+`scripts/__main__.py`（`python ./scripts`）是 mrX 的主机端统一命令行入口，支持交互式
 Shell（无参数启动）与单次执行（带子命令启动），用于生成 `mr_config.h`、`mr_hardgen.h`
 等构建前文件以及执行工程维护任务。
 
@@ -18,7 +18,6 @@ CLI 将各构建与维护工具整合到同一入口下，所有子命令共用�
 |------------|-----------------------------------------------|----------------------------------------------|
 | `kconfig`  | 读取 Kconfig 与 `.config` 生成 `mr_config.h`  | [Kconfig 配置脚本](../kconfig/kconfig.md)    |
 | `htc`      | 编译 `.hts`/`.htsi` 硬件描述为 `mr_hardgen.h` | [HTC 硬件描述编译](../htc/htc.md)            |
-| `xrpc-idl` | 编译 `.idl` 接口文件为 Xrpc C 代码            | [xRPC IDL 编译](../xrpc-idl/xrpc-idl.md)     |
 | `platform` | 安装、卸载或检查平台适配文件                  | [平台文件管理](../platform/platform.md)      |
 | `sections` | 向 GNU ld 链接脚本注入托管段规则              | [GNU ld 注册段处理](../sections/sections.md) |
 | `mdk`      | 增删、同步或重命名 Keil MDK 工程文件          | [Keil MDK 工程维护](../mdk/mdk.md)           |
@@ -31,7 +30,7 @@ CLI 将各构建与维护工具整合到同一入口下，所有子命令共用�
 在 TTY 终端中不带参数（或显式传入 `shell`）即可进入常驻交互模式，提示符为 `mrX>`：
 
 ```bash
-python ./scripts/cli.py
+python ./scripts
 ```
 
 若标准输入或输出不是 TTY（如管道、CI 重定向），无参数或 `shell`
@@ -47,11 +46,10 @@ python ./scripts/cli.py
 在命令后直接附带子命令和参数即可单次执行并退出，退出码回传给系统：
 
 ```bash
-python ./scripts/cli.py list
-python ./scripts/cli.py help kconfig
-python ./scripts/cli.py kconfig --no-ui
-python ./scripts/cli.py htc -i board.hts
-python ./scripts/cli.py xrpc-idl -i service.idl
+python ./scripts list
+python ./scripts help kconfig
+python ./scripts kconfig --no-ui
+python ./scripts htc -i board.hts
 ```
 
 ## 参数说明
@@ -101,7 +99,8 @@ Bash/PowerShell 补全脚本）：
 
 ### 新增插件约定
 
-`scripts/cli.py` 本身只是薄入口，调度、参数解析、输出和补全由 `scripts/framework/`
+`scripts/__main__.py` 本身只是薄入口，调度、参数解析、输出和补全由
+`scripts/framework/`
 提供。新增命令只需在 `scripts/plugins/` 下实现 `Command` 子类并在
 `scripts/plugins/catalog.py` 的 `BUILTIN_PLUGINS` 中注册包名：
 

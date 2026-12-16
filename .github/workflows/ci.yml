@@ -61,7 +61,12 @@ jobs:
           mkdir -p build/ci/python-coverage
           python -m coverage run -m unittest discover -s scripts/tests -v
           python -m coverage xml --fail-under=0 -o build/ci/python-coverage/coverage.xml
-          python -m coverage report -m
+          {
+            echo "### Python Coverage"
+            echo '```text'
+            python -m coverage report -m | tee /dev/stderr
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload Python coverage report
         if: ${{ !cancelled() }}
@@ -86,6 +91,7 @@ jobs:
             packages: mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-binutils
             bin_dir: ucrt64\bin
             coverage_min_lines: 80
+            werror: true
           - name: win64-host-libc
             target: win64
             config: ci/win/configs/host_libc.config
@@ -93,15 +99,6 @@ jobs:
             packages: mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-binutils
             bin_dir: ucrt64\bin
             coverage_min_lines: 83
-            optimize: true
-          - name: win64-xvm-ctf
-            target: win64
-            config: ci/win/configs/xvm_ctf.config
-            msystem: UCRT64
-            packages: mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-binutils mingw-w64-ucrt-x86_64-riscv64-unknown-elf-gcc
-            bin_dir: ucrt64\bin
-            coverage_min_lines: 80
-            riscv_tests: true
             optimize: true
             werror: true
           - name: win32
@@ -116,15 +113,6 @@ jobs:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          persist-credentials: false
-
-      - name: Checkout upstream RISC-V ISA tests
-        if: matrix.riscv_tests
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          repository: riscv-software-src/riscv-tests
-          ref: 9117a35d5a906a1380d50d4d6b87be5e6d29be82
-          path: build/upstream/riscv-tests
           persist-credentials: false
 
       - name: Setup Python
@@ -157,25 +145,31 @@ jobs:
           if ('${{ matrix.optimize }}' -eq 'true') { $common += '--optimize' }
           if ('${{ matrix.werror }}' -eq 'true') { $common += '--werror' }
 
-          $runIsa = '${{ matrix.riscv_tests }}' -eq 'true'
-          if ($runIsa) { $common += @('--riscv-tests', 'build/upstream/riscv-tests') }
           $primary = @('--build-dir', 'build/ci/${{ matrix.name }}')
           $minLines = '${{ matrix.coverage_min_lines }}'
           if ($minLines) { $primary += @('--coverage', '--coverage-min-lines', $minLines) }
-          if ($runIsa) { $primary += @('--riscv-tests-loop', 'private') }
 
-          # Keep testing the other loop modes even when the full suite fails.
-          $PSNativeCommandUseErrorActionPreference = $false
           python @common @primary
-          $failed = $LASTEXITCODE -ne 0
-          if ($runIsa) {
-            foreach ($mode in 'shared', 'off') {
-              Write-Output "Run RV32 ISA tests with loop mode: $mode"
-              python @common --build-dir "build/ci/${{ matrix.name }}-$mode" --riscv-tests-loop $mode --suite xvm_riscv_tests
-              if ($LASTEXITCODE -ne 0) { $failed = $true }
-            }
+          exit $LASTEXITCODE
+
+      - name: Summarize C coverage
+        if: ${{ !cancelled() && matrix.coverage_min_lines }}
+        shell: pwsh
+        run: |
+          $xmlPath = 'build/ci/${{ matrix.name }}/coverage.xml'
+          if (Test-Path -LiteralPath $xmlPath) {
+            [xml]$cov = Get-Content -LiteralPath $xmlPath
+            $lineRate = [math]::Round([double]$cov.coverage.'line-rate' * 100, 2)
+            $branchRate = [math]::Round([double]$cov.coverage.'branch-rate' * 100, 2)
+            @(
+              "### C Coverage (${{ matrix.name }})"
+              ""
+              "| Metric | Value | Threshold |"
+              "|--------|-------|-----------|"
+              "| Lines | ${lineRate}% ($($cov.coverage.'lines-covered') / $($cov.coverage.'lines-valid')) | >= ${{ matrix.coverage_min_lines }}% |"
+              "| Branches | ${branchRate}% ($($cov.coverage.'branches-covered') / $($cov.coverage.'branches-valid')) | — |"
+            ) | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
           }
-          if ($failed) { exit 1 }
 
       - name: Upload C coverage report
         if: ${{ !cancelled() && matrix.coverage_min_lines }}
@@ -187,7 +181,7 @@ jobs:
             build/ci/${{ matrix.name }}/coverage.xml
 
   win-sim-sanitize:
-    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    if: github.event_name == 'pull_request' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
     name: Windows Simulation Sanitizers (ASan + UBSan)
     runs-on: windows-2025
     timeout-minutes: 20
@@ -244,21 +238,16 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - name: arm-none-eabi-full
+          - name: arm-none-eabi
             target: arm-none-eabi
-            config: ci/baremetal/configs/test.config
+            configs: >-
+              full:ci/baremetal/configs/test.config
+              minimal:ci/baremetal/configs/minimal.config
+              extra:ci/baremetal/configs/extra.config
             apt_packages: gcc-arm-none-eabi binutils-arm-none-eabi libnewlib-arm-none-eabi
-          - name: arm-none-eabi-minimal
-            target: arm-none-eabi
-            config: ci/baremetal/configs/minimal.config
-            apt_packages: gcc-arm-none-eabi binutils-arm-none-eabi libnewlib-arm-none-eabi
-          - name: arm-none-eabi-extra
-            target: arm-none-eabi
-            config: ci/baremetal/configs/extra.config
-            apt_packages: gcc-arm-none-eabi binutils-arm-none-eabi libnewlib-arm-none-eabi
-          - name: riscv32-full
+          - name: riscv32
             target: riscv32
-            config: ci/baremetal/configs/test.config
+            configs: full:ci/baremetal/configs/test.config
             apt_packages: gcc-riscv64-unknown-elf binutils-riscv64-unknown-elf picolibc-riscv64-unknown-elf
     steps:
       - name: Checkout
@@ -276,7 +265,19 @@ jobs:
           dpkg-query -W ${{ matrix.apt_packages }}
 
       - name: Cross-compile mrX core & tests
-        run: python ci/run.py --skip-scripts --target ${{ matrix.target }} --config ${{ matrix.config }} --build-dir build/ci/${{ matrix.name }}
+        env:
+          TARGET: ${{ matrix.target }}
+          CONFIGS: ${{ matrix.configs }}
+        run: |
+          failed=0
+          read -r -a entries <<< "$CONFIGS"
+          for entry in "${entries[@]}"; do
+            preset="${entry%%:*}"
+            cfg="${entry#*:}"
+            echo "=== Bare-metal config: ${TARGET}-${preset} (${cfg}) ==="
+            python ci/run.py --skip-scripts --target "$TARGET" --config "$cfg" --werror --build-dir "build/ci/${TARGET}-${preset}" || failed=1
+          done
+          exit "$failed"
 
   stm32-compile:
     name: STM32 Platform Compile (${{ matrix.chip }})
@@ -300,9 +301,6 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends gcc-arm-none-eabi libnewlib-arm-none-eabi
           dpkg-query -W gcc-arm-none-eabi libnewlib-arm-none-eabi
-
-      - name: Install mrX STM32 platform
-        run: python scripts/cli.py platform install -i arch/st/stm32/install.toml
 
       - name: Compile against official STM32Cube headers
         run: python ci/platforms/stm32/compile.py "${{ matrix.chip }}" ${SDK_FLAGS:+"$SDK_FLAGS"}
@@ -330,9 +328,6 @@ jobs:
           unzip -q "$RUNNER_TEMP/$archive" -d "$RUNNER_TEMP"
           "$RUNNER_TEMP/${archive%.zip}/bin/riscv-none-elf-gcc" --version
           echo "$RUNNER_TEMP/${archive%.zip}/bin" >> "$GITHUB_PATH"
-
-      - name: Install mrX CH32 platform
-        run: python scripts/cli.py platform install -i arch/wch/ch32/install.toml
 
       - name: Compile against official WCH EVT headers
         env:
@@ -365,8 +360,22 @@ jobs:
           sudo apt-get install -y --no-install-recommends gcc-arm-none-eabi libnewlib-arm-none-eabi
           dpkg-query -W gcc-arm-none-eabi libnewlib-arm-none-eabi
 
-      - name: Install mrX Zynq-7000 platform
-        run: python scripts/cli.py platform install -i arch/xilinx/zynq7000/install.toml
-
       - name: Compile against official ZedBoard classic BSP headers
         run: python ci/platforms/compile.py zed ${SDK_FLAGS:+"$SDK_FLAGS"}
+
+  cmake-consumer:
+    if: github.event_name != 'schedule'
+    name: External CMake Consumer (mrX::mrx)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup Python
+        uses: ./.github/actions/setup-ci-python
+
+      - name: Configure, build, link, and run external consumer
+        run: python ci/consumer/run.py

@@ -43,19 +43,26 @@ typedef struct mr_workqueue {
     mr_timer_t timer;
     mr_list_t tlist;
     mr_list_t list;
+    mr_list_t idle;
 #if defined(MR_USE_WORKQUEUE_HOOK)
     const mr_workqueue_hook_t *hook;
     mr_atomic_t depth;
 #endif /* defined(MR_USE_WORKQUEUE_HOOK) */
 } mr_workqueue_t;
 
+/* Work state type */
+typedef union mr_work_state {
+    mr_workqueue_t *queue;
+    mr_tick_t tick;
+} mr_work_state_t;
+
 /* Work type */
 MR_CLAZZES_EXPORT(work);
 typedef struct mr_work {
     mr_object_t parent;
+    mr_workqueue_t *pending;
+    mr_work_state_t state;
     mr_list_t list;
-    mr_ptr_t queue;
-    mr_tick_t tick;
     mr_ptr_t entry;
     mr_ptr_t param;
 } mr_work_t;
@@ -198,9 +205,9 @@ MR_INLINE mr_bool_t mr_workqueue_put(mr_workqueue_t *queue) {
 #define MR_WORK_DERIVE_INIT(_work, _clazz, _entry, _param)                     \
     {                                                                          \
         .parent = MR_OBJECT_INIT(_clazz),                                      \
+        .pending = MR_NULL,                                                    \
+        .state.queue = MR_NULL,                                                \
         .list = MR_LIST_INIT(&(_work)->list),                                  \
-        .queue = MR_NULL,                                                      \
-        .tick = 0,                                                             \
         .entry = (_entry),                                                     \
         .param = (_param),                                                     \
     }
@@ -283,7 +290,7 @@ mr_err_t mr_work_delayed_schedule(mr_work_t *work, mr_tick_t tick);
  * @param _work The work.
  * @return MR_TRUE if the work is running, MR_FALSE otherwise.
  */
-#define MR_WORK_IS_RUNNING(_work)       (!mr_list_is_empty(&(_work)->list))
+#define MR_WORK_IS_RUNNING(_work)       ((_work)->pending != MR_NULL)
 
 /**
  * @brief This function cancels a work.
@@ -294,23 +301,15 @@ mr_err_t mr_work_delayed_schedule(mr_work_t *work, mr_tick_t tick);
 mr_err_t mr_work_cancel(mr_work_t *work);
 
 /**
- * @brief This function binds a work to a workqueue.
+ * @brief This function binds an idle work to a workqueue.
  *
  * @param work The work.
  * @param queue The workqueue.
  * @return 0 on success, a negative error code on failure.
+ *
+ * @note An idle work stays linked until rebound or deleted.
  */
-MR_INLINE mr_err_t mr_work_bind(mr_work_t *work, mr_workqueue_t *queue) {
-    /* Check parameter */
-    MR_ASSERT((work != MR_NULL) && MR_OBJECT_IS_INITED(work));
-    MR_ASSERT(MR_OBJECT_IS_CLAZZES(work, work));
-    MR_ASSERT((queue != MR_NULL) && MR_OBJECT_IS_INITED(queue));
-    MR_ASSERT(MR_OBJECT_IS_CLAZZES(queue, workqueue));
-
-    /* Set workqueue */
-    work->queue = queue;
-    return 0;
-}
+mr_err_t mr_work_bind(mr_work_t *work, mr_workqueue_t *queue);
 
 /**
  * @brief This function gets a work.

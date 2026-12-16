@@ -52,13 +52,10 @@ htmlcov/
 mr_config.h
 mr_hardgen.h
 /.platform/
-/.mrx-ci.lock
 /platform/*
 !/platform/.gitkeep
-modules/xrpc/idl.c
 include/mrX/mr_config.h
 include/mrX/mr_hardgen.h
-include/mrX/modules/xrpc/mr_xrpc_idl.h
 include/mrX/platform/*
 !include/mrX/platform/.gitkeep
 

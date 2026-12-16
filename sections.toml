@@ -21,11 +21,3 @@ output = ".text"
 keep = true
 sort = true
 comment = "Driver"
-
-[[section]]
-name = "xrpc"
-input = "mr_xrpc.*"
-output = ".text"
-keep = true
-sort = true
-comment = "xrpc"

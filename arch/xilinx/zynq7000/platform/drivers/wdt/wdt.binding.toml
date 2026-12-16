@@ -1,0 +1,3 @@
+compatible = "xlnx,zynq7000-scu-wdt"
+description = "Xilinx Zynq-7000 SCU Watchdog Timer"
+bus = "wdt"

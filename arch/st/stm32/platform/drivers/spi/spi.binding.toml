@@ -1,0 +1,102 @@
+compatible = "st,stm32-spi"
+description = "STM32 SPI controller"
+include = ["st,stm32-common"]
+bus = "spi"
+
+[properties."st,spix"]
+type = "ident"
+required = true
+description = "CMSIS SPI peripheral identifier (e.g. SPI1)"
+
+[properties."st,sck"]
+type = "tuple"
+elements = [
+    { type = "ref", target-bus = "gpio" },
+    { type = "int", min = 0, max = 15 },
+]
+description = "SCK GPIO specifier <&gpio pin>"
+
+[properties."st,mosi"]
+type = "tuple"
+elements = [
+    { type = "ref", target-bus = "gpio" },
+    { type = "int", min = 0, max = 15 },
+]
+description = "MOSI GPIO specifier <&gpio pin>"
+
+[properties."st,miso"]
+type = "tuple"
+elements = [
+    { type = "ref", target-bus = "gpio" },
+    { type = "int", min = 0, max = 15 },
+]
+description = "MISO GPIO specifier <&gpio pin>"
+
+[properties."st,sck-af"]
+type = "int"
+min = 0
+max = 15
+description = "Alternate function index for SCK pin"
+
+[properties."st,mosi-af"]
+type = "int"
+min = 0
+max = 15
+description = "Alternate function index for MOSI pin"
+
+[properties."st,miso-af"]
+type = "int"
+min = 0
+max = 15
+description = "Alternate function index for MISO pin"
+
+[properties."st,cs"]
+type = "tuple-array"
+required = true
+min-items = 1
+elements = [
+    { type = "ref", target-bus = "gpio" },
+    { type = "int", min = 0, max = 15 },
+]
+description = "Chip-select GPIO specifiers <&gpio pin>, ..."
+
+[properties."st,rx-dma"]
+type = "tuple"
+elements = [
+    { type = "ref", target-bus = "dma" },
+    { type = "int", min = 0, max = 15 },
+]
+description = "Optional RX DMA specifier <&dma channel>"
+
+[properties."st,tx-dma"]
+type = "tuple"
+elements = [
+    { type = "ref", target-bus = "dma" },
+    { type = "int", min = 0, max = 15 },
+]
+description = "Optional TX DMA specifier <&dma channel>"
+
+[properties."st,irqn"]
+type = "ident"
+requires = ["st,irq-handler"]
+description = "Optional SPI NVIC IRQn identifier"
+
+[properties."st,irq-handler"]
+type = "ident"
+requires = ["st,irqn"]
+description = "Optional SPI IRQ handler function name"
+
+[properties."st,timeout-ms"]
+type = "int"
+min = 1
+description = "Optional transfer timeout in milliseconds"
+
+[properties."st,slave-rx-fifo"]
+type = "int"
+min = 1
+description = "Optional slave RX FIFO capacity in frames"
+
+[properties."st,slave-tx-fifo"]
+type = "int"
+min = 1
+description = "Optional slave TX FIFO capacity in frames"

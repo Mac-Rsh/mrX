@@ -406,6 +406,42 @@ MR_TEST(spi, stream_dispatch) {
     /* Delete SPI driver */
     MR_TEST_EXPECT_EQ_INT(mr_spi_del(&drv), 0);
 }
+
+MR_TEST(spi, stream_stop_on_shutdown_and_delete) {
+    mr_spi_stream_config_t config;
+    test_spi_context_t ctx;
+    mr_spi_data_t data;
+    mr_spi_msg_t msg;
+    mr_driver_t drv;
+
+    /* Init SPI */
+    ctx = (test_spi_context_t){0};
+    data = (mr_spi_data_t){0};
+    msg = (mr_spi_msg_t){.tx_buf = "ab", .tx_len = 2U};
+    config = (mr_spi_stream_config_t){.circular = MR_FALSE};
+    MR_TEST_ASSERT_EQ_INT(
+        mr_spi_init(&drv, &data, &ctx, (mr_spi_ops_t *)&__test_spi_ops), 0);
+    MR_TEST_ASSERT_EQ_INT(mr_driver_setup(&drv), 0);
+    MR_TEST_ASSERT_EQ_INT(mr_spi_stream_start(&drv, 0U, &msg, &config), 0);
+    MR_TEST_EXPECT_EQ_INT(ctx.busy, MR_TRUE);
+
+    /* Normal shutdown propagates stream stop error */
+    ctx.error = -MR_EIO;
+    MR_TEST_EXPECT_EQ_INT(mr_driver_shutdown(&drv), -MR_EIO);
+    MR_TEST_EXPECT_NE_INT(MR_DRIVER_IS_SETUP(&drv), 0);
+    MR_TEST_EXPECT_EQ_INT(ctx.busy, MR_TRUE);
+
+    /* Successful shutdown stops active stream */
+    ctx.error = 0;
+    MR_TEST_EXPECT_EQ_INT(mr_driver_shutdown(&drv), 0);
+    MR_TEST_EXPECT_EQ_INT(ctx.busy, MR_FALSE);
+
+    /* Deletion ignores stream stop errors once the driver is dying */
+    MR_TEST_ASSERT_EQ_INT(mr_driver_setup(&drv), 0);
+    MR_TEST_ASSERT_EQ_INT(mr_spi_stream_start(&drv, 0U, &msg, &config), 0);
+    ctx.error = -MR_EIO;
+    MR_TEST_EXPECT_EQ_INT(mr_spi_del(&drv), 0);
+}
 #endif /* defined(MR_USE_DRIVER_SPI_STREAM) */
 
 #define MR_HT_COMPAT                    test_driver_spi

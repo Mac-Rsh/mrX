@@ -1,0 +1,62 @@
+compatible = ["gpio_hc595", "gpio,hc595"]
+description = "74HC595 serial-in parallel-out GPIO expander"
+include = ["mrx,gpio-controller"]
+
+[properties.ser]
+type = "tuple"
+required = true
+elements = [
+    { type = "ref", target-bus = "gpio" },
+    { type = "int", min = 0 },
+]
+description = "Serial data input pin specifier <&gpio pin>"
+
+[properties.srclk]
+type = "tuple"
+required = true
+elements = [
+    { type = "ref", target-bus = "gpio" },
+    { type = "int", min = 0 },
+]
+description = "Shift register clock pin specifier <&gpio pin>"
+
+[properties.rclk]
+type = "tuple"
+required = true
+elements = [
+    { type = "ref", target-bus = "gpio" },
+    { type = "int", min = 0 },
+]
+description = "Storage register latch clock pin specifier <&gpio pin>"
+
+[properties.oe]
+type = "tuple"
+elements = [
+    { type = "ref", target-bus = "gpio" },
+    { type = "int", min = 0 },
+]
+description = "Optional output-enable pin specifier <&gpio pin>"
+
+[properties.srclr]
+type = "tuple"
+elements = [
+    { type = "ref", target-bus = "gpio" },
+    { type = "int", min = 0 },
+]
+description = "Optional shift-register clear pin specifier <&gpio pin>"
+
+[properties.cascade-num]
+type = "int"
+min = 1
+max = 4
+description = "Number of cascaded 74HC595 devices (1..4)"
+
+[properties.exist-mask]
+type = "int"
+min = 0
+description = "Bitmask of valid output pins"
+
+[properties.invert-mask]
+type = "int"
+min = 0
+description = "Active-low pin inversion mask"

@@ -5,6 +5,7 @@
 
 from argparse import ArgumentParser, Namespace
 from pathlib import Path
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -14,11 +15,11 @@ if str(SCRIPTS_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPTS_DIR))
 
 from framework.command import Command, CommandResult, CommandSpec
-from framework.completion import _split_path_prefix, complete_parser
+from framework.completion import RegistryCompleter, _split_path_prefix, complete_parser
 from framework.console import Console
 from framework.context import CommandContext, SessionState
 from framework.diagnostics import Diagnostic, DiagnosticLevel
-from framework.parser import CommandParser, ParserExit, adopt_parser
+from framework.parser import CommandParser
 from framework.parser import action_is_repeatable, positional_actions
 from framework.registry import CommandRegistrationError, CommandRegistry
 from framework.runner import CommandRunner
@@ -66,6 +67,32 @@ class _SelfReferentialCommand(Command):
 class FrameworkTests(unittest.TestCase):
     """Regression tests for framework components."""
 
+    def test_directory_entry_point_shares_help(self) -> None:
+        root = SCRIPTS_DIR.parent
+        invocations = (
+            ("scripts", "--help"),
+            ("scripts", "help"),
+            ("scripts",),
+            ("-m", "scripts", "--help"),
+            ("-m", "scripts", "help"),
+            ("-m", "scripts"),
+        )
+        expected = None
+        for arguments in invocations:
+            with self.subTest(arguments=arguments):
+                result = subprocess.run(
+                    [sys.executable, *arguments], cwd=root,
+                    stdin=subprocess.DEVNULL, capture_output=True, text=True,
+                    timeout=10,
+                )
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertIn("Usage: python scripts ", result.stdout)
+                for name in ("echo", "kconfig", "mdk", "platform", "sections"):
+                    self.assertIn(name, result.stdout)
+                if expected is None:
+                    expected = result.stdout
+                self.assertEqual(result.stdout, expected)
+
     def test_hidden_parent_hides_visible_children(self) -> None:
         registry = CommandRegistry()
         visible_child = _DummyCommand("child", hidden=False)
@@ -86,16 +113,61 @@ class FrameworkTests(unittest.TestCase):
         with self.assertRaises(CommandRegistrationError):
             registry.register(_SelfReferentialCommand())
 
-    def test_adopt_parser_protects_subparsers(self) -> None:
-        parser = ArgumentParser(prog="test")
-        subparsers = parser.add_subparsers(dest="sub")
-        sub = subparsers.add_parser("run")
-        sub.add_argument("--flag", required=True)
-        adopt_parser(parser)
+    def test_plain_command_skips_interactive_ui_and_unrelated_plugins(self) -> None:
+        result = subprocess.run(
+            [sys.executable, "-c",
+             "import runpy, sys; sys.modules.update(dict.fromkeys("
+             "['prompt_toolkit', 'rich', 'plugins.mdk', 'plugins.sections'])); "
+             "runpy.run_path('scripts', run_name='__main__')",
+             "--verbose", "--no-color", "echo", "standalone"],
+            cwd=SCRIPTS_DIR.parent, stdin=subprocess.DEVNULL,
+            capture_output=True, text=True, timeout=10,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.strip(), "standalone")
+        self.assertEqual(result.stderr, "")
 
-        with self.assertRaises(ParserExit) as ctx:
-            parser.parse_args(["run"])
-        self.assertEqual(ctx.exception.status, 2)
+    def test_completion_tracks_session_and_directory_changes(self) -> None:
+        from framework.builtins import CdCommand
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "base").mkdir()
+            (root / "Beta").mkdir()
+            (root / "beta.txt").touch()
+            session = SessionState(cwd=root)
+            registry = CommandRegistry()
+            registry.register(CdCommand(session))
+            completer = RegistryCompleter(registry, CommandParser("test"), session)
+            line = split_for_completion("cd b")
+
+            def candidates():
+                return [item.value.rstrip("/\\") for item in completer.complete_line(line)]
+
+            self.assertEqual(candidates(), ["base", "Beta"])
+            session.cwd = root / "base"
+            self.assertEqual(candidates(), [])
+            (session.cwd / "board").mkdir()
+            self.assertEqual(candidates(), ["board"])
+
+    def test_nested_argparse_help_and_errors_are_captured(self) -> None:
+        class NestedCommand(_DummyCommand):
+            def configure(self, parser: ArgumentParser) -> None:
+                sub = parser.add_subparsers(dest="sub").add_parser("run")
+                sub.add_argument("--flag", required=True)
+
+        node = CommandRegistry().register(NestedCommand("nested"))
+        parser = CommandParser("test")
+
+        help_result = parser.parse(node, ["run", "--help"])
+        self.assertEqual(help_result.exit_code, 0)
+        self.assertIn("usage: test nested run", help_result.output[0][0])
+        self.assertFalse(help_result.output[0][1])
+
+        error_result = parser.parse(node, ["run"])
+        self.assertEqual(error_result.exit_code, 2)
+        self.assertIn("--flag", error_result.output[-1][0])
+        self.assertTrue(all(error for _, error in error_result.output))
 
     def test_positional_named_help_and_extend_action(self) -> None:
         parser = ArgumentParser(prog="test")

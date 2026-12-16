@@ -69,9 +69,8 @@ static mr_err_t uart_init(const mr_driver_t *drv) {
 static mr_err_t uart_deinit(const mr_driver_t *drv) {
     const mr_uart_ops_t *ua_ops;
     mr_uart_data_t *ua_data;
-#if defined(MR_USE_DRIVER_UART_STREAM)
+    mr_uart_config_t config;
     mr_err_t ret;
-#endif /* defined(MR_USE_DRIVER_UART_STREAM) */
 
     /* Check parameter */
     MR_ASSERT(MR_DRIVER_DATA(drv) != MR_NULL);
@@ -80,24 +79,30 @@ static mr_err_t uart_deinit(const mr_driver_t *drv) {
     /* Get UART operations and data */
     ua_ops = (const mr_uart_ops_t *)MR_DRIVER_OPS(drv);
     ua_data = (mr_uart_data_t *)MR_DRIVER_DATA(drv);
+    MR_ASSERT(ua_ops->configure != MR_NULL);
 
 #if defined(MR_USE_DRIVER_UART_STREAM)
     /* Stop the streams */
     if (ua_ops->rx_stream_stop) {
         ret = ua_ops->rx_stream_stop(drv);
-        if ((ret != 0) && !MR_DRIVER_IS_DYING(drv)) {
+        if ((ret != 0) && (!MR_DRIVER_IS_DYING(drv))) {
             return ret;
         }
     }
     if (ua_ops->tx_stream_stop) {
         ret = ua_ops->tx_stream_stop(drv);
-        if ((ret != 0) && !MR_DRIVER_IS_DYING(drv)) {
+        if ((ret != 0) && (!MR_DRIVER_IS_DYING(drv))) {
             return ret;
         }
     }
-#else
-    MR_IGNORE(ua_ops);
 #endif /* defined(MR_USE_DRIVER_UART_STREAM) */
+
+    /* Disable UART controller */
+    config = (mr_uart_config_t){0};
+    ret = ua_ops->configure(drv, &config);
+    if ((ret != 0) && (!MR_DRIVER_IS_DYING(drv))) {
+        return ret;
+    }
 
     /* Deinit UART event */
     mr_waitable_del(&ua_data->event);

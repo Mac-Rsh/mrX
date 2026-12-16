@@ -9,7 +9,7 @@
 | 功能宏 | `MR_USE_FS_RAMFS`（依赖 `MR_USE_FS`）                                                                                                                 |
 | 头文件 | `<mrX/fs/mr_fs_file.h>`（无独立公共头，通过 VFS 接口访问）                                                                                            |
 | 依赖   | [文件系统 VFS](fs.md)、[FIFO](../kernel/fifo.md)（`MR_USE_FS_RAMFS_FIFO`）、[内存分配 Malloc](../libc/malloc.md)、[内核初始化](../kernel/initcall.md) |
-| 测试   | `test/fs/ramfs.c`                                                                                                                                   |
+| 测试   | `test/fs/ramfs.c`                                                                                                                                     |
 
 ## 配置
 

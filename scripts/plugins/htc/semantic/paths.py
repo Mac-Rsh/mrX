@@ -14,10 +14,16 @@ semantic building, modification, deletion, and reference resolution.
 
 
 def normalize_unit_address(address: str | None) -> str | None:
-    """Normalize a comma-separated DTS unit address to lowercase."""
+    """Normalize hex addresses without changing bus-specific identifiers."""
     if address is None:
         return None
-    return ",".join(part.lower() for part in address.split(","))
+    parts = address.split(",")
+    return address.lower() if all(is_hex_address(part) for part in parts) else address
+
+
+def is_hex_address(part: str) -> bool:
+    """Return whether a unit-address component is a bare hex number."""
+    return bool(part) and all(char in "0123456789abcdefABCDEF" for char in part)
 
 
 def node_segment(name: str, address: str | None) -> str:

@@ -48,6 +48,7 @@ class TokenType(Enum):
     TILDE = "~"
     BANG = "!"
     QUESTION = "?"
+    BACKSLASH = "\\"
     EOF = "EOF"
 
 

@@ -1,0 +1,8 @@
+compatible = "xlnx,zynq7000-ttc"
+description = "Xilinx Zynq-7000 Triple Timer Counter (TTC)"
+bus = "tmr"
+
+[properties."xlnx,device-id"]
+type = ["int", "ident"]
+required = true
+description = "Xilinx XPAR_XTTCPS_*_DEVICE_ID identifier or integer"

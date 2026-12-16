@@ -1,0 +1,54 @@
+compatible = "wch,ch32-i2c"
+description = "WCH CH32 I2C controller"
+bus = "i2c"
+
+[properties."wch,i2cx"]
+type = "ident"
+required = true
+description = "CH32 I2C peripheral identifier (e.g. I2C1)"
+
+[properties."wch,prepare"]
+type = "ident"
+required = true
+description = "Board I2C clock/pin preparation callback"
+
+[properties."wch,timeout-us"]
+type = "int"
+min = 1
+description = "Optional bus timeout in microseconds"
+
+[properties."wch,ev-irqn"]
+type = "ident"
+requires = ["wch,ev-irq-handler"]
+description = "Optional I2C event IRQn identifier"
+
+[properties."wch,ev-irq-handler"]
+type = "ident"
+requires = ["wch,ev-irqn"]
+description = "Optional I2C event IRQ handler function name"
+
+[properties."wch,er-irqn"]
+type = "ident"
+requires = ["wch,er-irq-handler"]
+description = "Optional I2C error IRQn identifier"
+
+[properties."wch,er-irq-handler"]
+type = "ident"
+requires = ["wch,er-irqn"]
+description = "Optional I2C error IRQ handler function name"
+
+[properties."wch,irq-priority"]
+type = "int"
+min = 0
+max = 255
+description = "PFIC interrupt priority value"
+
+[properties."wch,slave-rx-fifo"]
+type = "int"
+min = 1
+description = "Optional slave RX FIFO capacity in bytes"
+
+[properties."wch,slave-tx-fifo"]
+type = "int"
+min = 1
+description = "Optional slave TX FIFO capacity in bytes"

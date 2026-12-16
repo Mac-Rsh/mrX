@@ -16,14 +16,6 @@ static mr_err_t pwm_deinit(const mr_driver_t *drv);
 static void pwm_release(const mr_driver_t *drv);
 MR_DRIVER_CLAZZES_DEFINE(pwm, pwm_init, pwm_deinit, pwm_release);
 
-static mr_bool_t pwm_mask_valid(mr_uint32_t requested, mr_uint32_t available) {
-    return (requested != 0U) && ((requested & ~available) == 0U);
-}
-
-static mr_bool_t pwm_index_valid(mr_uint32_t index, mr_uint32_t available) {
-    return (index < 32U) && ((available & (1U << index)) != 0U);
-}
-
 mr_err_t mr_pwm_configure(mr_driver_t *drv, const mr_pwm_config_t *config) {
     const mr_pwm_ops_t *pwm_ops;
     mr_pwm_state_t state;
@@ -73,6 +65,10 @@ mr_err_t mr_pwm_configuration(mr_driver_t *drv, mr_pwm_config_t *config) {
     return pwm_ops->configuration(drv, config);
 }
 
+static mr_bool_t pwm_index_valid(mr_uint32_t index, mr_uint32_t available) {
+    return (index < 32U) && ((available & (1U << index)) != 0U);
+}
+
 mr_err_t mr_pwm_channel_configure(mr_driver_t *drv, mr_uint32_t channel,
                                   const mr_pwm_channel_config_t *config) {
     const mr_pwm_ops_t *pwm_ops;
@@ -94,14 +90,15 @@ mr_err_t mr_pwm_channel_configure(mr_driver_t *drv, mr_uint32_t channel,
     MR_ASSERT(pwm_ops->state != MR_NULL);
 
     /* Check whether channel exists */
-    if (!pwm_index_valid(channel, pwm_data->channel_mask)) {
+    if (pwm_index_valid(channel, pwm_data->channel_mask)) {
+        channel_bit = 1U << channel;
+    } else {
         return -MR_EINVAL;
     }
-    channel_bit = 1U << channel;
 
     /* Check channel configuration */
-    if ((config->idle > MR_PWM_IDLE_HIGH_Z)
-        || (config->comp && (config->comp_idle > MR_PWM_IDLE_HIGH_Z))) {
+    if ((config->comp && (config->comp_idle > MR_PWM_IDLE_HIGH_Z))
+        || (config->idle > MR_PWM_IDLE_HIGH_Z)) {
         return -MR_EINVAL;
     }
 
@@ -151,37 +148,31 @@ mr_err_t mr_pwm_channel_configuration(mr_driver_t *drv, mr_uint32_t channel,
 mr_err_t mr_pwm_update(mr_driver_t *drv, const mr_pwm_update_t *updates,
                        mr_size_t count) {
     const mr_pwm_ops_t *pwm_ops;
-    mr_pwm_data_t *pwm_data;
-    mr_size_t i;
 
     /* Check parameter */
     MR_DRIVER_ASSERT(drv, MR_DRIVER_TYPE_PWM);
-    MR_ASSERT(MR_DRIVER_DATA(drv) != MR_NULL);
     MR_ASSERT(MR_DRIVER_OPS(drv) != MR_NULL);
     MR_ASSERT((updates != MR_NULL) || (count == 0U));
 
-    /* Get PWM operations and data */
+    /* Get PWM operations */
     pwm_ops = (const mr_pwm_ops_t *)MR_DRIVER_OPS(drv);
-    pwm_data = (mr_pwm_data_t *)MR_DRIVER_DATA(drv);
 
     /* Check whether operation is supported */
     if (!pwm_ops->update) {
         return -MR_ENOSYS;
     }
 
-    /* Check update transaction */
+    /* An empty transaction performs no update */
     if (count == 0U) {
-        /* An empty transaction performs no update */
         return 0;
-    }
-    for (i = 0U; i < count; i++) {
-        if (!pwm_index_valid(updates[i].channel, pwm_data->channel_mask)) {
-            return -MR_EINVAL;
-        }
     }
 
     /* Update PWM channels */
     return pwm_ops->update(drv, updates, count);
+}
+
+static mr_bool_t pwm_mask_valid(mr_uint32_t requested, mr_uint32_t available) {
+    return (requested != 0U) && ((requested & ~available) == 0U);
 }
 
 mr_err_t mr_pwm_start(mr_driver_t *drv, mr_uint32_t channels) {
@@ -405,8 +396,8 @@ static mr_err_t pwm_init(const mr_driver_t *drv) {
     pwm_data = (mr_pwm_data_t *)MR_DRIVER_DATA(drv);
 
     /* Check PWM instance resources */
-    if ((pwm_data->channel_mask == 0U)
-        || ((pwm_data->comp_mask & ~pwm_data->channel_mask) != 0U)) {
+    if (((pwm_data->comp_mask & ~pwm_data->channel_mask) != 0U)
+        || (pwm_data->channel_mask == 0U)) {
         return -MR_EINVAL;
     }
 
@@ -419,13 +410,36 @@ static mr_err_t pwm_init(const mr_driver_t *drv) {
 }
 
 static mr_err_t pwm_deinit(const mr_driver_t *drv) {
+    const mr_pwm_ops_t *pwm_ops;
     mr_pwm_data_t *pwm_data;
+    mr_pwm_state_t state;
+    mr_uint32_t running;
+    mr_err_t ret;
 
     /* Check parameter */
     MR_ASSERT(MR_DRIVER_DATA(drv) != MR_NULL);
+    MR_ASSERT(MR_DRIVER_OPS(drv) != MR_NULL);
 
-    /* Get PWM data */
+    /* Get PWM operations and data */
+    pwm_ops = (const mr_pwm_ops_t *)MR_DRIVER_OPS(drv);
     pwm_data = (mr_pwm_data_t *)MR_DRIVER_DATA(drv);
+    MR_ASSERT(pwm_ops->stop != MR_NULL);
+    MR_ASSERT(pwm_ops->state != MR_NULL);
+
+    /* Stop running PWM channels */
+    ret = pwm_ops->state(drv, &state);
+    if ((ret != 0) && (!MR_DRIVER_IS_DYING(drv))) {
+        return ret;
+    }
+    if (ret == 0) {
+        running = state.running_mask & pwm_data->channel_mask;
+        if (running != 0U) {
+            ret = pwm_ops->stop(drv, running);
+            if ((ret != 0) && (!MR_DRIVER_IS_DYING(drv))) {
+                return ret;
+            }
+        }
+    }
 
     /* Deinit PWM event */
     mr_waitable_del(&pwm_data->event);

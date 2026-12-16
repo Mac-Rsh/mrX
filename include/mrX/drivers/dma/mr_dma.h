@@ -475,10 +475,12 @@ MR_INLINE mr_err_t mr_dma_event_attach(mr_driver_t *drv, mr_uint32_t channel,
  * @param _ops The DMA operations.
  */
 #define MR_HT_DMA_INSTALL(_id, _priv, _ops)                                    \
-    static mr_dma_data_t MR_CAT(__mr_dma_data_, _id) = MR_DMA_DATA_INIT(       \
-        MR_HT_DRIVER_PROP_OR(_id, exist_mask, 0xffffffffffffffffULL));         \
+    static mr_dma_data_t MR_CAT(__mr_dma_data_, MR_HT_DRIVER_NAME(_id))        \
+        = MR_DMA_DATA_INIT(                                                    \
+            MR_HT_DRIVER_PROP_OR(_id, exist_mask, 0xffffffffffffffffULL));     \
     MR_HT_DRIVER_INSTALL(_id, MR_DRIVER_CLAZZES_STATIK(dma),                   \
-                         MR_DRIVER_TYPE_DMA, &MR_CAT(__mr_dma_data_, _id),     \
+                         MR_DRIVER_TYPE_DMA,                                   \
+                         &MR_CAT(__mr_dma_data_, MR_HT_DRIVER_NAME(_id)),      \
                          _priv, _ops)
 
 /* HardTree DMA specification type */

@@ -1,0 +1,22 @@
+name = "mrx,gpio-controller"
+description = "Common mrX GPIO controller properties (MR_HT_GPIO_INSTALL)"
+bus = "gpio"
+
+[properties.gpio-controller]
+type = "bool"
+description = "Indicates a GPIO controller"
+
+[properties."#gpio-cells"]
+type = "int"
+min = 0
+description = "Number of cells in a GPIO specifier"
+
+[properties.exist-mask]
+type = "int"
+min = 0
+description = "Bitmask of valid pins on this GPIO port"
+
+[properties.invert-mask]
+type = "int"
+min = 0
+description = "Bitmask of active-low inverted pins"

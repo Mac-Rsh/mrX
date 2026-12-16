@@ -597,7 +597,8 @@ MR_INLINE mr_err_t mr_eth_event_raise(mr_driver_t *drv, mr_uint32_t events,
     mr_eth_data_t *eth_data;
 
     /* Check parameter */
-    MR_DRIVER_ASSERT(drv, MR_DRIVER_TYPE_ETH);
+    MR_DRIVER_ASSERT_TYPE(drv, MR_DRIVER_TYPE_ETH);
+    MR_ASSERT(MR_DRIVER_IS_SETUP(drv));
     MR_ASSERT(MR_DRIVER_DATA(drv) != MR_NULL);
 
     /* Get ETH data */
@@ -662,7 +663,7 @@ MR_INLINE mr_err_t mr_eth_event_raise(mr_driver_t *drv, mr_uint32_t events,
  * @param _ops The ETH operations.
  */
 #define MR_HT_ETH_INSTALL(_id, _priv, _ops)                                    \
-    static mr_eth_data_t MR_CAT(__mr_eth_data_, _id) = {                       \
+    static mr_eth_data_t MR_CAT(__mr_eth_data_, MR_HT_DRIVER_NAME(_id)) = {    \
         .config = {                                                            \
             .mac = MR_HT_DRIVER_PROP(_id, mac),                                \
             .loopback = MR_HT_DRIVER_PROP_OR(                                  \
@@ -681,7 +682,8 @@ MR_INLINE mr_err_t mr_eth_event_raise(mr_driver_t *drv, mr_uint32_t events,
         },                                                                     \
     };                                                                         \
     MR_HT_DRIVER_INSTALL(_id, MR_DRIVER_CLAZZES_STATIK(eth),                   \
-                         MR_DRIVER_TYPE_ETH, &MR_CAT(__mr_eth_data_, _id),     \
+                         MR_DRIVER_TYPE_ETH,                                   \
+                         &MR_CAT(__mr_eth_data_, MR_HT_DRIVER_NAME(_id)),      \
                          _priv, _ops)
 #endif /* defined(MR_USE_DRIVER_ETH) */
 

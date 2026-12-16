@@ -51,23 +51,13 @@ void example(void) {
 - **分配与对齐**：分配块按 `MR_HEAP_ALIGN_SIZE`（至少 8 字节）对齐，实际可用大小可能大于请求值，可通过
   `mr_malloc_usable_size` 查询。`mr_malloc(0)` 或空间不足返回 `MR_NULL`，空间不足同时递增
   `fail_count`。
-- **清零与重分配**：`mr_calloc(num, size)` 仅清零请求的 `num * size`
-  字节（不承诺清零因未拆分而多出的尾部），乘积溢出或为 0 返回 `MR_NULL`。
-  `mr_realloc` 在对齐后目标大小不超过原块可用大小时原地缩容并直接返回原指针（剩余空间大于
-  `HEAP_SPLIT_THRESHOLD` 时拆出尾部空闲块）；仅在需要扩展时新分配块、拷贝原块可用大小的数据并释放旧块，不做原地扩展。
-  `mr_realloc(MR_NULL, size)` 等价于 `mr_malloc(size)`，`mr_realloc(mem, 0)`
-  释放旧块并返回 `MR_NULL`；大小对齐溢出或块魔数校验失败返回 `MR_NULL`（不释放旧块）。
+- **清零与重分配**：`mr_calloc(num, size)` 仅清零请求的 `num * size` 字节（不承诺清零因未拆分而多出的尾部），乘积溢出或为 0 返回 `MR_NULL`。`mr_realloc` 在对齐后目标大小不超过原块可用大小时原地缩容并直接返回原指针（剩余空间大于 `HEAP_SPLIT_THRESHOLD` 时拆出尾部空闲块）；需要扩容时先检查紧邻其后是否存在足够大的相邻空闲块，满足则原地合并扩容（剩余空间大于 `HEAP_SPLIT_THRESHOLD` 时拆回尾部空闲块）并返回原指针；无法原地扩容时才新分配块、拷贝原块数据并释放旧块。`mr_realloc(MR_NULL, size)` 等价于 `mr_malloc(size)`，`mr_realloc(mem, 0)` 释放旧块并返回 `MR_NULL`；大小对齐溢出或块魔数校验失败返回 `MR_NULL`（不释放旧块）。
 - **释放与指针前置条件**：`mr_free(MR_NULL)` 和 `mr_malloc_usable_size(MR_NULL)`
   安全。非空参数必须是当前内置分配器返回且尚未释放的块首地址，不可重复释放或传入野指针；魔数校验只在读取块头之后进行，无法防野指针越界读。
 - **碎片与选型**：内置堆采用首次适应（first-fit）+ 按地址升序空闲链 + 相邻空闲块双向合并。
   `mr_malloc` 与 `mr_free`
   最坏时间复杂度与空闲碎片数成正比。固定大小对象的频繁分配/释放建议使用无碎片的 [Slab](../kernel/slab.md)。
-- **并发与中断安全**：`mr_malloc`、`mr_free`、`mr_realloc` 与 `mr_heap_information`
-  通过平台关中断（
-  `mr_port_irq_disable/enable`）保护堆链表（`mr_realloc` 扩容路径分步调用
-  `mr_malloc`/`mr_free`，非单次原子关中断），最坏关中断时长随碎片数线性增长，不建议作为通用
-  ISR-safe 接口。`mr_malloc_usable_size` 无锁；`mr_heap_region_add`
-  无锁，仅限初始化阶段外部串行调用。
+- **并发与中断安全**：`mr_malloc`、`mr_free`、`mr_realloc` 与 `mr_heap_information` 通过平台关中断（`mr_port_irq_disable/enable`）保护堆链表（`mr_realloc` 无法原地扩容而回退到新分配路径时会分步调用 `mr_malloc`/`mr_free`，非单次原子关中断），最坏关中断时长随碎片数线性增长，不建议作为通用 ISR-safe 接口。`mr_malloc_usable_size` 无锁；`mr_heap_region_add` 无锁，仅限初始化阶段外部串行调用。
 
 ## API 速查
 

@@ -1,0 +1,18 @@
+compatible = ["adc_mcp3008", "adc,mcp3008"]
+description = "Microchip MCP3008 8-channel 10-bit SPI ADC"
+bus = "adc"
+
+[properties.spi]
+type = "tuple"
+required = true
+elements = [
+    { type = "ref", target-bus = "spi" },
+    { type = "int", min = 0 },
+]
+description = "SPI bus and chip-select specifier <&spi cs>"
+
+[properties.exist-mask]
+type = "int"
+min = 0
+max = 0xff
+description = "8-bit mask of enabled ADC channels"

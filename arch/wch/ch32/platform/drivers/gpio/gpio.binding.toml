@@ -1,0 +1,30 @@
+compatible = "wch,ch32-gpio"
+description = "WCH CH32 GPIO port controller"
+include = ["mrx,gpio-controller"]
+
+[properties."wch,gpiox"]
+type = "ident"
+required = true
+description = "CH32 GPIO port identifier (e.g. GPIOA)"
+
+[properties."wch,clock-mask"]
+type = ["int", "ident"]
+required = true
+description = "RCC APB2 peripheral clock enable mask (e.g. RCC_IOPAEN)"
+
+[properties."wch,port-source"]
+type = ["int", "ident"]
+required = true
+description = "AFIO/EXTI port source index"
+
+[properties."wch,exti-mask"]
+type = "int"
+min = 0
+max = 0xffff
+description = "Bitmask of pins enabled for EXTI events"
+
+[properties.exist-mask]
+max = 0xffff
+
+[properties.invert-mask]
+max = 0xffff

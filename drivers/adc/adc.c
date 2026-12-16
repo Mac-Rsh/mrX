@@ -103,7 +103,7 @@ static mr_err_t adc_deinit(const mr_driver_t *drv) {
     /* Stop the stream */
     if (ad_ops->stream_stop) {
         ret = ad_ops->stream_stop(drv);
-        if ((ret != 0) && !MR_DRIVER_IS_DYING(drv)) {
+        if ((ret != 0) && (!MR_DRIVER_IS_DYING(drv))) {
             return ret;
         }
     }

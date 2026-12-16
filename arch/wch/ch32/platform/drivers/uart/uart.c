@@ -344,6 +344,40 @@ static mr_err_t uart_configure(const mr_driver_t *drv,
         return -MR_EINVAL;
     }
 
+    /* Stop controller when baud_rate == 0 */
+    if (config->baud_rate == 0U) {
+        /* Disable interrupt */
+        mask = mr_port_irq_disable();
+
+#if defined(UART_USE_STREAM)
+        if ((priv->rx_dma.active || priv->tx_dma.active)
+            && (!MR_DRIVER_IS_DYING(drv))) {
+            ret = -MR_EBUSY;
+            goto _exit;
+        }
+#endif /* defined(UART_USE_STREAM) */
+        if (priv->initialized && (priv->config.mode != MR_UART_MODE_RX)
+            && ((priv->instance->STATR & USART_STATR_TC) == 0U)
+            && (!MR_DRIVER_IS_DYING(drv))) {
+            ret = -MR_EBUSY;
+            goto _exit;
+        }
+        if (priv->initialized) {
+            priv->instance->CTLR1 &= ~USART_CTLR1_UE;
+            frame = (uart_frame_t){0};
+            uart_configure_pins(priv, &frame);
+            priv->instance->CTLR1 = 0U;
+            priv->instance->CTLR2 = 0U;
+            priv->instance->CTLR3 = 0U;
+            priv->rx_pending = MR_FALSE;
+            priv->initialized = MR_FALSE;
+        }
+        priv->events = 0U;
+        priv->config = *config;
+        ret = 0;
+        goto _exit;
+    }
+
     /* Build UART frame */
     ret = uart_make_frame(priv->instance, config, &frame);
     if (ret != 0) {

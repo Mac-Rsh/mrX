@@ -1,0 +1,8 @@
+compatible = "xlnx,zynq7000-i2c"
+description = "Xilinx Zynq-7000 PS I2C controller"
+bus = "i2c"
+
+[properties."xlnx,device-id"]
+type = ["int", "ident"]
+required = true
+description = "Xilinx XPAR_XIICPS_*_DEVICE_ID identifier or integer"

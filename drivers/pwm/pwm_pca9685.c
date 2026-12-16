@@ -371,6 +371,9 @@ static mr_err_t drv_update(const mr_driver_t *drv,
     /* Validate and stage the entire transaction */
     for (i = 0U; i < count; i++) {
         channel = updates[i].channel;
+        if (channel >= PCA9685_CHANNEL_COUNT) {
+            return -MR_EINVAL;
+        }
         bit = 1U << channel;
         if ((seen & bit) != 0U) {
             return -MR_EINVAL;

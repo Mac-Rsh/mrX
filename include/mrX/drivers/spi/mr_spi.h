@@ -587,9 +587,10 @@ MR_INLINE mr_bool_t mr_spi_put(mr_driver_t *drv) {
  * @param _ops The SPI operations.
  */
 #define MR_HT_SPI_INSTALL(_id, _priv, _ops)                                    \
-    static mr_spi_data_t MR_CAT(__mr_spi_data_, _id) = {0};                    \
+    static mr_spi_data_t MR_CAT(__mr_spi_data_, MR_HT_DRIVER_NAME(_id)) = {0}; \
     MR_HT_DRIVER_INSTALL(_id, MR_DRIVER_CLAZZES_STATIK(spi),                   \
-                         MR_DRIVER_TYPE_SPI, &MR_CAT(__mr_spi_data_, _id),     \
+                         MR_DRIVER_TYPE_SPI,                                   \
+                         &MR_CAT(__mr_spi_data_, MR_HT_DRIVER_NAME(_id)),      \
                          _priv, _ops)
 
 /* HardTree SPI specification type */

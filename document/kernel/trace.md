@@ -1,8 +1,7 @@
 # 跟踪（Trace）
 
 轻量级内核事件跟踪接口，通过统一宏采集区间（Begin/End）、瞬时事件（Event）和计数器（Counter）数据，经平台端口
-`mr_port_trace()` 转发给上层记录器（如 [XTrace](../modules/xtrace/xtrace.md)
-），关闭时编译期零开销裁剪。
+`mr_port_trace()` 交给平台处理；关闭时在编译期裁剪。
 
 | 项目   | 说明                                                    |
 |--------|---------------------------------------------------------|
@@ -22,6 +21,7 @@
 | `MR_USE_WORK_TRACE`     | bool | n      | 为工作队列提交、取消与回调执行生成跟踪事件                     |
 | `MR_USE_IRQ_TRACE`      | bool | n      | 为中断处理、延迟执行与开关状态变更生成跟踪事件                 |
 | `MR_USE_WAIT_TRACE`     | bool | n      | 为等待队列事件触发、通知与取消生成跟踪事件                     |
+| `MR_USE_DRIVER_TRACE`   | bool | n      | 跟踪驱动初始化、关闭与释放回调                                 |
 
 ## 快速上手
 
@@ -67,6 +67,45 @@ mr_trace_mask_set(MR_TRACE_MASK(MR_TRACE_TYPE_BEGIN)
   栈上临时数组，端口层不得在返回后异步引用该指针。
 - **异常输入**：`mr_trace()` 遇到 `type >= 32`、`tag` 或 `name` 为 `MR_NULL` 或空字符串
   `""` 时直接忽略。
+
+## 内置探针参数
+
+按 `tag + name + type` 解析，表中参数从 `args[0]` 起排列。区间的两列分别为 BEGIN 和 END，
+瞬时事件只看第一列参数。完整记录需要 `MR_CFG_TRACE_ARGS_MAX >= 6`；配置为 4 或 5 时只保留
+前缀，解析器须先检查 `argc`。本表调整了旧版的参数位置，旧采集文件应按原固件版本解析。
+
+| tag.name | EVENT / BEGIN 参数 | END 参数 |
+|---|---|---|
+| `timer.start` | timer, entry, param, itick | — |
+| `timer.set` / `timer.stop` | timer, tick / timer | — |
+| `timer.exec` | timer, entry, param, lateness | timer, entry, param |
+| `timer.overrun` | timer, entry, param, lateness | — |
+| `work.queue` | queue, work, entry, param | — |
+| `work.delay` | queue, work, entry, param, tick | — |
+| `work.ready` / `work.cancel` | queue, work | — |
+| `work.queue_fail` / `work.delay_fail` | queue, work, ret | — |
+| `work.wakeup` / `work.suspend` | queue | — |
+| `work.exec` | queue, work, entry, param | queue, work, entry, param |
+| `irq.enable` / `irq.disable` / `irq.spurious` | irq, irq_obj（可为空） | — |
+| `irq.handle` | irq, action, entry, owner | irq, action, entry, owner, irq_ret |
+| `irq.defer_queue` | irq, action, work, defer_entry, owner | — |
+| `irq.defer_busy` | irq, action, work, defer_entry, owner, ret | — |
+| `irq.defer` | irq, action, entry, owner, work | irq, action, entry, owner, work |
+| `wait.wait` | able, waiter, entry, param, event | — |
+| `wait.raise` | able, event, data | — |
+| `wait.notify` | able, waiter, entry, param, event_edge, data | able, waiter, entry, param |
+| `wait.cancel` / `wait.cancel_all` | able, waiter / able | — |
+| `driver.setup` / `driver.shutdown` | drv, clazz, type, entry | drv, clazz, type, ret |
+| `driver.release` | drv, clazz, type, entry | drv, clazz, type |
+
+- `entry` 为函数地址，`param`、`owner`、`data` 为上下文值，只用于关联，不应解引用。
+  地址可能在对象释放后复用。`irq` 为中断号，共享中断按 `action` 区分处理实例。
+- 工作队列内部定时器的 `param` 是 `queue`；中断延迟工作的 `param` 是 `action`，
+  其 `work` 与 `irq.defer_queue` 的第三个参数相同。
+- `timer.start` 的 `itick` 和 `timer.set` 的 `tick` 保留 `MR_TIMER_PERIODIC` 标志。
+  `lateness` 为本轮检查采样节拍减去到期节拍。`work.ready` 表示延迟工作转入就绪队列。
+- `work.cancel` 和 `wait.cancel` 记录实际解除的挂起或等待关系，包括删除、批量解绑等路径；
+  重复取消空闲对象不会生成这两类事件。
 
 ## API 速查
 

@@ -1,7 +1,7 @@
 # mrX 文档
 
 **mrX** 是面向嵌入式系统的模块化 C 基础框架与工具链，通过统一的端口契约与设备模型屏蔽底层硬件及
-SDK 差异，为裸机与 RTOS 工程提供内核原语、独立 C 库、标准外设驱动、虚拟文件系统及系统级组件底座。
+SDK 差异，为裸机与 RTOS 工程提供内核原语、独立 C 库、标准外设驱动和虚拟文件系统。
 
 ```text
   +---------------------------------------------------------------------------+
@@ -12,14 +12,10 @@ SDK 差异，为裸机与 RTOS 工程提供内核原语、独立 C 库、标准�
   +-------------------------------------------------------------+ linker -----+
   |                               mrX Framework                               |
   |                                                                           |
-  |  +---------------------------------------------------------------------+  |
-  |  | Upper Modules (modules/, optional via MR_USE_MODULE_*)              |  |
-  |  | Boot & Crypto / RPC, Bus & Mux / Trace & Health / FSM, KV & VM ...  |  |
-  |  +---------------------------------------------------------------------+  |
   |  +---------------------------------------+-----------------------------+  |
   |  | Device Drivers (drivers/)             | File System (fs/)           |  |
   |  | GPIO/UART/I2C/SPI/ADC/DAC/DMA/TMR/PWM | VFS / RootFS / RamFS        |  |
-  |  | WDT/FLASH/ETH/RAM + Ext. Chip Drivers |                             |  |
+  |  | WDT/FLASH/ETH/CAN/RAM + Ext. Drivers  |                             |  |
   |  +---------------------------------------+-----------------------------+  |
   |  | Kernel Services (kernel/)             | C Library (libc/)           |  |
   |  | Object/Clock/Timer/Work/Wait/IRQ      | malloc / string             |  |
@@ -32,8 +28,8 @@ SDK 差异，为裸机与 RTOS 工程提供内核原语、独立 C 库、标准�
   +-----------------------------------^-------------------------^-------------+
                                       | platform install        | Pre-build
   +-----------------------------------+------+  +---------------+-------------+
-  | Chip Port Repo (arch/)                   |  | Host CLI (scripts/cli.py)   |
-  | STM32 / CH32 / Zynq-7000 / Windows       |  | kconfig / htc / xrpc-idl    |
+  | Chip Port Repo (arch/)                   |  | Host CLI (python scripts)   |
+  | STM32 / CH32 / Zynq-7000 / Windows       |  | kconfig / htc               |
   |                                          |  | platform / sections / mdk   |
   +------------------------------------------+  +-----------------------------+
 ```
@@ -48,19 +44,20 @@ SDK 差异，为裸机与 RTOS 工程提供内核原语、独立 C 库、标准�
   安装平台 → Kconfig → 硬件树 HTC → 构建与链接段 → `mr_user_init()`）。
 - **我要适配新芯片或写外设驱动**：先看 [平台移植层](platform/platform.md) 了解
   `mr_port_*` 契约，再到对应驱动目录看 `porting.md`。
-- **我要用命令行工具生成配置或代码**：看 [主机脚本](scripts/README.md)（`cli.py`
+- **我要用命令行工具生成配置或代码**：看 [主机脚本](scripts/README.md)（
+  `python scripts`
   统一入口）。
 
 ---
 
 ## 接入、平台与工具
 
-| 文档                               | 内容                                                                         |
-|------------------------------------|------------------------------------------------------------------------------|
-| [框架使用指南](usage.md)           | 从零接入 mrX 的完整流程与常见构建排查                                        |
-| [平台移植层](platform/platform.md) | 平台包安装、`install.toml` 规范与 `mr_port_*` 移植契约                       |
-| [主机脚本](scripts/README.md)      | `cli.py` 及 `kconfig`、`htc`、`platform`、`sections`、`xrpc-idl`、`mdk` 用法 |
-| [测试框架](test/test.md)           | 单元测试注册宏与运行方式                                                     |
+| 文档                               | 内容                                                                     |
+|------------------------------------|--------------------------------------------------------------------------|
+| [框架使用指南](usage.md)           | 从零接入 mrX 的完整流程与常见构建排查                                    |
+| [平台移植层](platform/platform.md) | 平台包安装、`install.toml` 规范与 `mr_port_*` 移植契约                   |
+| [主机脚本](scripts/README.md)      | `python scripts` 及 `kconfig`、`htc`、`platform`、`sections`、`mdk` 用法 |
+| [测试框架](test/test.md)           | 单元测试注册宏与运行方式                                                 |
 
 ### 芯片厂商适配（[目录总览](arch/README.md)）
 
@@ -101,20 +98,19 @@ SDK 差异，为裸机与 RTOS 工程提供内核原语、独立 C 库、标准�
 
 ### C 基础库（[目录总览](libc/README.md)）
 
-| 模块                                  | 说明                                    |
-|---------------------------------------|-----------------------------------------|
-| [动态内存 Malloc](libc/malloc.md)     | 多堆区内存分配与统计                    |
-| [格式化输出 Sprintf](libc/sprintf.md) | 可重入格式化字符串输出                  |
-| [格式化解析 Sscanf](libc/sscanf.md)   | 格式化输入解析封装                      |
-| [字符串 String](libc/string.md)       | 内存、字符串操作与位查找（`ffs`/`fls`） |
+| 模块                                      | 说明                                       |
+|-------------------------------------------|--------------------------------------------|
+| [动态内存 Malloc](libc/malloc.md)         | 多堆区内存分配与统计                       |
+| [格式化输出 Sprintf](libc/sprintf.md)     | 可重入格式化字符串输出                     |
+| [格式化解析 Sscanf](libc/sscanf.md)       | 格式化输入解析封装                         |
+| [字符串 String](libc/string.md)           | 内存、字符串操作与位查找（`ffs`/`fls`）    |
+| [基础原语 Foundation](libc/foundation.md) | 基础类型、错误码、断言、原子操作与编译器宏 |
 
 ---
 
 ## 设备驱动（[目录总览](drivers/README.md)）
 
-通用驱动模型与生命周期见 [驱动框架 Driver](drivers/driver.md)
-，跨外设联动见 [驱动组合示例](drivers/examples.md)
-，串口外设通用说明见 [串口外设说明](drivers/serial_peripheral.md)。
+通用驱动模型与生命周期见 [驱动框架 Driver](drivers/driver.md)，跨外设联动见 [驱动组合示例](drivers/examples.md)，串行总线外扩通用约定见 [串行总线外扩驱动共同行为](drivers/serial_peripheral.md)。
 
 | 外设  | 使用文档                           | 移植文档（Backend）                    | 扩展芯片                                                                                                                                                                                              |
 |-------|------------------------------------|----------------------------------------|-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
@@ -131,35 +127,17 @@ SDK 差异，为裸机与 RTOS 工程提供内核原语、独立 C 库、标准�
 | RAM   | [ram.md](drivers/ram/ram.md)       | [porting.md](drivers/ram/porting.md)   | —                                                                                                                                                                                                     |
 | FLASH | [flash.md](drivers/flash/flash.md) | [porting.md](drivers/flash/porting.md) | [SPI NOR](drivers/flash/flash_spi_nor.md)                                                                                                                                                             |
 | ETH   | [eth.md](drivers/eth/eth.md)       | [porting.md](drivers/eth/porting.md)   | —                                                                                                                                                                                                     |
+| CAN   | [can.md](drivers/can/can.md)       | [porting.md](drivers/can/porting.md)   | —                                                                                                                                                                                                     |
 
 ---
 
-## 文件系统与上层组件
-
-### 文件系统（[目录总览](fs/README.md)）
+## 文件系统（[目录总览](fs/README.md)）
 
 | 模块                              | 说明                                |
 |-----------------------------------|-------------------------------------|
 | [虚拟文件系统 VFS](fs/fs.md)      | 统一文件/目录句柄、挂载点与后端接口 |
 | [内存文件系统 RamFS](fs/ramfs.md) | 基于内存的目录、普通文件与 FIFO     |
 | [根文件系统 RootFS](fs/rootfs.md) | 启动期自动挂载的只读根骨架          |
-
-### 上层组件（[目录总览](modules/README.md)）
-
-| 模块                                               | 说明                                                  |
-|----------------------------------------------------|-------------------------------------------------------|
-| [启动与升级 Xboot](modules/xboot/xboot.md)         | A/B 分区启动、镜像校验、回退与 Recovery               |
-| [远程过程调用 Xrpc](modules/xrpc/xrpc.md)          | 二进制帧协议、会话管理与 IDL 代码生成                 |
-| [虚拟机 XVM](modules/xvm/xvm.md)                   | 嵌入式字节码虚拟机与系统调用接口                      |
-| [XVM 调试器 Debug](modules/xvm/debug.md)             | XVM 单步、断点与探针调试接口                          |
-| [XVM GDB 桩](modules/xvm/gdb.md)                   | 基于 RSP 协议的远程 GDB 调试服务端                    |
-| [密码算法 Crypto](modules/crypto/crypto.md)        | SHA-256、HMAC-SHA-256 与 ECDSA P-256 验签             |
-| [可扩展跟踪 XTrace](modules/xtrace/xtrace.md)      | 可插拔协议编码（CTF / SystemView）与异步输出缓冲      |
-| [扩展事件总线 XBus](modules/xbus/xbus.md)          | 域隔离发布订阅事件总线（STATE/QUEUE 拉取订阅）        |
-| [系统健康监督 XHealth](modules/xhealth/xhealth.md) | 业务心跳超时检测、故障防抖、局部自愈与看门狗门控      |
-| [轻量链路复用 XMux](modules/xmux/xmux.md)          | 载体无关的 COBS 成帧、CRC 校验与逻辑通道多路复用      |
-| [分层状态机 XFSM](modules/xfsm/xfsm.md)            | 零堆分配分层状态机（LCA 迁移、Guard、事件与延迟队列） |
-| [掉电安全存储 XStore](modules/xstore/xstore.md)    | 只追加多扇区掉电安全 KV 存储（CRC32、GC 与默认值）    |
 
 ---
 

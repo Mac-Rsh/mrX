@@ -83,7 +83,7 @@ MR_INLINE void mr_atomic_store(volatile mr_atomic_t *atomic, mr_atomic_t val) {
  *
  * @param atomic The atomic.
  * @param val The exchange value.
- * @return The exchanged value.
+ * @return The value before the exchange.
  */
 MR_INLINE mr_atomic_t mr_atomic_exchange(volatile mr_atomic_t *atomic,
                                          mr_atomic_t val) {
@@ -93,8 +93,9 @@ MR_INLINE mr_atomic_t mr_atomic_exchange(volatile mr_atomic_t *atomic,
 /**
  * @brief This function compares and exchanges an atomic.
  *
- * @param atomic The atomic..
- * @param val The compared value.
+ * @param atomic The atomic.
+ * @param val The expected value on input, updated to the observed value
+ *            on failure.
  * @param des The desired value.
  * @return MR_TRUE on success, MR_FALSE on failure.
  */
@@ -110,7 +111,7 @@ MR_INLINE mr_bool_t mr_atomic_compare_exchange(volatile mr_atomic_t *atomic,
  *
  * @param atomic The atomic.
  * @param val The added value.
- * @return The fetched atomic.
+ * @return The value before the addition.
  */
 MR_INLINE mr_atomic_t mr_atomic_fetch_add(volatile mr_atomic_t *atomic,
                                           mr_atomic_t val) {
@@ -122,7 +123,7 @@ MR_INLINE mr_atomic_t mr_atomic_fetch_add(volatile mr_atomic_t *atomic,
  *
  * @param atomic The atomic.
  * @param val The subtracted value.
- * @return The fetched atomic.
+ * @return The value before the subtraction.
  */
 MR_INLINE mr_atomic_t mr_atomic_fetch_sub(volatile mr_atomic_t *atomic,
                                           mr_atomic_t val) {
@@ -130,11 +131,11 @@ MR_INLINE mr_atomic_t mr_atomic_fetch_sub(volatile mr_atomic_t *atomic,
 }
 
 /**
- * @brief This function fetches and ands('&') an atomic.
+ * @brief This function applies bitwise AND to an atomic.
  *
  * @param atomic The atomic.
- * @param val The and value.
- * @return The fetched atomic.
+ * @param val The bit mask.
+ * @return The value before the operation.
  */
 MR_INLINE mr_atomic_t mr_atomic_fetch_and(volatile mr_atomic_t *atomic,
                                           mr_atomic_t val) {
@@ -142,11 +143,11 @@ MR_INLINE mr_atomic_t mr_atomic_fetch_and(volatile mr_atomic_t *atomic,
 }
 
 /**
- * @brief This function fetches and ors('|') an atomic.
+ * @brief This function applies bitwise OR to an atomic.
  *
  * @param atomic The atomic.
- * @param val The or value.
- * @return The fetched atomic.
+ * @param val The bit mask.
+ * @return The value before the operation.
  */
 MR_INLINE mr_atomic_t mr_atomic_fetch_or(volatile mr_atomic_t *atomic,
                                          mr_atomic_t val) {
@@ -154,11 +155,11 @@ MR_INLINE mr_atomic_t mr_atomic_fetch_or(volatile mr_atomic_t *atomic,
 }
 
 /**
- * @brief This function fetches and xors('^') an atomic.
+ * @brief This function applies bitwise XOR to an atomic.
  *
  * @param atomic The atomic.
- * @param val The xor value.
- * @return The fetched atomic.
+ * @param val The bit mask.
+ * @return The value before the operation.
  */
 MR_INLINE mr_atomic_t mr_atomic_fetch_xor(volatile mr_atomic_t *atomic,
                                           mr_atomic_t val) {

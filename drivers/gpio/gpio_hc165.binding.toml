@@ -1,0 +1,52 @@
+compatible = ["gpio_hc165", "gpio,hc165"]
+description = "74HC165 parallel-in serial-out GPIO expander"
+include = ["mrx,gpio-controller"]
+
+[properties.clk]
+type = "tuple"
+required = true
+elements = [
+    { type = "ref", target-bus = "gpio" },
+    { type = "int", min = 0 },
+]
+description = "Shift clock pin specifier <&gpio pin>"
+
+[properties.sh]
+type = "tuple"
+required = true
+elements = [
+    { type = "ref", target-bus = "gpio" },
+    { type = "int", min = 0 },
+]
+description = "Shift/load pin specifier <&gpio pin>"
+
+[properties.qh]
+type = "tuple"
+required = true
+elements = [
+    { type = "ref", target-bus = "gpio" },
+    { type = "int", min = 0 },
+]
+description = "Serial data output pin specifier <&gpio pin>"
+
+[properties.clk-inh]
+type = "tuple"
+elements = [
+    { type = "ref", target-bus = "gpio" },
+    { type = "int", min = 0 },
+]
+description = "Optional clock-inhibit pin specifier <&gpio pin>"
+
+[properties.ser]
+type = "tuple"
+elements = [
+    { type = "ref", target-bus = "gpio" },
+    { type = "int", min = 0 },
+]
+description = "Optional serial input pin specifier <&gpio pin>"
+
+[properties.cascade-num]
+type = "int"
+min = 1
+max = 4
+description = "Number of cascaded 74HC165 devices (1..4)"

@@ -201,7 +201,7 @@ static mr_err_t eth_deinit(const mr_driver_t *drv) {
     config = eth_data->config;
     config.speed = MR_ETH_SPEED_OFF;
     ret = eth_ops->configure(drv, &config);
-    if ((ret != 0) && !MR_DRIVER_IS_DYING(drv)) {
+    if ((ret != 0) && (!MR_DRIVER_IS_DYING(drv))) {
         return ret;
     }
 

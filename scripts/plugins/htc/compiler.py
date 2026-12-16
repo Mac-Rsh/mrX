@@ -18,8 +18,9 @@ from pathlib import Path
 from .backend import MacroBuilder
 from .common import CompilationUnit, Diagnostics, Document
 from .frontend import CppOptions, CppPreprocessor, Lexer, Parser, Preprocessor
+from .frontend.resolver import SourceResolver
 from .semantic import HardTree, SemanticBuilder
-from .validation import TreeValidator
+from .validation import BindingRegistry, BindingValidator, TreeValidator
 
 
 @dataclass(frozen=True)
@@ -31,6 +32,10 @@ class CompileOptions:
     include_dirs: tuple[str, ...] = ()
     use_cpp: bool = True
     strict: bool = False
+    emit_disabled_nodes: bool = False
+    binding_dirs: tuple[str | Path, ...] = ()
+    require_binding: bool = False
+    strict_bindings: bool = False
 
 
 @dataclass(frozen=True)
@@ -60,16 +65,42 @@ class HTCCompiler:
             return CompileResult(diagnostics=diagnostics)
 
         document = self._parse_document(unit, diagnostics,
-                                        strict=options.strict)
+                                        strict=options.strict,
+                                        include_dirs=options.include_dirs)
         if document is None:
             return CompileResult(diagnostics=diagnostics, unit=unit)
 
         tree = SemanticBuilder(diagnostics).build(document)
-        TreeValidator(diagnostics).validate(tree)
+        validator = TreeValidator(
+            diagnostics, emit_disabled_nodes=options.emit_disabled_nodes)
+        validator.validate(tree)
         if diagnostics.has_errors():
             return CompileResult(diagnostics=diagnostics, unit=unit, tree=tree)
 
-        body = MacroBuilder.render(MacroBuilder().build(tree))
+        if (options.binding_dirs or options.require_binding
+                or options.strict_bindings):
+            registry = BindingRegistry(diagnostics)
+            registry.load_directories(
+                [Path(path) for path in options.binding_dirs])
+            if diagnostics.has_errors():
+                return CompileResult(
+                    diagnostics=diagnostics, unit=unit, tree=tree)
+            binding_validator = BindingValidator(
+                diagnostics,
+                registry,
+                require_binding=options.require_binding,
+                strict_bindings=options.strict_bindings,
+            )
+            binding_validator.validate(tree)
+            if diagnostics.has_errors():
+                return CompileResult(
+                    diagnostics=diagnostics, unit=unit, tree=tree)
+
+        backend = MacroBuilder(emit_disabled_nodes=options.emit_disabled_nodes)
+        lines = backend.build(tree, diagnostics=diagnostics)
+        if diagnostics.has_errors():
+            return CompileResult(diagnostics=diagnostics, unit=unit, tree=tree)
+        body = backend.render(lines)
         header_text = self.wrap_output(options.output_path, body)
         return CompileResult(diagnostics=diagnostics, header_text=header_text,
                              unit=unit, tree=tree)
@@ -77,16 +108,18 @@ class HTCCompiler:
     @staticmethod
     def _parse_document(unit: CompilationUnit,
                         diagnostics: Diagnostics,
-                        strict: bool = False) -> Document | None:
+                        strict: bool = False,
+                        include_dirs: tuple[str, ...] = ()) -> Document | None:
         """Parse all preprocessed source files into one DTS document."""
         dts_v1 = False
         memreserves = []
         operations = []
+        resolver = SourceResolver(list(include_dirs), diagnostics)
         for source_file in unit.files:
             lexer = Lexer(source_file.text, source_file.path, diagnostics,
                           source_map=source_file.line_map)
             tokens = lexer.tokenize()
-            parser = Parser(tokens, diagnostics, strict=strict)
+            parser = Parser(tokens, diagnostics, strict=strict, resolver=resolver)
             parsed = parser.parse()
             dts_v1 = dts_v1 or parsed.dts_v1
             memreserves.extend(parsed.memreserves)

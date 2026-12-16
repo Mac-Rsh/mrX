@@ -1,0 +1,60 @@
+compatible = "st,stm32-eth"
+description = "STM32 Ethernet MAC controller"
+include = ["st,stm32-common", "mrx,eth-controller"]
+any-of = [["st,phy-address", "st,phy-addr"]]
+
+[properties."st,ethx"]
+type = "ident"
+required = true
+description = "CMSIS ETH peripheral identifier (e.g. ETH)"
+
+[properties."st,pins"]
+type = "tuple-array"
+required = true
+min-items = 1
+elements = [
+    { type = "ref", target-bus = "gpio" },
+    { type = "int", min = 0, max = 15 },
+    { type = "int", min = 0, max = 15 },
+]
+description = "RMII/MII pin specifiers <&gpio pin af>"
+
+[properties."st,phy-address"]
+type = "int"
+min = 0
+max = 31
+description = "PHY MDIO address (0..31)"
+
+[properties."st,phy-addr"]
+type = "int"
+min = 0
+max = 31
+description = "Legacy alias for st,phy-address (0..31)"
+
+[properties."st,media"]
+type = ["int", "ident"]
+description = "Media interface mode (e.g. HAL_ETH_RMII_MODE)"
+
+[properties."st,tx-prefetch"]
+type = "int"
+enum = [0, 1]
+description = "Enable TX descriptor prefetch (0 or 1)"
+
+[properties."st,dma-section"]
+type = "string"
+description = "Optional linker section name for ETH DMA descriptors/buffers"
+
+[properties."st,dma-region"]
+type = "int-array"
+length = 2
+description = "ETH DMA memory region <base size>"
+
+[properties."st,irqn"]
+type = "ident"
+requires = ["st,irq-handler"]
+description = "ETH NVIC IRQn identifier"
+
+[properties."st,irq-handler"]
+type = "ident"
+requires = ["st,irqn"]
+description = "ETH IRQ handler function name"

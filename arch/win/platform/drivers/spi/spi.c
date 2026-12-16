@@ -11,13 +11,8 @@
 #include <mrX/drivers/spi/mr_spi.h>
 #include <mrX/libc/mr_string.h>
 
-/* SPI EEPROM opcodes (25LCxx / AT25 compatible) */
-#define WIN_SPI_EE_CMD_WRSR             (0x01U)
-#define WIN_SPI_EE_CMD_WRITE            (0x02U)
-#define WIN_SPI_EE_CMD_READ             (0x03U)
-#define WIN_SPI_EE_CMD_WRDI             (0x04U)
-#define WIN_SPI_EE_CMD_RDSR             (0x05U)
-#define WIN_SPI_EE_CMD_WREN             (0x06U)
+/* HardTree compatible */
+#define MR_HT_COMPAT                    win_spi
 
 /* Driver SPI operations */
 static mr_err_t spi_configure(const mr_driver_t *drv, mr_uint32_t cs,
@@ -26,7 +21,6 @@ static mr_err_t spi_configuration(const mr_driver_t *drv, mr_uint32_t cs,
                                   mr_spi_config_t *config);
 static mr_ssize_t spi_transfer(const mr_driver_t *drv, mr_uint32_t cs,
                                const mr_spi_msg_t *msgs, mr_size_t num);
-
 static const mr_spi_ops_t __win_spi_ops = {
     .configure = spi_configure,
     .configuration = spi_configuration,
@@ -34,6 +28,7 @@ static const mr_spi_ops_t __win_spi_ops = {
 };
 
 static mr_size_t spi_elem_bytes(mr_uint8_t data_bits) {
+    /* Select the storage width for one frame */
     if (data_bits <= 8U) {
         return 1U;
     }
@@ -48,6 +43,7 @@ static mr_err_t spi_configure(const mr_driver_t *drv, mr_uint32_t cs,
     mr_sim_spi_t *sim = (mr_sim_spi_t *)MR_DRIVER_PRIV(drv);
     int state;
 
+    /* Check parameters for the virtual master bus */
     if ((!sim) || (!config) || (cs >= sim->cs_num)) {
         return -MR_EINVAL;
     }
@@ -60,6 +56,7 @@ static mr_err_t spi_configure(const mr_driver_t *drv, mr_uint32_t cs,
     }
 
     state = mr_spinlock_lock_irqsave(&sim->lock);
+    /* Save the configuration for this chip select */
     sim->configs[cs] = *config;
     mr_spinlock_unlock_irqrestore(&sim->lock, state);
     return 0;
@@ -75,6 +72,7 @@ static mr_err_t spi_configuration(const mr_driver_t *drv, mr_uint32_t cs,
     }
 
     state = mr_spinlock_lock_irqsave(&sim->lock);
+    /* Read the saved chip-select configuration */
     *config = sim->configs[cs];
     mr_spinlock_unlock_irqrestore(&sim->lock, state);
     return 0;
@@ -100,6 +98,7 @@ static mr_ssize_t spi_transfer(const mr_driver_t *drv, mr_uint32_t cs,
         return -MR_EINVAL;
     }
 
+    /* Snapshot the configuration and device before invoking any callback */
     state = mr_spinlock_lock_irqsave(&sim->lock);
     cfg = sim->configs[cs];
     has_dev = sim->dev_used[cs];
@@ -112,6 +111,7 @@ static mr_ssize_t spi_transfer(const mr_driver_t *drv, mr_uint32_t cs,
         return -MR_ENODEV;
     }
 
+    /* Check frame alignment and buffers for all messages */
     elem = spi_elem_bytes(cfg.data_bits);
     for (i = 0U; i < num; i++) {
         if (((msgs[i].tx_len % elem) != 0U)
@@ -143,8 +143,15 @@ static mr_ssize_t spi_transfer(const mr_driver_t *drv, mr_uint32_t cs,
     return (mr_ssize_t)num;
 }
 
-/* =========================== Fake SPI EEPROM ============================== */
+/* SPI EEPROM opcodes (25LCxx / AT25 compatible) */
+#define WIN_SPI_EE_CMD_WRSR             (0x01U)
+#define WIN_SPI_EE_CMD_WRITE            (0x02U)
+#define WIN_SPI_EE_CMD_READ             (0x03U)
+#define WIN_SPI_EE_CMD_WRDI             (0x04U)
+#define WIN_SPI_EE_CMD_RDSR             (0x05U)
+#define WIN_SPI_EE_CMD_WREN             (0x06U)
 
+/* Virtual SPI EEPROM transfer */
 static mr_err_t win_spi_eeprom_xfer(void *priv, const mr_spi_msg_t *msgs,
                                     mr_size_t num) {
     mr_sim_spi_eeprom_t *ee = (mr_sim_spi_eeprom_t *)priv;
@@ -158,6 +165,7 @@ static mr_err_t win_spi_eeprom_xfer(void *priv, const mr_spi_msg_t *msgs,
         return -MR_EIO;
     }
 
+    /* Keep command and address state across messages in one transfer */
     for (i = 0U; i < num; i++) {
         const mr_uint8_t *tx = (const mr_uint8_t *)msgs[i].tx_buf;
         mr_uint8_t *rx = (mr_uint8_t *)msgs[i].rx_buf;
@@ -198,14 +206,14 @@ static mr_err_t win_spi_eeprom_xfer(void *priv, const mr_spi_msg_t *msgs,
         }
     }
 
+    /* Clear the write-enable latch at the end of a WRITE transaction */
     if (has_cmd && (cmd == WIN_SPI_EE_CMD_WRITE)) {
         ee->write_enable = MR_FALSE;
     }
     return 0;
 }
 
-/* =========================== Simulation Helpers =========================== */
-
+/* SPI simulation helpers */
 mr_err_t mr_sim_spi_init(mr_driver_t *drv, mr_sim_spi_t *sim,
                          mr_uint32_t cs_num) {
     mr_err_t ret;
@@ -214,10 +222,12 @@ mr_err_t mr_sim_spi_init(mr_driver_t *drv, mr_sim_spi_t *sim,
         return -MR_EINVAL;
     }
 
+    /* Init the virtual bus and its chip-select table */
     mr_memset(sim, 0, sizeof(*sim));
     mr_spinlock_init(&sim->lock);
     sim->cs_num = cs_num;
 
+    /* Set up the driver, releasing it on setup failure */
     ret = mr_spi_init(drv, &sim->data, sim, (mr_spi_ops_t *)&__win_spi_ops);
     if (ret != 0) {
         return ret;
@@ -243,6 +253,7 @@ mr_err_t mr_sim_spi_attach(mr_driver_t *drv, const mr_sim_spi_dev_t *dev) {
     }
 
     state = mr_spinlock_lock_irqsave(&sim->lock);
+    /* Reserve the chip select for exactly one device */
     if (sim->dev_used[dev->cs]) {
         mr_spinlock_unlock_irqrestore(&sim->lock, state);
         return -MR_EBUSY;
@@ -270,6 +281,7 @@ mr_err_t mr_sim_spi_detach(mr_driver_t *drv, mr_uint32_t cs) {
         mr_spinlock_unlock_irqrestore(&sim->lock, state);
         return -MR_ENOENT;
     }
+    /* Release the chip select */
     sim->dev_used[cs] = MR_FALSE;
     mr_spinlock_unlock_irqrestore(&sim->lock, state);
     return 0;
@@ -285,6 +297,7 @@ mr_err_t mr_sim_spi_eeprom_attach(mr_driver_t *drv, mr_sim_spi_eeprom_t *eeprom,
         return -MR_EINVAL;
     }
 
+    /* Bind the caller's storage and attach to the selected chip select */
     eeprom->mem = mem;
     eeprom->size = size;
     eeprom->addr_bytes = addr_bytes;
@@ -296,9 +309,8 @@ mr_err_t mr_sim_spi_eeprom_attach(mr_driver_t *drv, mr_sim_spi_eeprom_t *eeprom,
     return mr_sim_spi_attach(drv, &dev);
 }
 
-/* ============================ HardTree Install ============================ */
-#define MR_HT_COMPAT                    win_spi
 #if MR_HT_HAS_DRIVER()
+/* HardTree driver install */
 #define WIN_HT_SPI_INSTALL(_id, _ops)                                          \
     static mr_sim_spi_t MR_CAT(__win_spi_priv_, _id) = {                       \
         .cs_num = MR_HT_DRIVER_PROP_OR(_id, win_cs_num, 4U),                   \

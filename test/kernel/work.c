@@ -543,6 +543,8 @@ MR_TEST(work, dying_rejects_work) {
 
     /* Store atomic value */
     mr_atomic_store(&queue.dying, MR_TRUE);
+    ret = mr_work_bind(&work, &queue);
+    MR_TEST_ASSERT_EQ_INT(ret, -MR_ENOENT);
     ret = mr_workqueue_work(&queue, &work);
     MR_TEST_ASSERT_EQ_INT(ret, -MR_ENOENT);
     ret = mr_workqueue_delayed_work(&queue, &work, 1);
@@ -1328,6 +1330,7 @@ MR_TEST(work, deep_queue_reinit_and_rebind) {
     ret = mr_workqueue_init(&queue);
     MR_TEST_ASSERT_EQ_INT(ret, 0);
     MR_TEST_ASSERT_EQ_INT(MR_OBJECT_IS_INITED(&queue), MR_TRUE);
+    MR_TEST_ASSERT_EQ_INT(mr_work_schedule(&work), -MR_ENOENT);
     ret = mr_work_bind(&work, &queue);
     MR_TEST_ASSERT_EQ_INT(ret, 0);
     MR_TEST_ASSERT_EQ_INT(mr_work_schedule(&work), 0);
@@ -1442,19 +1445,96 @@ static void work_dummy_entry(mr_work_t *work, void *param) {
 
 MR_TEST(work, schedule_after_queue_del_returns_enoent) {
     mr_workqueue_t *queue;
-    mr_work_t work;
-    mr_err_t ret;
+    mr_work_t works[5];
+    int i;
 
     /* Create workqueue */
     queue = mr_workqueue_create();
     MR_TEST_ASSERT_NE_PTR(queue, MR_NULL);
-    MR_TEST_ASSERT_EQ_INT(mr_work_init(&work, work_dummy_entry, MR_NULL), 0);
-    MR_TEST_ASSERT_EQ_INT(mr_workqueue_work(queue, &work), 0);
+    for (i = 0; i < 5; i++) {
+        MR_TEST_ASSERT_EQ_INT(
+            mr_work_init(&works[i], work_dummy_entry, MR_NULL), 0);
+    }
 
-    /* Deleting the queue must clear work->queue so rescheduling fails cleanly */
+    /* Bound only, completed, canceled, ready and delayed */
+    MR_TEST_ASSERT_EQ_INT(mr_work_bind(&works[0], queue), 0);
+    MR_TEST_ASSERT_EQ_INT(mr_workqueue_work(queue, &works[1]), 0);
+    MR_TEST_ASSERT_EQ_INT(mr_workqueue_execute(queue), 0);
+    MR_TEST_ASSERT_EQ_INT(mr_workqueue_delayed_work(queue, &works[2], 100), 0);
+    MR_TEST_ASSERT_EQ_INT(mr_work_cancel(&works[2]), 0);
+    MR_TEST_ASSERT_EQ_INT(mr_workqueue_work(queue, &works[3]), 0);
+    MR_TEST_ASSERT_EQ_INT(mr_workqueue_delayed_work(queue, &works[4], 100), 0);
+
+    /* Check detachment before trying to acquire a reference */
     MR_TEST_ASSERT_EQ_INT(mr_workqueue_del(queue), 0);
-    ret = mr_work_schedule(&work);
-    MR_TEST_EXPECT_EQ_INT(ret, -MR_ENOENT);
+    for (i = 0; i < 5; i++) {
+        MR_TEST_ASSERT_EQ_INT(MR_WORK_IS_RUNNING(&works[i]), MR_FALSE);
+        MR_TEST_ASSERT_EQ_PTR(works[i].state.queue, MR_NULL);
+        MR_TEST_EXPECT_EQ_INT(mr_work_schedule(&works[i]), -MR_ENOENT);
+        MR_TEST_EXPECT_EQ_INT(mr_work_delayed_schedule(&works[i], 1),
+                              -MR_ENOENT);
+        MR_TEST_ASSERT_EQ_INT(mr_work_del(&works[i]), 0);
+    }
+}
+
+MR_TEST(work, rebind_preserves_pending_deadline) {
+    mr_workqueue_t first;
+    mr_workqueue_t second;
+    mr_work_t work;
+    mr_tick_t deadline;
+
+    /* Rebinding must not overwrite a pending deadline */
+    MR_TEST_ASSERT_EQ_INT(mr_workqueue_init(&first), 0);
+    MR_TEST_ASSERT_EQ_INT(mr_workqueue_init(&second), 0);
+    MR_TEST_ASSERT_EQ_INT(mr_work_init(&work, work_dummy_entry, MR_NULL), 0);
+    MR_TEST_ASSERT_EQ_INT(mr_work_bind(&work, &first), 0);
+    MR_TEST_ASSERT_EQ_INT(mr_work_delayed_schedule(&work, 100), 0);
+    deadline = work.state.tick;
+    MR_TEST_EXPECT_EQ_INT(mr_work_bind(&work, &second), -MR_EBUSY);
+    MR_TEST_EXPECT_EQ_INT(mr_work_schedule(&work), -MR_EBUSY);
+    MR_TEST_EXPECT_EQ_INT(work.state.tick, deadline);
+
+    /* Only the new queue may invalidate the idle binding */
+    MR_TEST_ASSERT_EQ_INT(mr_work_cancel(&work), 0);
+    MR_TEST_ASSERT_EQ_INT(mr_work_bind(&work, &second), 0);
+    MR_TEST_ASSERT_EQ_INT(mr_workqueue_del(&first), 0);
+    MR_TEST_ASSERT_EQ_INT(mr_work_schedule(&work), 0);
+    MR_TEST_ASSERT_EQ_INT(mr_workqueue_execute(&second), 0);
+    MR_TEST_ASSERT_EQ_INT(mr_work_del(&work), 0);
+    MR_TEST_ASSERT_EQ_INT(mr_workqueue_del(&second), 0);
+}
+
+static void work_delete_queue_entry(mr_work_t *work, void *param) {
+    MR_IGNORE(work);
+    mr_workqueue_del(param);
+}
+
+MR_TEST(work, delete_queue_in_callback) {
+    mr_workqueue_t *queue;
+    test_work_ctx_t ctx;
+    mr_work_t sibling;
+    mr_work_t work;
+
+    /* Create workqueue */
+    ctx = (test_work_ctx_t){0};
+    queue = mr_workqueue_create();
+    MR_TEST_ASSERT_NE_PTR(queue, MR_NULL);
+    MR_TEST_ASSERT_EQ_INT(mr_work_init(&work, work_delete_queue_entry, queue),
+                          0);
+    MR_TEST_ASSERT_EQ_INT(mr_work_init(&sibling, test_work_entry, &ctx), 0);
+    MR_TEST_ASSERT_EQ_INT(mr_workqueue_work(queue, &work), 0);
+    MR_TEST_ASSERT_EQ_INT(mr_workqueue_work(queue, &sibling), 0);
+
+    /* Hold a reference while the first callback deletes the queue */
+    MR_TEST_ASSERT_NE_PTR(mr_workqueue_get(queue), MR_NULL);
+    MR_TEST_ASSERT_EQ_INT(mr_workqueue_execute(queue), 0);
+    MR_TEST_EXPECT_EQ_INT(ctx.run_count, 1);
+
+    /* Releasing the last reference unbinds both works */
+    MR_TEST_ASSERT_EQ_INT(mr_workqueue_put(queue), MR_TRUE);
+    MR_TEST_EXPECT_EQ_INT(mr_work_schedule(&work), -MR_ENOENT);
+    MR_TEST_EXPECT_EQ_INT(mr_work_schedule(&sibling), -MR_ENOENT);
+    MR_TEST_ASSERT_EQ_INT(mr_work_del(&sibling), 0);
     MR_TEST_ASSERT_EQ_INT(mr_work_del(&work), 0);
 }
 

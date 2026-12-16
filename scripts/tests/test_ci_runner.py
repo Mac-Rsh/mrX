@@ -3,6 +3,7 @@
 from contextlib import redirect_stderr, redirect_stdout
 from io import StringIO
 from pathlib import Path, PurePosixPath
+import shlex
 import shutil
 import subprocess
 import sys
@@ -13,6 +14,7 @@ from unittest.mock import patch
 import kconfiglib
 
 from ci import run
+from ci.consumer import run as consumer_run
 from ci.platforms import compile as vendor_compile
 from ci.platforms.stm32 import compile as stm32_compile
 
@@ -44,23 +46,6 @@ class CIRunnerTests(unittest.TestCase):
                     run.platform_is_installed(run.TARGETS["win64"])
                 with self.assertRaisesRegex(SystemExit, "uninstalled platform"):
                     run.platform_is_installed(run.TARGETS["arm-none-eabi"])
-
-    def test_workspace_lock(self):
-        # Use a second process: an independent CI invocation must fail fast.
-        code = (
-            "from pathlib import Path; import sys; from ci import run\n"
-            "run.ROOT = Path(sys.argv[1])\n"
-            "with run.workspace_lock(): pass\n"
-        )
-        checkout = run.ROOT
-        with tempfile.TemporaryDirectory() as directory, patch.object(run, "ROOT", Path(directory)):
-            command = [sys.executable, "-c", code, directory]
-            with run.workspace_lock():
-                result = subprocess.run(command, cwd=checkout, capture_output=True, text=True,
-                                        timeout=10)
-                self.assertEqual(result.returncode, 1)
-                self.assertIn("another CI target is running", result.stderr)
-            subprocess.run(command, cwd=checkout, check=True, timeout=10)
 
     def test_platform_cleanup(self):
         # None is compile_sources' early failure return. SystemExit is a failed native test.
@@ -99,6 +84,15 @@ class CIRunnerTests(unittest.TestCase):
                 self.assertEqual("platform cleanup also failed" in stderr.getvalue(),
                                  bool(failure and cleanup_exit))
 
+    def test_werror_argument(self):
+        for target in ("win64", "win32", "arm-none-eabi", "riscv32"):
+            args = run.parse_args(["--target", target, "--werror"])
+            self.assertTrue(args.werror)
+        with redirect_stderr(StringIO()):
+            with self.assertRaises(SystemExit) as raised:
+                run.parse_args(["--only-scripts", "--werror"])
+            self.assertEqual(raised.exception.code, 2)
+
     def test_coverage_min_lines(self):
         for minimum in ("0", "80", "100"):
             args = run.parse_args(["--coverage", "--coverage-min-lines", minimum])
@@ -115,6 +109,7 @@ class CIRunnerTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             build_dir = Path(directory)
             obj_dir = build_dir / "obj"
+            gcov = build_dir / "toolchain bin" / "gcov"
             obj_dir.mkdir()
             for name in ("old.gcno", "old.gcda", "old.o"):
                 (obj_dir / name).touch()
@@ -125,6 +120,8 @@ class CIRunnerTests(unittest.TestCase):
 
             def command(cmd, **kwargs):
                 if cmd[1:3] == ["-m", "gcovr"]:
+                    gcov_command = cmd[cmd.index("--gcov-executable") + 1]
+                    self.assertEqual(shlex.split(gcov_command), [gcov.as_posix()])
                     self.assertEqual(cmd[-2:], ["--fail-under-line", "80"])
                     return subprocess.CompletedProcess(cmd, 2)
                 return subprocess.CompletedProcess(cmd, 0)
@@ -135,7 +132,7 @@ class CIRunnerTests(unittest.TestCase):
                   patch.object(run, "prepare_generated_files", return_value=(None, [])),
                   patch.object(run, "compile_sources", side_effect=compile_sources),
                   patch.object(run, "link_binary"),
-                  patch.object(run.shutil, "which", return_value=None),
+                  patch.object(run.shutil, "which", return_value=str(gcov)),
                   patch.object(run.subprocess, "run", side_effect=command) as subprocess_run):
                 with self.assertRaises(SystemExit) as raised:
                     run.run_target(args)
@@ -211,21 +208,6 @@ class CIRunnerTests(unittest.TestCase):
                 self.assertIn("Compilation timed out after 180s", log)
                 self.assertIn("PASS platform/drivers/gpio/gpio.c", log)
 
-    def test_riscv_loop_modes(self):
-        preset = run.ROOT / "ci/win/configs/xvm_ctf.config"
-        accel = "CONFIG_MR_USE_MODULE_XVM_RISCV32_LOOP_ACCEL"
-        shared = "CONFIG_MR_USE_MODULE_XVM_RISCV32_LOOP_SHARED"
-        for mode, expected in (
-            ("off", [f"# {accel} is not set", f"# {shared} is not set"]),
-            ("shared", [f"{accel}=y", f"{shared}=y"]),
-            ("private", [f"{accel}=y", f"# {shared} is not set"]),
-        ):
-            with self.subTest(mode=mode), tempfile.TemporaryDirectory() as directory:
-                effective = run.build_effective_preset(preset, Path(directory), mode)
-                switches = [line for line in effective.read_text(encoding="utf-8").splitlines()
-                            if accel in line or shared in line]
-                self.assertEqual(switches, expected)
-
     def test_sdk_revision_selection(self):
         for upstream in (False, True):
             with self.subTest(upstream=upstream):
@@ -242,6 +224,85 @@ class CIRunnerTests(unittest.TestCase):
                         with self.assertRaisesRegex(RuntimeError, "^stop$"):
                             stm32_compile.compile_platform(chip, "arm-none-eabi-gcc", Path("."), upstream)
                         self.assertEqual(sdk.call_args.args[2], "HEAD" if upstream else revision)
+
+    def test_stm32_i2c_compile_coverage(self) -> None:
+        """Ensure both I2C IP generations compile real driver instances."""
+        with tempfile.TemporaryDirectory() as directory:
+            for chip in ("f407", "h563", "h743"):
+                with self.subTest(chip=chip):
+                    drivers = stm32_compile.CHIPS[chip][4].split()
+                    self.assertIn("I2C", drivers)
+                    self.assertIn("GPIO", drivers)
+                    self.assertEqual(stm32_compile.HAL_MODULES["I2C"], "I2C")
+
+                    output = Path(directory) / f"{chip}.h"
+                    subprocess.run([
+                        sys.executable, "-B", "scripts", "htc",
+                        "--no-cpp", "--require-binding", "--strict-bindings",
+                        "-i", stm32_compile.FIXTURES / f"{chip}.hts",
+                        "-o", output,
+                    ], cwd=run.ROOT, check=True, capture_output=True,
+                        timeout=60)
+                    self.assertRegex(
+                        output.read_text(encoding="utf-8"),
+                        r"(?m)^#define __MR_HT_N_S_INST_S_st_stm32_i2c_NUM"
+                        r"\s+[1-9]\d*\s*$")
+
+    def test_vendor_platform_kconfig(self):
+        # Run the real configuration checks without installing a platform,
+        # fetching SDK headers, generating hardware headers, or compiling C.
+        real_run = subprocess.run
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            for source in (run.ROOT / "include").rglob("Kconfig"):
+                if not source.is_file() or "platform" in source.relative_to(run.ROOT / "include").parts:
+                    continue
+                dest = root / source.relative_to(run.ROOT)
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(source, dest)
+            shutil.copyfile(run.ROOT / "Kconfig", root / "Kconfig")
+            platform = root / "include/mrX/platform/Kconfig"
+            platform.parent.mkdir(parents=True, exist_ok=True)
+
+            def command(cmd, **kwargs):
+                if cmd[0] == "gcc" or cmd[2] == "htc":
+                    return subprocess.CompletedProcess(cmd, 0, "", "")
+                self.assertEqual(cmd[2], "kconfig")
+                return real_run([
+                    cmd[0], "-B", run.ROOT / "scripts/plugins/kconfig/export.py",
+                    root / "Kconfig", cmd[cmd.index("-c") + 1], cmd[cmd.index("-o") + 1],
+                ], cwd=root, check=True, timeout=60)
+
+            for target in (*stm32_compile.CHIPS, *vendor_compile.CH32, "zed"):
+                with self.subTest(target=target):
+                    work = root / target
+                    work.mkdir()
+                    if target in stm32_compile.CHIPS:
+                        implementation = stm32_compile
+                        arch = "st/stm32"
+                        template = work / f"stm32{target[:2]}xx_hal_conf_template.h"
+                        template.write_text(
+                            "#define USE_HAL_ETH_REGISTER_CALLBACKS 0U\n"
+                            "#define HAL_I2C_MODULE_ENABLED\n"
+                            "#define HAL_DMA_MODULE_ENABLED\n",
+                            encoding="utf-8")
+                        args = (target, "gcc", work, False)
+                    else:
+                        implementation = vendor_compile
+                        arch = "wch/ch32" if target in vendor_compile.CH32 else "xilinx/zynq7000"
+                        args = ("gcc", target, work, False)
+                    shutil.copyfile(run.ROOT / "arch" / arch / "include/platform/Kconfig", platform)
+                    with (patch.object(implementation, "ROOT", root),
+                          patch.object(stm32_compile, "sdk_headers", return_value=[work, work]),
+                          patch.object(vendor_compile, "checkout_headers", return_value=[]),
+                          patch.object(implementation.subprocess, "run", side_effect=command),
+                          redirect_stdout(StringIO())):
+                        self.assertTrue(implementation.compile_platform(*args))
+                    if target in ("f407", "h563", "h743"):
+                        hal_config = work / f"stm32{target[:2]}xx_hal_conf.h"
+                        text = hal_config.read_text(encoding="utf-8")
+                        self.assertIn("#define HAL_I2C_MODULE_ENABLED", text)
+                        self.assertIn("#define HAL_DMA_MODULE_ENABLED", text)
 
     def test_all_presets_and_normalization(self):
         # Parse a private Kconfig tree: do not install/uninstall local platforms.
@@ -265,7 +326,6 @@ class CIRunnerTests(unittest.TestCase):
                 ("win/configs/test", "win64"),
                 ("win/configs/win32", "win32"),
                 ("win/configs/host_libc", "win64"),
-                ("win/configs/xvm_ctf", "win64"),
             ):
                 with self.subTest(preset=rel_preset):
                     host = target.startswith("win")
@@ -293,6 +353,63 @@ class CIRunnerTests(unittest.TestCase):
             config.write_config(str(normalized))
             with self.assertRaisesRegex(SystemExit, "MR_USE_MALLOC"):
                 run.validate_config(disabled, normalized, root / "Kconfig", run.TARGETS["win64"])
+
+    def test_consumer_ci_rejects_in_repo_workdir(self):
+        with (patch.object(consumer_run, "resolve_cc_env", return_value=("gcc", {})),
+              self.assertRaisesRegex(SystemExit, "must be outside repo root")):
+            consumer_run.run_consumer_ci(work_dir=consumer_run.ROOT / "build")
+
+    def test_consumer_ci_flow_and_banner_check(self):
+        with tempfile.TemporaryDirectory() as directory:
+            work_dir = Path(directory) / "ext"
+            cmds = []
+
+            def fake_run(cmd, env, cwd, capture=False):
+                cmds.append((cmd, cwd, capture))
+                if "-Wl,--verbose" in cmd:
+                    return subprocess.CompletedProcess(
+                        cmd, 0,
+                        "hdr\n==========\nSECTIONS { .text : { *(.text) } }\n==========\n",
+                        "",
+                    )
+                if cmd[-2:] == ["--target", "consumer_startup"]:
+                    return subprocess.CompletedProcess(cmd, 0, consumer_run.EXPECTED_BANNER + "\n", "")
+                return subprocess.CompletedProcess(cmd, 0, "", "")
+
+            with (patch.object(consumer_run, "resolve_cc_env", return_value=("/usr/bin/gcc", {"PATH": ""})),
+                  patch.object(consumer_run, "run_cmd", side_effect=fake_run),
+                  patch.object(consumer_run, "choose_generator", return_value=[])):
+                consumer_run.run_consumer_ci(work_dir=work_dir)
+
+            cli_steps = [
+                cmd[2] for cmd, _, _ in cmds
+                if len(cmd) > 2 and Path(cmd[1]).name == "scripts"
+            ]
+            self.assertEqual(cli_steps, ["kconfig", "htc", "sections"])
+            cmake_cmds = [cmd for cmd, _, _ in cmds if cmd[0] == "cmake"]
+            self.assertEqual(cmake_cmds[0][:5], ["cmake", "-S", str(work_dir / "app"), "-B", str(work_dir / "build")])
+            self.assertEqual(cmake_cmds[1], ["cmake", "--build", str(work_dir / "build"), "--parallel"])
+            self.assertEqual(cmake_cmds[2], [
+                "cmake", "--build", str(work_dir / "build"), "--target", "consumer_startup",
+            ])
+            self.assertTrue(cmds[-1][2])
+
+    def test_consumer_ci_rejects_missing_banner(self):
+        with tempfile.TemporaryDirectory() as directory:
+            work_dir = Path(directory) / "ext"
+
+            def fake_run(cmd, env, cwd, capture=False):
+                if "-Wl,--verbose" in cmd:
+                    return subprocess.CompletedProcess(cmd, 0, "==========\nSECTIONS {}\n==========\n", "")
+                if cmd[-2:] == ["--target", "consumer_startup"]:
+                    return subprocess.CompletedProcess(cmd, 0, "unexpected output\n", "")
+                return subprocess.CompletedProcess(cmd, 0, "", "")
+
+            with (patch.object(consumer_run, "resolve_cc_env", return_value=("/usr/bin/gcc", {"PATH": ""})),
+                  patch.object(consumer_run, "run_cmd", side_effect=fake_run),
+                  patch.object(consumer_run, "choose_generator", return_value=[]),
+                  self.assertRaisesRegex(SystemExit, "startup output")):
+                consumer_run.run_consumer_ci(work_dir=work_dir)
 
 
 if __name__ == "__main__":

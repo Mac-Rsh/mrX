@@ -412,9 +412,10 @@ MR_INLINE mr_bool_t mr_wdt_put(mr_driver_t *drv) {
  * @param _ops The WDT operations.
  */
 #define MR_HT_WDT_INSTALL(_id, _priv, _ops)                                    \
-    static mr_wdt_data_t MR_CAT(__mr_wdt_data_, _id) = {0};                    \
+    static mr_wdt_data_t MR_CAT(__mr_wdt_data_, MR_HT_DRIVER_NAME(_id)) = {0}; \
     MR_HT_DRIVER_INSTALL(_id, MR_DRIVER_CLAZZES_STATIK(wdt),                   \
-                         MR_DRIVER_TYPE_WDT, &MR_CAT(__mr_wdt_data_, _id),     \
+                         MR_DRIVER_TYPE_WDT,                                   \
+                         &MR_CAT(__mr_wdt_data_, MR_HT_DRIVER_NAME(_id)),      \
                          _priv, _ops)
 #endif /* defined(MR_USE_DRIVER_WDT) */
 

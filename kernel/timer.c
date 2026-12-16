@@ -150,12 +150,11 @@ mr_err_t mr_timer_start(mr_timer_t *timer) {
 
     /* Insert timer */
     timer_insert(timer);
+    MR_TRACE_EVENT("start", timer, timer->entry, timer->param, timer->itick);
 
     /* Unlock */
     mr_spinlock_unlock_irqrestore(&__timer_lock, mask);
 
-    /* Trace timer start */
-    MR_TRACE_EVENT("start", timer, timer->itick);
     return 0;
 }
 
@@ -188,12 +187,11 @@ mr_err_t mr_timer_tick_set(mr_timer_t *timer, mr_tick_t tick) {
 
     /* Set init tick */
     timer->itick = tick;
+    MR_TRACE_EVENT("set", timer, tick);
 
     /* Unlock */
     mr_spinlock_unlock_irqrestore(&__timer_lock, mask);
 
-    /* Trace timer tick set */
-    MR_TRACE_EVENT("set", timer, tick);
     return 0;
 }
 
@@ -224,6 +222,9 @@ static void timer_dynamic_release(mr_object_t *obj) {
 }
 
 static mr_tick_t timer_timeout_check(void) {
+#if defined(MR_USE_TIMER_TRACE)
+    mr_tick_t lateness;
+#endif /* defined(MR_USE_TIMER_TRACE) */
     mr_tick_t period, next_ttick;
     mr_timer_entry_t *entry;
     mr_tick_t tless, tick;
@@ -255,14 +256,17 @@ static mr_tick_t timer_timeout_check(void) {
         /* Save timer entry and param */
         entry = (mr_timer_entry_t *)timer->entry;
         param = (void *)timer->param;
+#if defined(MR_USE_TIMER_TRACE)
+        lateness = tick - timer->ttick;
+#endif /* defined(MR_USE_TIMER_TRACE) */
 
         /* Unlock */
         mr_spinlock_unlock_irqrestore(&__timer_lock, mask);
 
         /* Call timer entry */
-        MR_TRACE_BEGIN("exec", timer, entry, tick - timer->ttick);
+        MR_TRACE_BEGIN("exec", timer, entry, param, lateness);
         entry(timer, param);
-        MR_TRACE_END("exec", timer, entry);
+        MR_TRACE_END("exec", timer, entry, param);
 
         /* Lock */
         mask = mr_spinlock_lock_irqsave(&__timer_lock);
@@ -283,7 +287,7 @@ static mr_tick_t timer_timeout_check(void) {
 
             /* Re-anchor if the next timeout is due at the sampled tick */
             if ((tick - next_ttick) < (MR_TICK_MAX / 2)) {
-                MR_TRACE_EVENT("overrun", timer, tick - timer->ttick);
+                MR_TRACE_EVENT("overrun", timer, entry, param, lateness);
                 next_ttick = tick + period;
             }
 

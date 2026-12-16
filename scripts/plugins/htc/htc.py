@@ -32,7 +32,7 @@ class HTCCommand(Command):
 
     spec = CommandSpec(
         name="htc",
-        description="Compile a `.hts`/`.htsi` file into a `.h` header",
+        description="Compile an HTS or DTS source file into a C header",
     )
 
     def configure(self, parser: ArgumentParser) -> None:
@@ -41,7 +41,7 @@ class HTCCommand(Command):
             "-i",
             "--input",
             required=True,
-            help="Input '.hts' or '.htsi' file path",
+            help="Input .hts, .htsi, .dts, or .dtsi file path",
         ), FILE_COMPLETION)
         attach_path_completion(parser.add_argument(
             "-o",
@@ -65,7 +65,36 @@ class HTCCommand(Command):
         parser.add_argument(
             "--strict",
             action="store_true",
-            help="Warn on HTC extension syntax that is not valid Linux DTS",
+            help="Warn on known HTC syntax extensions to DTS",
+        )
+        parser.add_argument(
+            "--emit-disabled-nodes",
+            action="store_true",
+            help="Generate query macros for disabled nodes without creating instances",
+        )
+        attach_path_completion(parser.add_argument(
+            "-B",
+            "--bindings",
+            dest="binding_dirs",
+            action="append",
+            default=[],
+            help=("Additional binding search directory or .binding.toml file "
+                  "(repeatable)"),
+        ), DIRECTORY_COMPLETION)
+        parser.add_argument(
+            "--no-default-bindings",
+            action="store_true",
+            help="Skip automatic loading of built-in drivers/ and arch/ bindings",
+        )
+        parser.add_argument(
+            "--require-binding",
+            action="store_true",
+            help="Fail if an enabled node with compatible has no matching binding",
+        )
+        parser.add_argument(
+            "--strict-bindings",
+            action="store_true",
+            help="Fail on undeclared properties when a binding matches",
         )
 
     def execute(self, context: CommandContext,
@@ -83,6 +112,19 @@ class HTCCommand(Command):
             for path in (arguments.include_dirs or ())
         )
 
+        binding_dirs: list[Path] = []
+        if not arguments.no_default_bindings:
+            for default_dir in ("drivers", "arch"):
+                candidate = context.project_root / default_dir
+                if candidate.is_dir():
+                    binding_dirs.append(candidate)
+        for raw_binding in (arguments.binding_dirs or ()):
+            resolved_binding = context.resolve_path(raw_binding)
+            if not resolved_binding.exists():
+                return CommandResult.failure(
+                    f"Binding path not found: {raw_binding}")
+            binding_dirs.append(resolved_binding)
+
         context.console.write(f"Parsing: {input_path}")
         result = HTCCompiler().compile(
             CompileOptions(
@@ -91,6 +133,10 @@ class HTCCommand(Command):
                 include_dirs=include_dirs,
                 use_cpp=not arguments.no_cpp,
                 strict=bool(arguments.strict),
+                emit_disabled_nodes=arguments.emit_disabled_nodes,
+                binding_dirs=tuple(binding_dirs),
+                require_binding=bool(arguments.require_binding),
+                strict_bindings=bool(arguments.strict_bindings),
             ))
         if result.ok and result.header_text is not None:
             if self._write_output(output_path, result.header_text,

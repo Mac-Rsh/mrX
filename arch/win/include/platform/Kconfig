@@ -17,8 +17,8 @@ config MR_USE_WIN_IRQ_DEFER_HOOK
     select MR_USE_IRQ_DEFER_HOOK
     def_bool y
     help
-        Wake a host thread to run deferred IRQ work.
-        wakeup releases a semaphore; the thread calls mr_irq_defer_execute.
+        Run deferred IRQ work on a Windows worker thread. The wakeup hook
+        releases a semaphore and the thread calls mr_irq_defer_execute.
 
 # ==================================
 # UART
@@ -29,9 +29,8 @@ config MR_USE_WIN_UART_TCP
     default y
     help
         Enable Winsock2 TCP listener support for Windows UART simulation.
-        Host-side Xrpc and trace tools can connect directly to the configured
-        TCP port. Requires linking ws2_32 (-lws2_32 on MinGW, ws2_32.lib on
-        MSVC).
+        Host-side tools can connect directly to the configured TCP port.
+        Requires linking ws2_32 (-lws2_32 on MinGW, ws2_32.lib on MSVC).
 
 config MR_CFG_WIN_UART_RX_BUF_SIZE
     int "Windows UART RX ring buffer size (bytes)"
@@ -39,6 +38,7 @@ config MR_CFG_WIN_UART_RX_BUF_SIZE
     default 4096
     range 64 65536
     help
-        Internal RX ring buffer size in bytes for each Windows UART instance.
+        RX ring buffer size in bytes for each Windows UART instance. The
+        memory-mode TX ring uses the same size.
 
 endmenu

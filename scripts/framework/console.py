@@ -12,17 +12,17 @@ Business commands must depend on this interface, not on Rich directly.
 """
 
 from collections.abc import Iterable, Sequence
-from typing import TextIO
+from typing import TYPE_CHECKING, TextIO
 import os
+import re
 import sys
-
-from rich.console import Console as RichConsole
-from rich.table import Table
-from rich.text import Text
-from rich import box
 
 from .diagnostics import Diagnostic, DiagnosticLevel
 
+if TYPE_CHECKING:
+    from rich.console import Console as RichConsole
+
+_CONTROL_CHARS = re.compile(r"[\x00-\x09\x0b-\x1f]")
 _LEVEL_STYLES = {
     DiagnosticLevel.INFO: "cyan",
     DiagnosticLevel.WARNING: "yellow",
@@ -43,21 +43,24 @@ class Console:
         self.stdout = stdout
         self.stderr = stderr
         self._color_override = color
-        self._stdout_console = self._make_rich(stdout)
-        self._stderr_console = self._make_rich(stderr)
+        self._consoles: dict[bool, RichConsole] = {}
 
     def set_color(self, enabled: bool) -> None:
         """Enable or disable color for subsequent output."""
         self._color_override = enabled
-        self._stdout_console = self._make_rich(self.stdout)
-        self._stderr_console = self._make_rich(self.stderr)
+        self._consoles.clear()
 
     def write(self, message: str = "", error: bool = False,
               end: str = "\n") -> None:
         """Write unclassified output to the selected stream."""
-        rich = self._stderr_console if error else self._stdout_console
-        rich.print(message, end=end, markup=False, highlight=False,
-                   overflow="fold")
+        # Plain build logs need no rendering. Let Rich handle tabs and controls.
+        text = message + end
+        if _CONTROL_CHARS.search(text):
+            self._rich(error).print(message, end=end, markup=False, highlight=False)
+            return
+        stream = self.stderr if error else self.stdout
+        stream.write(text)
+        stream.flush()
 
     def info(self, message: str) -> None:
         """Write an informational message."""
@@ -65,10 +68,7 @@ class Console:
 
     def success(self, message: str) -> None:
         """Write a successful completion message."""
-        text = Text()
-        text.append("OK", style=self._style("green"))
-        text.append(f" {message}")
-        self._stdout_console.print(text, overflow="fold", highlight=False)
+        self._write_prefixed("OK", f" {message}", "green", error=False)
 
     def warning(self, message: str) -> None:
         """Write a warning message."""
@@ -81,12 +81,9 @@ class Console:
     def diagnostic(self, diagnostic: Diagnostic) -> None:
         """Render one structured diagnostic and its optional guidance."""
         error = diagnostic.level is DiagnosticLevel.ERROR
-        rich = self._stderr_console if error else self._stdout_console
-        prefix = Text()
         label = f"{diagnostic.level.value.upper()}[{diagnostic.code}]"
-        prefix.append(label, style=self._style(_LEVEL_STYLES[diagnostic.level]))
-        prefix.append(f": {diagnostic.message}")
-        rich.print(prefix, overflow="fold", highlight=False)
+        self._write_prefixed(label, f": {diagnostic.message}",
+                             _LEVEL_STYLES[diagnostic.level], error)
         if diagnostic.hint:
             self.write(f"  Hint: {diagnostic.hint}", error=error)
         for detail in diagnostic.details:
@@ -100,12 +97,14 @@ class Console:
     def table(self, headers: Sequence[str],
               rows: Iterable[Sequence[str]]) -> None:
         """Render a table that respects terminal width and Unicode width."""
-        materialized = [tuple(str(cell) for cell in row) for row in rows]
         if not headers:
             return
+        from rich import box
+        from rich.table import Table
+
         table = Table(
             box=box.SIMPLE,
-            header_style=self._style("bold"),
+            header_style="bold" if self._color_enabled() else "",
             show_edge=False,
             pad_edge=False,
             expand=True,
@@ -113,31 +112,36 @@ class Console:
         )
         for header in headers:
             table.add_column(str(header), overflow="fold", no_wrap=False)
-        for row in materialized:
+        for cells in rows:
+            row = tuple(map(str, cells))
             if len(row) != len(headers):
                 raise ValueError("Table row width does not match its header")
             table.add_row(*row)
-        self._stdout_console.print(table)
+        self._rich().print(table)
 
     def clear(self) -> None:
         """Clear the stdout terminal when attached to a TTY."""
-        self._stdout_console.clear()
+        self._rich().clear()
 
     def _write_level(self, level: DiagnosticLevel, message: str,
                      error: bool) -> None:
         """Write one prefixed level message."""
-        rich = self._stderr_console if error else self._stdout_console
-        text = Text()
-        text.append(level.value.upper(),
-                    style=self._style(_LEVEL_STYLES[level], stream=rich.file))
-        text.append(f" {message}")
-        rich.print(text, overflow="fold", highlight=False)
+        self._write_prefixed(level.value.upper(), f" {message}",
+                             _LEVEL_STYLES[level], error)
 
-    def _style(self, style: str, stream: TextIO | None = None) -> str:
-        """Return a Rich style name when color is enabled."""
+    def _write_prefixed(self, label: str, message: str, style: str,
+                        error: bool) -> None:
+        """Style only the label, using the destination stream's color policy."""
+        stream = self.stderr if error else self.stdout
         if not self._color_enabled(stream):
-            return ""
-        return style
+            self.write(label + message, error=error)
+            return
+        from rich.text import Text
+
+        text = Text()
+        text.append(label, style=style)
+        text.append(message)
+        self._rich(error).print(text, highlight=False)
 
     def _color_enabled(self, stream: TextIO | None = None) -> bool:
         """Check whether colored output is enabled for the target stream."""
@@ -148,14 +152,22 @@ class Console:
         target = self.stdout if stream is None else stream
         return bool(getattr(target, "isatty", lambda: False)())
 
-    def _make_rich(self, stream: TextIO) -> RichConsole:
-        """Build one Rich console bound to a stream."""
+    def _rich(self, error: bool = False) -> "RichConsole":
+        """Initialize a renderer only when formatted output is needed."""
+        if error in self._consoles:
+            return self._consoles[error]
+        from rich.console import Console as RichConsole
+
+        stream = self.stderr if error else self.stdout
         no_color = not self._color_enabled(stream)
-        return RichConsole(
+        console = RichConsole(
             file=stream,
             no_color=no_color,
             color_system=None if no_color else "auto",
             highlight=False,
+            # Keep text intact; tables control overflow per column.
             soft_wrap=True,
             emoji=False,
         )
+        self._consoles[error] = console
+        return console

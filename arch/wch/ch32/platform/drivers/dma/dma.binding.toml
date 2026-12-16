@@ -1,0 +1,22 @@
+compatible = "wch,ch32-dma"
+description = "WCH CH32 DMA controller"
+include = ["mrx,dma-controller"]
+
+[properties."wch,dmax"]
+type = "ident"
+required = true
+description = "CH32 DMA peripheral identifier (e.g. DMA1)"
+
+[properties."wch,irq-priority"]
+type = "int"
+min = 0
+max = 255
+description = "PFIC interrupt priority value"
+
+[pattern-properties."^wch,irqn-([0-9]|1[0-5])$"]
+type = "ident"
+description = "DMA channel IRQn identifier"
+
+[pattern-properties."^wch,irq-handler-([0-9]|1[0-5])$"]
+type = "ident"
+description = "DMA channel IRQ handler function name"

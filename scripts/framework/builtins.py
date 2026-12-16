@@ -14,6 +14,7 @@ from argparse import ArgumentParser, Namespace
 from .completion import DIRECTORY_COMPLETION, attach_path_completion
 from .completion import CompletionItem, CompletionRequest
 from .command import Command, CommandResult, CommandSpec
+from .console import Console
 from .registry import CommandRegistry
 from .context import CommandContext, SessionState
 from .parser import CommandParser
@@ -22,6 +23,29 @@ from .history import load_history_lines
 _SHELL_HINT = (
     "Interactive commands: help, list, history, clear, pwd, cd, exit, quit"
 )
+
+
+def print_general_help(
+        console: Console, registry: CommandRegistry, program: str,
+        *, interactive: bool = False,
+) -> None:
+    """Render the shared help for the CLI and interactive shell."""
+    console.write("mrX command line tools")
+    console.write()
+    console.write(f"Usage: {program} [global options] <command> [options]")
+    console.write(f"       {program} [--help | --version]")
+    console.write(f"       {program} shell")
+    console.write()
+    rows = (
+        (node.command.spec.name, node.command.spec.description)
+        for node in registry.roots()
+    )
+    console.table(("Command", "Description"), rows)
+    console.write()
+    console.write("Use 'help <command>' for command details.")
+    if interactive:
+        console.write(_SHELL_HINT)
+    console.write("Global options: --no-color, --verbose, --help, --version")
 
 
 class ListCommand(Command):
@@ -87,7 +111,8 @@ class HelpCommand(Command):
                 arguments: Namespace) -> CommandResult:
         """Render help for the requested command path."""
         if not arguments.command:
-            self._print_general_help(context)
+            print_general_help(context.console, self.registry, self.program,
+                               interactive=context.interactive)
             return CommandResult.success()
 
         node = self.registry.find(arguments.command)
@@ -131,27 +156,6 @@ class HelpCommand(Command):
                     kind="alias",
                 ))
         return items
-
-    def _print_general_help(self, context: CommandContext) -> None:
-        """Render application usage and visible root commands."""
-        context.console.write("mrX command line tools")
-        context.console.write()
-        context.console.write(
-            f"Usage: {self.program} <command> [options]")
-        context.console.write(
-            f"       {self.program} [--help] [--version]")
-        context.console.write()
-        rows = (
-            (node.command.spec.name, node.command.spec.description)
-            for node in self.registry.roots()
-        )
-        context.console.table(("Command", "Description"), rows)
-        context.console.write()
-        context.console.write("Use 'help <command>' for command details.")
-        if context.interactive:
-            context.console.write(_SHELL_HINT)
-        context.console.write(
-            "Global options: --no-color, --verbose, --help, --version")
 
 
 class CdCommand(Command):

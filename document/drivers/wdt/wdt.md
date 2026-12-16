@@ -1,7 +1,6 @@
 # 看门狗定时器（WDT）
 
-看门狗定时器（WDT）驱动提供窗口/超时配置、启停、喂狗、忙状态查询以及提前预警/超时事件（
-`MR_WDT_WAIT_PRETIMEOUT` / `MR_WDT_WAIT_TIMEOUT`）订阅接口。
+看门狗定时器（WDT）驱动提供窗口/超时配置、启停、喂狗、忙状态查询以及提前预警/超时事件（`MR_WDT_WAIT_PRETIMEOUT` / `MR_WDT_WAIT_TIMEOUT`）订阅接口。
 
 | 项目   | 说明                                                                         |
 |--------|------------------------------------------------------------------------------|
@@ -39,22 +38,13 @@ void wdt_example(mr_driver_t *wdt) {
 
 ## 核心机制与约束
 
-- **时间参数由 backend 解释**：`mr_wdt_config_t` 包含 `feed_min`、`feed_max` 与
-  `pretimeout` 三个 `mr_uint64_t` 字段。公共层不规定时间单位、0
-  值含义或窗口数学关系，也不校验字段值；具体量化精度与回读语义需查阅目标平台文档。
-- **忙状态门控**：`mr_wdt_configure`、`mr_wdt_start`、`mr_wdt_stop` 与
-  `mr_wdt_feed` 均会先调用 `ops->is_busy` 检查运行态：
+- **时间参数由 backend 解释**：`mr_wdt_config_t` 包含 `feed_min`、`feed_max` 与 `pretimeout` 三个 `mr_uint64_t` 字段。公共层不规定时间单位、0 值含义或窗口数学关系，也不校验字段值；具体量化精度与回读语义需查阅目标平台文档。
+- **忙状态门控**：`mr_wdt_configure`、`mr_wdt_start`、`mr_wdt_stop` 与 `mr_wdt_feed` 均会先调用 `ops->is_busy` 检查运行态：
     - `mr_wdt_configure` 与 `mr_wdt_start` 在看门狗已运行时返回 `-MR_EBUSY`。
     - `mr_wdt_feed` 在看门狗未运行时返回 `-MR_EINVAL`。
-    - `mr_wdt_stop` 在已停止时直接返回 `0`；若看门狗正在运行且 backend 未实现
-      `stop`（硬件不可软件停止，如独立看门狗），返回 `-MR_ENOSYS`。
-- **事件通知**：`MR_WDT_WAIT_PRETIMEOUT` 与 `MR_WDT_WAIT_TIMEOUT`
-  为公共事件位，具体是否支持中断通知或超时后直接硬件复位取决于芯片与 backend。若
-  backend 未实现 `event_control`，`mr_wdt_event_enable`/`disable` 返回
-  `-MR_ENOSYS`。
-- **生命周期边界**：`mr_driver_setup` 仅初始化 `mr_wdt_data_t` 中的 `event` 等待队列，
-  `shutdown` 仅删除该等待队列；框架不会在 setup/shutdown/del 时自动配置、启动或停止硬件看门狗。调用
-  `mr_wdt_create` 时传入的 `mr_wdt_data_t` 必须由 `mr_malloc` 分配。
+    - `mr_wdt_stop` 在已停止时直接返回 `0`；若看门狗正在运行且 backend 未实现 `stop`（硬件不可软件停止，如独立看门狗），返回 `-MR_ENOSYS`。
+- **事件通知**：`MR_WDT_WAIT_PRETIMEOUT` 与 `MR_WDT_WAIT_TIMEOUT` 为公共事件位，具体是否支持中断通知或超时后直接硬件复位取决于芯片与 backend。若 backend 未实现 `event_control`，`mr_wdt_event_enable`/`disable` 返回 `-MR_ENOSYS`。
+- **生命周期边界**：`mr_driver_setup` 仅初始化 `mr_wdt_data_t` 中的 `event` 等待队列，`shutdown` 仅删除该等待队列；框架不会在 setup/shutdown/del 时自动配置、启动或停止硬件看门狗。调用 `mr_wdt_create` 时传入的 `mr_wdt_data_t` 必须由 `mr_malloc` 分配。
 
 ## API 速查
 
@@ -86,8 +76,4 @@ void wdt_example(mr_driver_t *wdt) {
 
 ## 内部实现
 
-WDT 驱动类在 `drivers/wdt/wdt.c` 中注册了 `init`（初始化 `mr_wdt_data_t.event`）、
-`deinit`（销毁 `mr_wdt_data_t.event`）与 `release`（释放动态分配的
-`mr_wdt_data_t`）。`mr_wdt_configure` 与 `mr_wdt_configuration` 在
-`drivers/wdt/wdt.c` 中实现，启停、喂狗、忙查询与事件接口均在
-`include/mrX/drivers/wdt/mr_wdt.h` 中内联实现。
+WDT 驱动类在 `drivers/wdt/wdt.c` 中注册了 `init`（初始化 `mr_wdt_data_t.event`）、`deinit`（销毁 `mr_wdt_data_t.event`）与 `release`（释放动态分配的 `mr_wdt_data_t`）。`mr_wdt_configure` 与 `mr_wdt_configuration` 在 `drivers/wdt/wdt.c` 中实现，启停、喂狗、忙查询与事件接口均在 `include/mrX/drivers/wdt/mr_wdt.h` 中内联实现。

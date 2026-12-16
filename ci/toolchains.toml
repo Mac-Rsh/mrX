@@ -1,0 +1,28 @@
+# Package-manager installation rules. Existing compatible compilers are reused.
+# Package managers verify their repositories; versions follow installed repos.
+# WCH Linux archive matches the pinned CI workflow asset and digest.
+
+[msys2]
+win64 = ["mingw-w64-ucrt-x86_64-gcc", "mingw-w64-ucrt-x86_64-binutils"]
+win32 = ["mingw-w64-i686-gcc", "mingw-w64-i686-binutils"]
+sanitize = ["mingw-w64-clang-x86_64-clang", "mingw-w64-clang-x86_64-compiler-rt", "mingw-w64-clang-x86_64-lld"]
+arm-none-eabi = ["mingw-w64-ucrt-x86_64-arm-none-eabi-gcc"]
+riscv32 = ["mingw-w64-ucrt-x86_64-riscv64-unknown-elf-gcc"]
+native = ["mingw-w64-ucrt-x86_64-gcc", "mingw-w64-ucrt-x86_64-binutils", "mingw-w64-ucrt-x86_64-cmake", "mingw-w64-ucrt-x86_64-ninja"]
+
+[apt]
+arm-none-eabi = ["gcc-arm-none-eabi", "binutils-arm-none-eabi", "libnewlib-arm-none-eabi"]
+riscv32 = ["gcc-riscv64-unknown-elf", "binutils-riscv64-unknown-elf", "picolibc-riscv64-unknown-elf"]
+native = ["gcc", "binutils", "cmake", "make"]
+
+[wch_linux]
+url = "https://github.com/ch32-riscv-ug/MounRiver_Studio_Community_miror/releases/download/1.92-toolchain/riscv-none-elf-gcc-12-linux-1.92.zip"
+sha256 = "c9e087da038e0d4039de64afb2f7dc123523356a7a605d291193a17264e4a541"
+directory = "riscv-none-elf-gcc-12-linux-1.92"
+# Windows GCC12 1.91 digest is published in the community Arduino package index:
+# https://github.com/ch32-riscv-ug/arduino_core_ch32_riscv_noneos/blob/main/package_ch32-riscv-noneos.json
+# The newer Windows 1.92 asset has no published digest in its release metadata.
+[wch_windows]
+url = "https://github.com/ch32-riscv-ug/MounRiver_Studio_Community_miror/releases/download/1.91-toolchain/riscv-none-elf-gcc-12-win-1.91.zip"
+sha256 = "f3f5d5cd9b5985a10159e543f04e32dffa63c6282f45797d3b063656b49dfc02"
+directory = "riscv-none-elf-gcc-12-win-1.91"

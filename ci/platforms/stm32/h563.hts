@@ -50,6 +50,19 @@
         st,irqn = SPI1_IRQn;
         st,irq-handler = SPI1_IRQHandler;
     };
+    i2c-1 {
+        compatible = "st,stm32-i2c";
+        st,i2cx = I2C1;
+        st,clken = board_i2c1_clock_enable;
+        st,scl = <&gpio_b 6>;
+        st,sda = <&gpio_b 7>;
+        st,scl-af = <4>;
+        st,sda-af = <4>;
+        st,ev-irqn = I2C1_EV_IRQn;
+        st,ev-irq-handler = I2C1_EV_IRQHandler;
+        st,er-irqn = I2C1_ER_IRQn;
+        st,er-irq-handler = I2C1_ER_IRQHandler;
+    };
     flash {
         compatible = "st,stm32-flash";
     };

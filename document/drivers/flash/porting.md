@@ -1,7 +1,6 @@
 # FLASH 驱动移植指南
 
-本文面向平台与外设驱动开发者，说明如何实现 `mr_flash_ops_t` 并接入 FLASH 驱动框架。公共
-API 与使用方式见 [FLASH 驱动](flash.md)。
+本文面向平台与外设驱动开发者，说明如何实现 `mr_flash_ops_t` 并接入 FLASH 驱动框架。公共 API 与使用方式见 [FLASH 驱动](flash.md)。
 
 ## 移植边界
 
@@ -28,26 +27,15 @@ Backend 需实现 `mr_flash_ops_t`：
 
 ## 关键契约
 
-- **几何与擦除模式**：`probe` 必须保证 `size != 0`、`program_size != 0`、
-  `regions_num != 0`，且 `page_size != 0` 时不小于 `program_size`。
-  `erased_value[4]` 必须按地址顺序填写（单字节模式重复四次，双字节模式重复两次）。
-- **校验顺序**：公共层在 `read` / `program` / `erase`
-  中先检查回调是否为空，再检查范围，因此未实现对应回调时越界请求也会返回
-  `-MR_ENOSYS`。
-- **对齐与边界**：公共层不检查 `program_size`、`page_size` 或 `erase_size`
-  对齐；若器件有对齐要求，backend 需自行校验并返回明确负错误码（或按器件能力拆分跨页写），且
-  `program` 不可隐式执行 `erase`。
-- **XIP 与 Cache 一致性**：对支持内存映射或 XIP 的 Flash，在编程或擦除成功后，backend
-  必须按目标架构要求失效对应的 D-Cache / I-Cache，并在平台文档中说明是否允许在同阵列取指时操作。
-- **生命周期**：FLASH 没有 `deinit` 回调，`shutdown` 不会等待或中止异步操作，也无需实现
-  teardown；再次 `setup` 会重新调用 `probe` 并覆盖缓存。
+- **几何与擦除模式**：公共层在调用 `ops->probe(drv, &info)` 前不会对栈上的 `info` 做清零初始化，`probe` 必须显式填充 `mr_flash_info_t` 全部字段，且保证 `size != 0`、`program_size != 0`、`regions_num != 0`、`page_size != 0` 时不小于 `program_size`。`erased_value[4]` 必须按地址顺序填写（单字节模式重复四次，双字节模式重复两次）。
+- **校验顺序**：公共层在 `read` / `program` / `erase` 中先检查回调是否为空，再检查范围，因此未实现对应回调时越界请求也会返回 `-MR_ENOSYS`。
+- **对齐与边界**：公共层不检查 `program_size`、`page_size` 或 `erase_size` 对齐；若器件有对齐要求，backend 需自行校验并返回明确负错误码（或按器件能力拆分跨页写），且 `program` 不可隐式执行 `erase`。
+- **XIP 与 Cache 一致性**：对支持内存映射或 XIP 的 Flash，在编程或擦除成功后，backend 必须按目标架构要求失效对应的 D-Cache / I-Cache，并在平台文档中说明是否允许在同阵列取指时操作。
+- **生命周期**：FLASH 没有 `deinit` 回调，`shutdown` 不会等待或中止异步操作，也无需实现 teardown；再次 `setup` 会重新调用 `probe` 并覆盖缓存。
 
 ## HardTree 安装
 
-使用 `<mrX/drivers/flash/mr_flash.h>` 提供的
-`MR_HT_FLASH_INSTALL(_id, _priv, _ops)` 宏安装静态实例。该宏仅创建零初始化的
-`mr_flash_data_t`，不从 HardTree 读取容量或擦除粒度；总线句柄、片选、映射基址等静态硬件信息由平台在节点中定义并填充
-`_priv`，运行时几何统一由 `probe` 获取。
+使用 `<mrX/drivers/flash/mr_flash.h>` 提供的 `MR_HT_FLASH_INSTALL(_id, _priv, _ops)` 宏安装静态实例。该宏仅创建零初始化的 `mr_flash_data_t`，不从 HardTree 读取容量或擦除粒度；总线句柄、片选、映射基址等静态硬件信息由平台在节点中定义并填充 `_priv`，运行时几何统一由 `probe` 获取。
 
 ## 验收要点
 

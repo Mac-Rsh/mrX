@@ -99,6 +99,9 @@ MR_UNUSED static const mr_spi_ops_t __spi_ops = {
 #define SPI_EVENT_MASK                  SPI_SLAVE_EVENT_MASK
 #endif /* defined(SPI_USE_STREAM) */
 
+/* Halfword access to the SPI data register */
+typedef mr_uint16_t MR_MAY_ALIAS spi_halfword_t;
+
 /* SPI pin type */
 typedef struct spi_pin {
     mr_ht_gpio_spec_t spec;
@@ -271,7 +274,39 @@ static mr_bool_t spi_is_apb2(const SPI_TypeDef *instance) {
 #endif /* defined(RCC_CLOCKTYPE_PCLK2) */
 
 static mr_uint32_t spi_clock_freq(const SPI_TypeDef *instance) {
-    /* Get SPI input clock */
+    /* Use the selected kernel clock when available */
+#if defined(SPI1) && defined(RCC_PERIPHCLK_SPI1)
+    if (instance == SPI1) {
+        return HAL_RCCEx_GetPeriphCLKFreq(RCC_PERIPHCLK_SPI1);
+    }
+#endif /* defined(SPI1) && defined(RCC_PERIPHCLK_SPI1) */
+#if defined(SPI2) && defined(RCC_PERIPHCLK_SPI2)
+    if (instance == SPI2) {
+        return HAL_RCCEx_GetPeriphCLKFreq(RCC_PERIPHCLK_SPI2);
+    }
+#endif /* defined(SPI2) && defined(RCC_PERIPHCLK_SPI2) */
+#if defined(SPI3) && defined(RCC_PERIPHCLK_SPI3)
+    if (instance == SPI3) {
+        return HAL_RCCEx_GetPeriphCLKFreq(RCC_PERIPHCLK_SPI3);
+    }
+#endif /* defined(SPI3) && defined(RCC_PERIPHCLK_SPI3) */
+#if defined(SPI4) && defined(RCC_PERIPHCLK_SPI4)
+    if (instance == SPI4) {
+        return HAL_RCCEx_GetPeriphCLKFreq(RCC_PERIPHCLK_SPI4);
+    }
+#endif /* defined(SPI4) && defined(RCC_PERIPHCLK_SPI4) */
+#if defined(SPI5) && defined(RCC_PERIPHCLK_SPI5)
+    if (instance == SPI5) {
+        return HAL_RCCEx_GetPeriphCLKFreq(RCC_PERIPHCLK_SPI5);
+    }
+#endif /* defined(SPI5) && defined(RCC_PERIPHCLK_SPI5) */
+#if defined(SPI6) && defined(RCC_PERIPHCLK_SPI6)
+    if (instance == SPI6) {
+        return HAL_RCCEx_GetPeriphCLKFreq(RCC_PERIPHCLK_SPI6);
+    }
+#endif /* defined(SPI6) && defined(RCC_PERIPHCLK_SPI6) */
+
+    /* Fall back to the APB clock on legacy SPI */
 #if defined(RCC_CLOCKTYPE_PCLK2)
     if (spi_is_apb2(instance)) {
         return HAL_RCC_GetPCLK2Freq();
@@ -300,8 +335,8 @@ static mr_err_t spi_select_prescaler(const SPI_TypeDef *instance,
 
     /* Pick fastest divider not exceeding target clock rate */
     for (i = 0U; i < MR_ARRAY_SIZE(__spi_prescalers); i++) {
-        rate = clk / __spi_prescalers[i].divider;
-        if (rate <= target_rate) {
+        if (clk <= (mr_uint64_t)target_rate * __spi_prescalers[i].divider) {
+            rate = clk / __spi_prescalers[i].divider;
             *prescaler = __spi_prescalers[i].value;
             *actual_rate = rate;
             return 0;
@@ -428,7 +463,7 @@ static void spi_slave_rx_err_it_control(spi_priv_t *priv, mr_bool_t enable) {
 static mr_uint16_t spi_slave_hw_read(const spi_priv_t *priv) {
     /* Read a frame in the configured data width */
     if (priv->slave.config.data_bits == 16U) {
-        return *(volatile mr_uint16_t *)&SPI_RX_DATA(priv);
+        return *(volatile spi_halfword_t *)&SPI_RX_DATA(priv);
     }
     return *(volatile mr_uint8_t *)&SPI_RX_DATA(priv);
 }
@@ -436,7 +471,7 @@ static mr_uint16_t spi_slave_hw_read(const spi_priv_t *priv) {
 static void spi_slave_hw_write(const spi_priv_t *priv, mr_uint16_t value) {
     /* Write a frame in the configured data width */
     if (priv->slave.config.data_bits == 16U) {
-        *(volatile mr_uint16_t *)&SPI_TX_DATA(priv) = value;
+        *(volatile spi_halfword_t *)&SPI_TX_DATA(priv) = value;
     } else {
         *(volatile mr_uint8_t *)&SPI_TX_DATA(priv) = (mr_uint8_t)value;
     }
@@ -803,11 +838,6 @@ static mr_err_t spi_configure(const mr_driver_t *drv, mr_uint32_t cs,
     /* Check SPI parameters */
     if ((config->data_bits != 8U) && (config->data_bits != 16U)) {
         return -MR_ENOSYS;
-    }
-    if ((config->mode > MR_SPI_MODE_3)
-        || (config->bit_order > MR_SPI_BIT_ORDER_LSB)
-        || (config->role > MR_SPI_ROLE_SLAVE)) {
-        return -MR_EINVAL;
     }
 
     /* Handle SPI slave configuration */

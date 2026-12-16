@@ -11,28 +11,6 @@
 #if defined(MR_USE_PRINTF)
 #include <mrX/kernel/mr_printf.h>
 
-MR_TEST(printf, null_fmt) {
-    /* Check null argument */
-    MR_TEST_ASSERT_EQ_INT(mr_printf(MR_NULL), -MR_EINVAL);
-}
-
-MR_TEST(printf, empty_fmt) {
-    /* Check empty format */
-    MR_TEST_ASSERT_EQ_INT(mr_printf(""), -MR_EINVAL);
-}
-
-MR_TEST(printf, basic) {
-    int ret;
-
-    /* Check output result */
-    ret = mr_printf("simple string\n");
-    MR_TEST_ASSERT_GT_INT(ret, 0);
-
-    /* Check hexadecimal conversion */
-    ret = mr_printf("int: %d, hex: %x, str: %s\n", 42, 0xff, "hello");
-    MR_TEST_ASSERT_GT_INT(ret, 0);
-}
-
 static int vprintf_wrapper(const char *fmt, ...) {
     mr_va_list args;
     int ret;
@@ -43,38 +21,20 @@ static int vprintf_wrapper(const char *fmt, ...) {
     return ret;
 }
 
-MR_TEST(printf, vprintf_null_fmt) {
-    /* Check null format */
-    MR_TEST_ASSERT_EQ_INT(vprintf_wrapper(MR_NULL), -MR_EINVAL);
+MR_TEST(printf, invalid_format) {
+    MR_TEST_EXPECT_EQ_INT(mr_printf(MR_NULL), -MR_EINVAL);
+    MR_TEST_EXPECT_EQ_INT(mr_printf(""), -MR_EINVAL);
+    MR_TEST_EXPECT_EQ_INT(vprintf_wrapper(MR_NULL), -MR_EINVAL);
+    MR_TEST_EXPECT_EQ_INT(vprintf_wrapper(""), -MR_EINVAL);
 }
 
-MR_TEST(printf, vprintf_empty_fmt) {
-    /* Check empty format */
-    MR_TEST_ASSERT_EQ_INT(vprintf_wrapper(""), -MR_EINVAL);
-}
+MR_TEST(printf, basic) {
+    const char *fmt = "%d %x %s %04u %c\n";
+    const int length = sizeof("42 ff hello 0042 Z\n") - 1;
 
-MR_TEST(printf, vprintf_basic) {
-    int ret;
-
-    /* Check formatted output */
-    ret = vprintf_wrapper("simple string\n");
-    MR_TEST_ASSERT_GT_INT(ret, 0);
-
-    ret = vprintf_wrapper("int: %d, hex: %x, str: %s\n", 42, 0xff, "hello");
-    MR_TEST_ASSERT_GT_INT(ret, 0);
-
-    ret = vprintf_wrapper("%x %04u %c\n", 0xab, 42, 'Z');
-    MR_TEST_ASSERT_GT_INT(ret, 0);
-}
-
-MR_TEST(printf, vprintf_long_format) {
-    int ret;
-
-    /* Check long formatted output */
-    ret = vprintf_wrapper(
-        "this_is_a_very_long_format_string_that_exceeds_sixty_four_bytes_%s\n",
-        "done");
-    MR_TEST_ASSERT_GT_INT(ret, 0);
+    MR_TEST_EXPECT_EQ_INT(mr_printf(fmt, 42, 0xffU, "hello", 42U, 'Z'), length);
+    MR_TEST_EXPECT_EQ_INT(vprintf_wrapper(fmt, 42, 0xffU, "hello", 42U, 'Z'),
+                          length);
 }
 
 #if defined(MR_USE_SPRINTF_STD)
@@ -82,7 +42,7 @@ MR_TEST(printf, vprintf_long_format) {
 #endif /* defined(MR_USE_SPRINTF_STD) */
 
 #if !defined(MR_CFG_PRINTF_BUF_SIZE)
-#define MR_CFG_PRINTF_BUF_SIZE          (64)
+#define MR_CFG_PRINTF_BUF_SIZE (64)
 #endif /* !defined(MR_CFG_PRINTF_BUF_SIZE) */
 
 MR_TEST(printf, percent_percent) {
@@ -176,21 +136,9 @@ MR_TEST(printf, int_width_precision) {
 }
 
 MR_TEST(printf, precision_star_negative) {
-    int ret;
-
-    /* Potential bug: a negative precision for %.*s must be treated as an
-     * omitted precision per the C standard, but mr_vsnprintf clamps it to
-     * zero and prints nothing
-     */
-    ret = mr_printf("%.*s|", -1, "abc");
-    MR_TEST_EXPECT_EQ_INT(ret, 4);
-
-    /* Potential bug: a bare "." precision must be treated as precision zero
-     * per the C standard, but mr_vsnprintf keeps it at minus one and prints
-     * the full string
-     */
-    ret = mr_printf("%.s|", "abc");
-    MR_TEST_EXPECT_EQ_INT(ret, 1);
+    /* Negative precision is omitted; a bare dot means zero precision. */
+    MR_TEST_EXPECT_EQ_INT(mr_printf("%.*s|", -1, "abc"), 4);
+    MR_TEST_EXPECT_EQ_INT(mr_printf("%.s|", "abc"), 1);
 }
 
 MR_TEST(printf, precision_zero_zero_value) {
@@ -208,21 +156,20 @@ MR_TEST(printf, precision_zero_zero_value) {
 }
 
 MR_TEST(printf, truncation_boundary) {
-    const int limit = MR_CFG_PRINTF_BUF_SIZE - 1;
+    const int size = MR_CFG_PRINTF_BUF_SIZE;
+    const int lengths[] = {size - 2, size - 1, size, size + 1, 2 * size + 1};
+    mr_size_t i;
 
-#if defined(MR_USE_SPRINTF)
-    /* Streaming printf flushes in chunks without truncating at buffer size */
-    MR_TEST_ASSERT_EQ_INT(mr_printf("%*s", limit - 1, "A"), limit - 1);
-    MR_TEST_ASSERT_EQ_INT(mr_printf("%*s", limit, "A"), limit);
-    MR_TEST_ASSERT_EQ_INT(mr_printf("%*s", limit + 1, "A"), limit + 1);
-    MR_TEST_ASSERT_EQ_INT(mr_printf("%*s", limit + 100, "A"), limit + 100);
-#else
-    /* The terminator occupies the last byte of the configured buffer. */
-    MR_TEST_ASSERT_EQ_INT(mr_printf("%*s", limit - 1, "A"), limit - 1);
-    MR_TEST_ASSERT_EQ_INT(mr_printf("%*s", limit, "A"), limit);
-    MR_TEST_ASSERT_EQ_INT(mr_printf("%*s", limit + 1, "A"), limit);
-    MR_TEST_ASSERT_EQ_INT(mr_printf("%*s", limit + 100, "A"), limit);
-#endif /* defined(MR_USE_SPRINTF) */
+    for (i = 0; i < MR_ARRAY_SIZE(lengths); i++) {
+        int expected = lengths[i];
+#if !defined(MR_USE_SPRINTF)
+        /* Only the streaming formatter flushes multiple chunks. */
+        expected = MR_MIN(expected, size - 1);
+#endif
+        MR_TEST_EXPECT_EQ_INT(mr_printf("%*s", lengths[i], "A"), expected);
+        MR_TEST_EXPECT_EQ_INT(vprintf_wrapper("%*s|", lengths[i] - 1, "A"),
+                              expected);
+    }
 }
 
 MR_TEST(printf, pointer_format) {
@@ -286,17 +233,5 @@ MR_TEST(printf, length_modifiers) {
     MR_TEST_ASSERT_EQ_INT(mr_printf("%zu", (mr_size_t)42), 2);
 }
 
-MR_TEST(printf, vprintf_truncation_boundary) {
-    const int limit = MR_CFG_PRINTF_BUF_SIZE - 1;
-
-#if defined(MR_USE_SPRINTF)
-    /* Check output truncation */
-    MR_TEST_ASSERT_EQ_INT(vprintf_wrapper("%*s|", limit - 1, "A"), limit);
-    MR_TEST_ASSERT_EQ_INT(vprintf_wrapper("%*s|", limit, "A"), limit + 1);
-#else
-    MR_TEST_ASSERT_EQ_INT(vprintf_wrapper("%*s|", limit - 1, "A"), limit);
-    MR_TEST_ASSERT_EQ_INT(vprintf_wrapper("%*s|", limit, "A"), limit);
-#endif /* defined(MR_USE_SPRINTF) */
-}
 #endif /* defined(MR_USE_PRINTF) */
 #endif /* defined(MR_USE_TEST) */

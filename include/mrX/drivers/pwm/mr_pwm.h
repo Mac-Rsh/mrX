@@ -311,17 +311,9 @@ mr_err_t mr_pwm_channel_configuration(mr_driver_t *drv, mr_uint32_t channel,
  * @brief This function atomically updates PWM channels on success.
  *
  * @param drv The PWM driver.
- * @param updates The PWM channel update array.
- * @param count The number of PWM channel updates.
+ * @param updates The PWM channel update array, or NULL if count is zero.
+ * @param count The number of PWM channel updates. Zero performs no update.
  * @return 0 on success, a negative error code on failure.
- *
- * @note count == 0 performs no update and updates may be NULL.
- * @note The backend must validate and commit all updates as one transaction.
- * A successful return means the requested updates became one logical commit.
- * If an I/O failure occurs after a non-rollback-capable device has begun its
- * physical commit, the backend returns the error and must not publish the new
- * software state as successful; the caller must resynchronize the device.
- * MR_PWM_UPDATE_PERIOD commits the transaction at a common period boundary.
  */
 mr_err_t mr_pwm_update(mr_driver_t *drv, const mr_pwm_update_t *updates,
                        mr_size_t count);
@@ -622,12 +614,13 @@ MR_INLINE mr_bool_t mr_pwm_put(mr_driver_t *drv) {
  * @param _ops The PWM operations.
  */
 #define MR_HT_PWM_INSTALL(_id, _priv, _ops)                                    \
-    static mr_pwm_data_t MR_CAT(__mr_pwm_data_, _id)                           \
+    static mr_pwm_data_t MR_CAT(__mr_pwm_data_, MR_HT_DRIVER_NAME(_id))        \
         = MR_PWM_DATA_INIT(MR_HT_DRIVER_PROP(_id, channel_mask),               \
                            MR_HT_DRIVER_PROP_OR(_id, comp_mask, 0U),           \
                            MR_HT_DRIVER_PROP_OR(_id, fault_mask, 0U));         \
     MR_HT_DRIVER_INSTALL(_id, MR_DRIVER_CLAZZES_STATIK(pwm),                   \
-                         MR_DRIVER_TYPE_PWM, &MR_CAT(__mr_pwm_data_, _id),     \
+                         MR_DRIVER_TYPE_PWM,                                   \
+                         &MR_CAT(__mr_pwm_data_, MR_HT_DRIVER_NAME(_id)),      \
                          _priv, _ops)
 
 /* HardTree PWM specification type */

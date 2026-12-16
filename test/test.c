@@ -11,17 +11,12 @@
 #include <mrX/libc/mr_assert.h>
 #include <mrX/libc/mr_string.h>
 
-static void start(volatile mr_uint32_t *__test_status) {
+/* Linker sentinels delimit the registry and are never run. */
+static void sentinel(volatile mr_uint32_t *__test_status) {
     MR_IGNORE(__test_status);
-    /* User test start */
 }
-__MR_TEST_EXPORT(sys, start, start, "0.end");
-
-static void end(volatile mr_uint32_t *__test_status) {
-    MR_IGNORE(__test_status);
-    /* User test end */
-}
-__MR_TEST_EXPORT(sys, end, end, "1.end");
+__MR_TEST_EXPORT(sys, start, sentinel, "0.end");
+__MR_TEST_EXPORT(sys, end, sentinel, "1.end");
 
 static mr_bool_t testcase_run(const mr_testcase_t *cs) {
     volatile mr_uint32_t status;
@@ -50,123 +45,67 @@ static mr_bool_t testcase_run(const mr_testcase_t *cs) {
     }
 }
 
-mr_bool_t mr_testcase_run(const char *suite, const char *name) {
+static mr_bool_t run_tests(const char *suite, const char *name) {
     const mr_testcase_t *cs;
-    mr_uintptr_t start;
+    const mr_uintptr_t start = (mr_uintptr_t)&__mr_testcase_sys_start;
+    const mr_uintptr_t end = (mr_uintptr_t)&__mr_testcase_sys_end;
     mr_uintptr_t addr;
-    mr_uintptr_t end;
+    int pass = 0, fail = 0;
 
-    /* Check link address */
-    start = (mr_uintptr_t)&__mr_testcase_sys_start;
-    end = (mr_uintptr_t)&__mr_testcase_sys_end;
     MR_ASSERT(start < end);
+    if (!suite) {
+        mr_printf("[==========] Running 'all' tests\n");
+    } else if (!name) {
+        mr_printf("[==========] Running '%s' suite\n", suite);
+    }
 
-    /* Each test cases */
     for (addr = start + sizeof(*cs); addr < end; addr += sizeof(*cs)) {
         cs = (const mr_testcase_t *)addr;
         MR_ASSERT(cs->suite != MR_NULL);
         MR_ASSERT(cs->name != MR_NULL);
 
-        /* Match testcase */
-        if ((mr_strcmp(cs->suite, suite) != 0)
-            || (mr_strcmp(cs->name, name) != 0)) {
+        if (suite && (mr_strcmp(cs->suite, suite) != 0)) {
             continue;
         }
-
-        /* Run testcase */
-        return testcase_run(cs);
+        if (name) {
+            if (mr_strcmp(cs->name, name) == 0) {
+                return testcase_run(cs);
+            }
+            continue;
+        }
+        if (testcase_run(cs)) {
+            pass++;
+        } else {
+            fail++;
+        }
     }
 
-    /* Report a missing testcase */
-    mr_printf("[ NOT FOUND ] %s.%s\n", suite, name);
-    return MR_FALSE;
+    if (name) {
+        mr_printf("[ NOT FOUND ] %s.%s\n", suite, name);
+        return MR_FALSE;
+    }
+    mr_printf("[==========]\n");
+    mr_printf("[  PASSED  ] %d tests\n", pass);
+    mr_printf("[  FAILED  ] %d tests\n", fail);
+    if ((pass + fail) == 0) {
+        mr_printf("[ NOT FOUND ] %s\n", suite ? suite : "No test cases");
+        return MR_FALSE;
+    }
+    return (fail == 0) ? MR_TRUE : MR_FALSE;
+}
+
+mr_bool_t mr_testcase_run(const char *suite, const char *name) {
+    if (!suite || !name) {
+        return MR_FALSE;
+    }
+    return run_tests(suite, name);
 }
 
 mr_bool_t mr_testsuite_run(const char *suite) {
-    const mr_testcase_t *cs;
-    mr_uintptr_t start;
-    mr_uintptr_t addr;
-    mr_uintptr_t end;
-    int pass, fail;
-    mr_bool_t ret;
-
-    /* Check link address */
-    start = (mr_uintptr_t)&__mr_testcase_sys_start;
-    end = (mr_uintptr_t)&__mr_testcase_sys_end;
-    MR_ASSERT(start < end);
-
-    /* Test begin */
-    mr_printf("[==========] Running '%s' suite\n", suite);
-
-    /* Each test cases */
-    for (pass = fail = 0, addr = start + sizeof(*cs); addr < end;
-         addr += sizeof(*cs)) {
-        cs = (const mr_testcase_t *)addr;
-        /* Match testcase */
-        if (mr_strcmp(cs->suite, suite) != 0) {
-            continue;
-        }
-
-        /* Run testcase */
-        ret = testcase_run(cs);
-        if (ret) {
-            pass++;
-        } else {
-            fail++;
-        }
-    }
-
-    /* Test summary */
-    mr_printf("[==========]\n");
-    mr_printf("[  PASSED  ] %d tests\n", pass);
-    mr_printf("[  FAILED  ] %d tests\n", fail);
-
-    if ((pass + fail) == 0) {
-        mr_printf("[ NOT FOUND ] %s\n", suite);
-        return MR_FALSE;
-    }
-    return (fail == 0) ? MR_TRUE : MR_FALSE;
+    return suite ? run_tests(suite, MR_NULL) : MR_FALSE;
 }
 
 mr_bool_t mr_test_run(void) {
-    const mr_testcase_t *cs;
-    mr_uintptr_t start;
-    mr_uintptr_t addr;
-    mr_uintptr_t end;
-    int pass, fail;
-    mr_bool_t ret;
-
-    /* Check link address */
-    start = (mr_uintptr_t)&__mr_testcase_sys_start;
-    end = (mr_uintptr_t)&__mr_testcase_sys_end;
-    MR_ASSERT(start < end);
-
-    /* Test begin */
-    mr_printf("[==========] Running 'all' tests\n");
-
-    /* Each test cases */
-    for (pass = fail = 0, addr = start + sizeof(*cs); addr < end;
-         addr += sizeof(*cs)) {
-        cs = (const mr_testcase_t *)addr;
-        /* Run testcase */
-        ret = testcase_run(cs);
-        if (ret) {
-            pass++;
-        } else {
-            fail++;
-        }
-    }
-
-    /* Test summary */
-    mr_printf("[==========]\n");
-    mr_printf("[  PASSED  ] %d tests\n", pass);
-    mr_printf("[  FAILED  ] %d tests\n", fail);
-
-    /* Reject an empty test registry. */
-    if ((pass + fail) == 0) {
-        mr_printf("[ NOT FOUND ] No test cases\n");
-        return MR_FALSE;
-    }
-    return (fail == 0) ? MR_TRUE : MR_FALSE;
+    return run_tests(MR_NULL, MR_NULL);
 }
 #endif /* defined(MR_USE_TEST) */

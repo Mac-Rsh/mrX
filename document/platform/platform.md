@@ -26,8 +26,8 @@ MCU、SoC 或宿主环境的统一边界。
 CLI 安装目标平台，再重新运行 `kconfig` 生成 `mr_config.h`：
 
 ```bash
-python ./scripts/cli.py platform install -i arch/win/install.toml
-python ./scripts/cli.py kconfig
+python ./scripts platform install -i arch/win/install.toml
+python ./scripts kconfig
 ```
 
 将安装后的 `platform/` 源码纳入工程编译（不要直接收集 `arch/` 原始目录）。应用启动时只需调用

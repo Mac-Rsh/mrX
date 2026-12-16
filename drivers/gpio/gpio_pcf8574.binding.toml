@@ -1,0 +1,19 @@
+compatible = ["gpio_pcf8574", "gpio,pcf8574"]
+description = "NXP PCF8574/PCF8574A 8-bit I2C GPIO expander"
+include = ["mrx,gpio-controller"]
+
+[properties.i2c]
+type = "ref"
+required = true
+target-bus = "i2c"
+description = "Parent I2C bus controller reference"
+
+[properties.addr]
+type = "int"
+required = true
+min = 0x20
+max = 0x3f
+description = "7-bit I2C slave address (0x20..0x27 for PCF8574, 0x38..0x3f for PCF8574A)"
+
+[properties.exist-mask]
+max = 0xff

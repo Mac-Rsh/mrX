@@ -9,7 +9,7 @@
 | 功能宏 | `MR_USE_FS`（自动选中 `MR_USE_REF_LONG_COUNT`）                                                               |
 | 头文件 | `<mrX/fs/mr_fs_file.h>`                                                                                       |
 | 依赖   | [对象 Object](../kernel/object.md)、[内核初始化](../kernel/initcall.md)、[内存分配 Malloc](../libc/malloc.md) |
-| 测试   | `test/fs/`（`file.c`、`file_ops.c`、`dentry.c`、`mount.c`、`concurrency.c` 等）                               |
+| 测试   | `test/fs/`（`file.c`、`dentry.c`、`mount.c`、`concurrency.c` 等）                                             |
 
 ## 配置
 

@@ -1,0 +1,8 @@
+compatible = "xlnx,zynq7000-uart"
+description = "Xilinx Zynq-7000 PS UART controller"
+bus = "uart"
+
+[properties."xlnx,device-id"]
+type = ["int", "ident"]
+required = true
+description = "Xilinx XPAR_XUARTPS_*_DEVICE_ID identifier or integer"

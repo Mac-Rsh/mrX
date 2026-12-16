@@ -1,0 +1,21 @@
+compatible = "wch,ch32-flash"
+description = "WCH CH32 internal Flash window"
+bus = "flash"
+
+[properties."wch,flash-offset"]
+type = "int"
+required = true
+min = 0
+description = "Writable flash window start offset in bytes"
+
+[properties."wch,flash-size"]
+type = "int"
+required = true
+min = 1
+description = "Writable flash window size in bytes"
+
+[properties."wch,flash-limit"]
+type = "int"
+required = true
+min = 1
+description = "Total flash size limit in bytes"

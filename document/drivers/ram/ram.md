@@ -1,8 +1,6 @@
 # RAM 驱动（RAM）
 
-RAM 驱动统一抽象 CPU 可直接寻址的片内 SRAM/SDRAM/PSRAM 以及需通过控制器间接访问的外部
-RAM（如 SPI/QSPI PSRAM），在 `setup` 阶段通过 `probe`
-发现设备容量与直接映射区域，并提供无整数溢出的按偏移读写接口。
+RAM 驱动统一抽象 CPU 可直接寻址的片内 SRAM/SDRAM/PSRAM 以及需通过控制器间接访问的外部 RAM（如 SPI/QSPI PSRAM），在 `setup` 阶段通过 `probe` 发现设备容量与直接映射区域，并提供无整数溢出的按偏移读写接口。
 
 | 项目   | 说明                                                                   |
 |--------|------------------------------------------------------------------------|
@@ -49,20 +47,10 @@ mr_err_t ram_rw_example(const char *name) {
 
 ## 核心机制与约束
 
-- **直接映射与间接访问**：`mr_ram_info_t` 包含设备总容量 `size`（不可为
-  0）与可直接寻址区域数 `regions_num`。`regions_num > 0` 时可通过 `mr_ram_region`
-  获取 CPU 可直接解引用的物理/虚拟地址窗口；`regions_num == 0` 表示纯间接访问
-  RAM（如 SPI PSRAM），此时仅通过 `mr_ram_read` / `mr_ram_write` 访问。
-- **生命周期**：`mr_driver_setup` 时框架调用必需的 `ops->probe` 获取几何信息并缓存到
-  `mr_ram_data_t.info`（若 `info.size == 0` 或 `regions_num > 0` 但未提供
-  `ops->region`，`setup` 返回 `-MR_EINVAL`）。`shutdown` 时清空缓存，再次 `setup`
-  会重新执行 `probe`。
-- **边界检查**：`mr_ram_read` 与 `mr_ram_write` 先检查对应 `ops` 是否存在（缺失返回
-  `-MR_ENOSYS`），再使用 `offset <= info.size && size <= info.size - offset`
-  做溢出安全检查，越界返回 `-MR_EINVAL`（`offset == info.size && size == 0` 合法）。
-  `buf == MR_NULL && size != 0` 由 `MR_ASSERT` 拦截。
-- **能力边界**：RAM 驱动不提供擦除、掉电保持、Cache/MPU 属性控制或 ECC
-  状态上报。公共层无内部锁，多任务并发访问需由应用或后端保证。
+- **直接映射与间接访问**：`mr_ram_info_t` 包含设备总容量 `size`（不可为 0）与可直接寻址区域数 `regions_num`。`regions_num > 0` 时可通过 `mr_ram_region` 获取 CPU 可直接解引用的物理/虚拟地址窗口；`regions_num == 0` 表示纯间接访问 RAM（如 SPI PSRAM），此时仅通过 `mr_ram_read` / `mr_ram_write` 访问。
+- **生命周期**：`mr_driver_setup` 时框架调用必需的 `ops->probe` 获取几何信息并缓存到 `mr_ram_data_t.info`（若 `info.size == 0` 或 `regions_num > 0` 但未提供 `ops->region`，`setup` 返回 `-MR_EINVAL`）。`shutdown` 时清空缓存，再次 `setup` 会重新执行 `probe`。
+- **边界检查**：`mr_ram_read` 与 `mr_ram_write` 先检查对应 `ops` 是否存在（缺失返回 `-MR_ENOSYS`），再使用 `offset <= info.size && size <= info.size - offset` 做溢出安全检查，越界返回 `-MR_EINVAL`（`offset == info.size && size == 0` 合法）。`buf == MR_NULL && size != 0` 由 `MR_ASSERT` 拦截。
+- **能力边界**：RAM 驱动不提供擦除、掉电保持、Cache/MPU 属性控制或 ECC 状态上报。公共层无内部锁，多任务并发访问需由应用或后端保证。
 
 ## API 速查
 
@@ -85,5 +73,4 @@ mr_driver_setup() ──▶ ops->probe() ──▶ 校验 size != 0 且 (regions
 mr_ram_region() / mr_ram_read() / mr_ram_write() ◀── 能力检查 (-MR_ENOSYS) + 范围检查 (-MR_EINVAL) ◀┘
 ```
 
-`drivers/ram/ram.c` 中 `ram_init` 校验 `probe` 结果并缓存几何信息；`ram_deinit`
-清零 `ram_data->info`；`ram_release` 释放动态创建的 `mr_ram_data_t`。
+`drivers/ram/ram.c` 中 `ram_init` 校验 `probe` 结果并缓存几何信息；`ram_deinit` 清零 `ram_data->info`；`ram_release` 释放动态创建的 `mr_ram_data_t`。

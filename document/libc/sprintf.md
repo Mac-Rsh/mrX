@@ -9,7 +9,7 @@
 | 功能宏 | `MR_USE_SPRINTF`（内置实现）；`MR_USE_SPRINTF_STD`（转发标准库）；`MR_USE_SPRINTF_3RD`（Kconfig 预留项，当前无实现） |
 | 头文件 | `<mrX/libc/mr_sprintf.h>`                                                                                            |
 | 依赖   | 无（仅依赖 `<mrX/libc/mr_types.h>`）                                                                                 |
-| 测试   | `test/libc/sprintf.c`                                                                                               |
+| 测试   | `test/libc/sprintf.c`                                                                                                |
 
 ## 配置
 

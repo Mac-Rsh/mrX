@@ -14,12 +14,101 @@ linemarkers back to original source locations when available.
 
 from dataclasses import dataclass
 from pathlib import Path
+from tempfile import TemporaryDirectory
 import os
 import re
 import shutil
 import subprocess
 
 from ..common import Diagnostics, ErrorCode, SourceFile
+from .directives import DirectiveParser, IncludeDirective, source_lines
+from .resolver import SourceResolver
+
+
+def _source_marker(path: Path) -> str:
+    """Use the original file for CPP diagnostics and __FILE__."""
+    escaped = str(path).replace("\\", "\\\\").replace('"', '\\"')
+    return f'#line 1 "{escaped}"\n'
+
+
+class _CppSources:
+    """Present literal DTS includes to CPP as one translation unit."""
+
+    def __init__(self, directory: Path, resolver: SourceResolver) -> None:
+        self.directory = directory
+        self.resolver = resolver
+        self.staged: dict[Path, Path] = {}
+        self.contents: dict[Path, str] = {}
+        self.unchanged: set[Path] = set()
+
+    def prepare(self, path: Path, text: str) -> str:
+        """Convert DTS includes and preserve quote lookup and line numbers."""
+        prepared = []
+        next_line = 1
+        for line_number, line, directive in source_lines(text):
+            if line_number != next_line:
+                prepared.append(f"#line {line_number}\n")
+            if directive is not None:
+                line = self._include(path, line, directive)
+            prepared.append(line.rstrip("\n") + "\n")
+            next_line = line_number + 1
+        return "".join(prepared)
+
+    def _include(self, source: Path, line: str, directive: IncludeDirective) -> str:
+        native = line.lstrip().startswith("/include/")
+        if native and not self.resolver.is_relative_include(directive.path):
+            return "#error /include/ requires a relative path without '..'\n"
+        target = self.resolver.resolve_include(directive.path, source.parent,
+                                               directive.kind)
+        if target is None:
+            # CPP only reports #error for branches that are actually active.
+            return f'#error DTS include not found: "{directive.path}"\n' if native else line
+        if self._needs_staging(target):
+            target = self._stage(target)
+        elif directive.kind != DirectiveParser.INCLUDE_KIND_QUOTE:
+            return line
+        return f'#include "{target.as_posix()}"\n'
+
+    def _read(self, path: Path) -> str:
+        if path not in self.contents:
+            try:
+                self.contents[path] = path.read_text(encoding="utf-8")
+            except (OSError, UnicodeError):
+                # CPP will diagnose a directly included file if it is active.
+                self.contents[path] = ""
+        return self.contents[path]
+
+    def _needs_staging(self, path: Path) -> bool:
+        """Leave ordinary C includes in place unless their DTS subtree needs rewriting."""
+        seen: set[Path] = set()
+        pending = [path]
+        while pending:
+            source = pending.pop()
+            if source in seen or source in self.unchanged:
+                continue
+            if source in self.staged:
+                return True
+            seen.add(source)
+            for _, line, directive in source_lines(self._read(source)):
+                if directive is None:
+                    continue
+                if line.lstrip().startswith("/include/"):
+                    return True
+                target = self.resolver.resolve_include(
+                    directive.path, source.parent, directive.kind)
+                if target is not None:
+                    pending.append(target)
+        self.unchanged.update(seen)
+        return False
+
+    def _stage(self, path: Path) -> Path:
+        if path not in self.staged:
+            staged = self.directory / f"{len(self.staged)}{path.suffix}"
+            # Register before traversing includes so C guards can handle cycles.
+            self.staged[path] = staged
+            text = _source_marker(path) + self.prepare(path, self._read(path))
+            staged.write_text(text, encoding="utf-8")
+        return self.staged[path]
 
 
 @dataclass(frozen=True, slots=True)
@@ -72,13 +161,14 @@ class CppPreprocessor:
             )
             return None
 
-        cpp = self._find_cpp()
-        if cpp is None:
+        candidates = [path for name in self._CPP_CANDIDATES
+                      if (path := shutil.which(name)) is not None]
+        if not candidates:
             return None
 
         try:
             raw_source_text = entry_path.read_text(encoding="utf-8")
-        except OSError as exc:
+        except (OSError, UnicodeError) as exc:
             self.diagnostics.error(
                 ErrorCode.FILE_READ_ERROR,
                 f"failed to read file '{entry_path}': {exc}",
@@ -86,39 +176,24 @@ class CppPreprocessor:
             return None
 
         self.diagnostics.register_source(str(entry_path), raw_source_text)
-        source_text = self._preprocess_dts_constructs(raw_source_text)
-
-        # Feed transformed source via stdin with an explicit linemarker so we
-        # never create temporary files in potentially read-only source dirs.
-        escaped_entry = str(entry_path).replace("\\", "\\\\").replace('"', '\\"')
-        stdin_payload = f'# 1 "{escaped_entry}"\n{source_text}'
-        command = self._build_command(cpp, entry_path.parent, options)
+        resolver = SourceResolver([str(entry_path.parent), *options.include_dirs],
+                                  self.diagnostics)
         try:
-            completed = subprocess.run(
-                command,
-                input=stdin_payload,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.PIPE,
-                encoding="utf-8",
-                errors="replace",
-                check=False,
-            )
+            with TemporaryDirectory(prefix="htc-cpp-") as directory:
+                sources = _CppSources(Path(directory), resolver)
+                text = sources.prepare(entry_path, raw_source_text)
+                payload = _source_marker(entry_path) + text
+                source_paths = {self._path_key(str(staged)): str(original)
+                                for original, staged in sources.staged.items()}
+                output = self._run_cpp(candidates, entry_path.parent, options,
+                                       payload, sources.staged)
         except OSError as exc:
             self.diagnostics.error(
-                ErrorCode.INCLUDE_ERROR,
-                f"failed to launch C preprocessor '{cpp}': {exc}",
-            )
+                ErrorCode.FILE_WRITE_ERROR, f"failed to stage DTS includes: {exc}")
             return None
-
-        if completed.returncode != 0:
-            self.diagnostics.error(
-                ErrorCode.INCLUDE_ERROR,
-                "C preprocessor failed",
-            ).add_note(completed.stderr.strip() or completed.stdout.strip())
+        if output is None:
             return None
-
-        text, line_map = self._parse_linemarkers(completed.stdout,
-                                                 str(entry_path))
+        text, line_map = self._parse_linemarkers(output, str(entry_path), source_paths)
         if not text.strip():
             self.diagnostics.error(
                 ErrorCode.INCLUDE_ERROR,
@@ -134,7 +209,7 @@ class CppPreprocessor:
                         mapped_file,
                         Path(mapped_file).read_text(encoding="utf-8"),
                     )
-                except OSError:
+                except (OSError, UnicodeError):
                     pass
 
         return PreprocessedUnit(
@@ -143,12 +218,37 @@ class CppPreprocessor:
                                    line_map=line_map),
         )
 
-    def _find_cpp(self) -> str | None:
-        """Return the first available C preprocessor binary path."""
-        for candidate in self._CPP_CANDIDATES:
-            path = shutil.which(candidate)
-            if path is not None:
-                return path
+    def _run_cpp(self, candidates: list[str], entry_dir: Path,
+                 options: CppOptions, stdin_payload: str,
+                 staged: dict[Path, Path]) -> str | None:
+        """Try another preprocessor if the current executable silently fails."""
+        failures = []
+        for cpp in candidates:
+            try:
+                result = subprocess.run(
+                    self._build_command(cpp, entry_dir, options),
+                    input=stdin_payload, capture_output=True,
+                    encoding="utf-8", errors="replace", check=False,
+                )
+            except OSError as exc:
+                failures.append(f"{cpp}: {exc}")
+                continue
+            if result.returncode == 0:
+                return result.stdout
+            if result.stderr.strip() or result.stdout.strip():
+                message = result.stderr.strip() or result.stdout.strip()
+                for original, temporary in staged.items():
+                    message = message.replace(temporary.as_posix(), str(original))
+                    message = message.replace(str(temporary), str(original))
+                self.diagnostics.error(
+                    ErrorCode.INCLUDE_ERROR, "C preprocessor failed",
+                ).add_note(message)
+                return None
+            failures.append(f"{cpp}: exit status {result.returncode}, no output")
+        diagnostic = self.diagnostics.error(ErrorCode.INCLUDE_ERROR,
+                                            "no external C preprocessor could run")
+        for failure in failures:
+            diagnostic.add_note(failure)
         return None
 
     @staticmethod
@@ -170,23 +270,9 @@ class CppPreprocessor:
         return command
 
     @staticmethod
-    def _preprocess_dts_constructs(source_text: str) -> str:
-        """Translate DTS-only include syntax into C preprocessor includes."""
-        lines = []
-        for line in source_text.splitlines(keepends=True):
-            stripped = line.lstrip(" \t")
-            if stripped.startswith("/include/"):
-                payload = stripped[len("/include/"):].strip()
-                if payload.startswith('"') and payload.endswith('"'):
-                    lines.append(f"#include {payload}\n")
-                    continue
-            lines.append(line)
-        return "".join(lines)
-
-    @staticmethod
     def _parse_linemarkers(text: str,
                            fallback_path: str,
-                           alias_path: str | None = None) -> tuple[
+                           source_paths: dict[str, str]) -> tuple[
         str, list[tuple[str, int]]]:
         """Strip GNU cpp linemarkers and build an output line map."""
         clean_lines: list[str] = []
@@ -194,8 +280,6 @@ class CppPreprocessor:
         current_file = fallback_path
         current_line = 1
         fallback_key = CppPreprocessor._path_key(fallback_path)
-        alias_key = CppPreprocessor._path_key(alias_path) \
-            if alias_path is not None else None
         seen_paths = {fallback_key}
         # Each frame represents one active CPP include.  The emit flag lets a
         # repeated include suppress its complete expansion, including nested
@@ -212,11 +296,8 @@ class CppPreprocessor:
                                 "<command line>"}:
                     current_file = fallback_path
                 else:
-                    current_file = raw_file
-                if alias_key is not None \
-                        and CppPreprocessor._path_key(
-                    current_file) == alias_key:
-                    current_file = fallback_path
+                    key = CppPreprocessor._path_key(raw_file)
+                    current_file = source_paths.get(key, raw_file)
                 flags = set((marker.group(3) or "").split())
                 if "1" in flags:
                     path_key = CppPreprocessor._path_key(current_file)

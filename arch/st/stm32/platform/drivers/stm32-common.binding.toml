@@ -1,0 +1,14 @@
+# Common STM32 peripheral binding template (included by STM32 drivers)
+name = "st,stm32-common"
+description = "Shared clock-enable and NVIC priority properties for STM32 peripherals"
+
+[properties."st,clken"]
+type = "ident"
+required = true
+description = "Board clock-enable callback symbol"
+
+[properties."st,irq-priority"]
+type = "int"
+min = 0
+max = 15
+description = "NVIC preempt priority level"

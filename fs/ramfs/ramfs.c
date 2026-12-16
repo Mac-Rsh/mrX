@@ -63,6 +63,7 @@ typedef struct ramfs_node {
     union ramfs_node_data {
         struct ramfs_node_regular {
             mr_uint8_t *data;
+            mr_size_t capacity;
         } regular;
 #if defined(MR_USE_FS_RAMFS_FIFO)
         mr_fifo_t fifo;
@@ -163,6 +164,35 @@ static void ramfs_node_unlock(ramfs_node_t *node) {
     mr_spinlock_unlock(&node->lock);
 }
 
+static mr_err_t ramfs_regular_reserve(ramfs_node_t *node, mr_size_t size) {
+    mr_size_t capacity = node->data.regular.capacity;
+    mr_uint8_t *data;
+
+    /* Check available capacity */
+    if (size <= capacity) {
+        return 0;
+    }
+
+    /* Grow by half if the capacity does not overflow */
+    if ((capacity >> 1) <= (MR_SIZE_MAX - capacity)) {
+        capacity += capacity >> 1;
+    }
+    capacity = MR_MAX(capacity, size);
+
+    /* Retry with the required size if the extra space is not available */
+    data = mr_realloc(node->data.regular.data, capacity);
+    if (!data && (capacity > size)) {
+        capacity = size;
+        data = mr_realloc(node->data.regular.data, capacity);
+    }
+    if (!data) {
+        return -MR_ENOMEM;
+    }
+    node->data.regular.data = data;
+    node->data.regular.capacity = capacity;
+    return 0;
+}
+
 static mr_err_t ramfs_inode_truncate(mr_inode_t *inode, mr_file_t *file,
                                      mr_int64_t length) {
     ramfs_node_t *node = inode->priv;
@@ -195,25 +225,30 @@ static mr_err_t ramfs_inode_truncate(mr_inode_t *inode, mr_file_t *file,
             goto _exit;
         }
 
-        /* Allocate memory */
-        data = mr_realloc(node->data.regular.data, (mr_size_t)length);
-        if (data) {
-            node->data.regular.data = data;
-        } else {
-            ret = -MR_ENOMEM;
-            goto _exit;
-        }
-
-        /* Init memory */
         if (length > inode->size) {
+            /* Extend file and clear new data */
+            ret = ramfs_regular_reserve(node, (mr_size_t)length);
+            if (ret != 0) {
+                goto _exit;
+            }
             mr_memset(node->data.regular.data + inode->size, 0,
                       (mr_size_t)(length - inode->size));
+        } else {
+            /* Shrink file buffer */
+            data = mr_realloc(node->data.regular.data, (mr_size_t)length);
+            if (!data) {
+                ret = -MR_ENOMEM;
+                goto _exit;
+            }
+            node->data.regular.data = data;
+            node->data.regular.capacity = (mr_size_t)length;
         }
     } else {
         /* Free memory */
         if (node->data.regular.data) {
             mr_free(node->data.regular.data);
             node->data.regular.data = MR_NULL;
+            node->data.regular.capacity = 0;
         }
     }
     inode->size = length;
@@ -285,7 +320,6 @@ static mr_ssize_t ramfs_regular_write(mr_file_t *file, const void *buf,
                                       mr_size_t size) {
     ramfs_node_t *node = file->inode->priv;
     mr_int64_t previous_pos, end;
-    mr_uint8_t *data;
     mr_ssize_t ret;
 
     /* Zero-length writes leave the position unchanged, including O_APPEND */
@@ -317,14 +351,11 @@ static mr_ssize_t ramfs_regular_write(mr_file_t *file, const void *buf,
         goto _exit;
     }
 
-    /* Allocate memory */
+    /* Extend file */
     if (end > file->inode->size) {
-        data = mr_realloc(node->data.regular.data, (mr_size_t)end);
-        if (data) {
-            node->data.regular.data = data;
-        } else {
+        ret = (mr_ssize_t)ramfs_regular_reserve(node, (mr_size_t)end);
+        if (ret != 0) {
             file->pos = previous_pos;
-            ret = -MR_ENOMEM;
             goto _exit;
         }
 

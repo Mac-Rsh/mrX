@@ -155,41 +155,45 @@ MR_TEST(ref, long_count_layout) {
     /* Init reference count */
     MR_TEST_ASSERT_EQ_UINT(MR_REF_MAGIC, 0x6d720000U);
     MR_TEST_ASSERT_EQ_UINT(MR_REF_MAGIC_MASK, 0xffff0000U);
-    MR_TEST_ASSERT_EQ_UINT(MR_REF_OVERFLOW, 0x6d730000U);
+    MR_TEST_ASSERT_EQ_UINT(MR_REF_COUNT_MAX, 0xffffU);
     mr_ref_init(&r);
     MR_TEST_EXPECT_EQ_UINT((mr_uint64_t)r, 0x6d720001U);
     MR_TEST_EXPECT_EQ_INT(MR_REF_IS_INITED(r), MR_TRUE);
     MR_TEST_EXPECT_EQ_INT(MR_REF_COUNT(r), 1);
 }
+#else
+MR_TEST(ref, short_count_layout) {
+    MR_TEST_ASSERT_EQ_UINT(MR_REF_MAGIC, 0x6d725800U);
+    MR_TEST_ASSERT_EQ_UINT(MR_REF_MAGIC_MASK, 0xffffff00U);
+    MR_TEST_ASSERT_EQ_UINT(MR_REF_COUNT_MAX, 0xffU);
+}
 #endif /* defined(MR_USE_REF_LONG_COUNT) */
 
 MR_TEST(ref, count_max_roundtrip) {
-    mr_uint32_t max_count;
     mr_uint32_t i;
     mr_ref_t r;
 
     /* Init reference count */
     test_ref_deep_release_calls = 0;
     mr_ref_init(&r);
-    max_count = (mr_uint32_t)(MR_REF_OVERFLOW - MR_REF_MAGIC - 1U);
 
     /* Increment up to the configured maximum count without crossing it */
-    for (i = 0; i < (max_count - 1U); i++) {
+    for (i = 0; i < (MR_REF_COUNT_MAX - 1U); i++) {
         if (mr_ref_get(&r) != MR_TRUE) {
             break;
         }
     }
-    MR_TEST_EXPECT_EQ_UINT(i, max_count - 1U);
-    MR_TEST_EXPECT_EQ_UINT((mr_uint64_t)MR_REF_COUNT(r), max_count);
+    MR_TEST_EXPECT_EQ_UINT(i, MR_REF_COUNT_MAX - 1U);
+    MR_TEST_EXPECT_EQ_UINT((mr_uint64_t)MR_REF_COUNT(r), MR_REF_COUNT_MAX);
     MR_TEST_EXPECT_EQ_INT(MR_REF_IS_INITED(r), MR_TRUE);
 
     /* Decrement back to one reference without releasing */
-    for (i = 0; i < (max_count - 1U); i++) {
+    for (i = 0; i < (MR_REF_COUNT_MAX - 1U); i++) {
         if (mr_ref_put(&r, MR_NULL) != MR_FALSE) {
             break;
         }
     }
-    MR_TEST_EXPECT_EQ_UINT(i, max_count - 1U);
+    MR_TEST_EXPECT_EQ_UINT(i, MR_REF_COUNT_MAX - 1U);
     MR_TEST_EXPECT_EQ_INT(MR_REF_IS_INITED(r), MR_TRUE);
     MR_TEST_EXPECT_EQ_INT(MR_REF_COUNT(r), 1);
     MR_TEST_EXPECT_EQ_INT(mr_ref_put(&r, test_ref_deep_release_reinit),
@@ -197,27 +201,26 @@ MR_TEST(ref, count_max_roundtrip) {
     MR_TEST_EXPECT_EQ_INT(test_ref_deep_release_calls, 1);
 }
 
-MR_TEST(ref, get_overflow_crossing) {
-    mr_uint32_t max_count;
-    mr_uint32_t i;
+MR_TEST(ref, get_at_max_count) {
     mr_ref_t r;
 
-    /* Init reference count */
-    mr_ref_init(&r);
-    max_count = (mr_uint32_t)(MR_REF_OVERFLOW - MR_REF_MAGIC - 1U);
-    for (i = 0; i < (max_count - 1U); i++) {
-        if (mr_ref_get(&r) != MR_TRUE) {
-            break;
-        }
-    }
-    MR_TEST_EXPECT_EQ_UINT(i, max_count - 1U);
-    MR_TEST_EXPECT_EQ_UINT((mr_uint64_t)MR_REF_COUNT(r), max_count);
+    mr_atomic_init(&r, MR_REF_MAGIC | MR_REF_COUNT_MAX);
+#if (!defined(MR_USE_ASSERT) && !defined(MR_USE_ASSERT_STD)                    \
+     && !defined(MR_USE_ASSERT_3RD))                                           \
+    || (defined(MR_USE_ASSERT_STD) && defined(NDEBUG))
+    /* Repeated attempts must leave the ref intact */
+    MR_TEST_EXPECT_EQ_INT(mr_ref_get(&r), MR_FALSE);
+    MR_TEST_EXPECT_EQ_INT(mr_ref_get(&r), MR_FALSE);
+    MR_TEST_EXPECT_EQ_INT(MR_REF_IS_INITED(r), MR_TRUE);
+    MR_TEST_EXPECT_EQ_UINT(MR_REF_COUNT(r), MR_REF_COUNT_MAX);
+#endif
 
-    /* Crossing the maximum count intentionally invalidates the ref */
+    /* Putting one ref makes room for another get */
+    MR_TEST_EXPECT_EQ_INT(mr_ref_put(&r, MR_NULL), MR_FALSE);
+    MR_TEST_EXPECT_EQ_UINT(MR_REF_COUNT(r), MR_REF_COUNT_MAX - 1U);
     MR_TEST_EXPECT_EQ_INT(mr_ref_get(&r), MR_TRUE);
-    MR_TEST_EXPECT_EQ_INT(MR_REF_IS_INITED(r), MR_FALSE);
-    MR_TEST_EXPECT_EQ_UINT((mr_uint64_t)mr_atomic_load(&r),
-                           (mr_uint64_t)MR_REF_OVERFLOW);
+    MR_TEST_EXPECT_EQ_INT(MR_REF_IS_INITED(r), MR_TRUE);
+    MR_TEST_EXPECT_EQ_UINT(MR_REF_COUNT(r), MR_REF_COUNT_MAX);
 }
 
 MR_TEST(ref, put_null_last_lifecycle) {

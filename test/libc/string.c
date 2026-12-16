@@ -150,9 +150,18 @@ MR_TEST(string, memmove_overlap_matrix) {
         mr_size_t size;
     } memmove_case_t;
     const memmove_case_t cases[] = {
-        {0, 8, 32}, {8, 0, 32},  {1, 9, 31},  {9, 1, 31},
-        {1, 2, 29}, {2, 1, 29},  {5, 0, 3},   {0, 5, 3},
-        {3, 3, 20}, {0, 40, 16}, {40, 0, 16}, {7, 11, 0},
+        { 0,  8, 32},
+        { 8,  0, 32},
+        { 1,  9, 31},
+        { 9,  1, 31},
+        { 1,  2, 29},
+        { 2,  1, 29},
+        { 5,  0,  3},
+        { 0,  5,  3},
+        { 3,  3, 20},
+        { 0, 40, 16},
+        {40,  0, 16},
+        { 7, 11,  0},
     };
     union {
         mr_uintptr_t align;
@@ -336,24 +345,6 @@ _exit:
 }
 #endif /* defined(MR_USE_MALLOC) */
 
-MR_TEST(string, strerror_basic) {
-    /* Check strerror */
-    mr_strerror(0);
-    mr_strerror(MR_EPERM);
-    mr_strerror(MR_ENOENT);
-    mr_strerror(MR_EIO);
-    mr_strerror(MR_ENODEV);
-    mr_strerror(MR_EAGAIN);
-    mr_strerror(MR_ENOMEM);
-    mr_strerror(MR_EBUSY);
-    mr_strerror(MR_EEXIST);
-    mr_strerror(MR_EINVAL);
-    mr_strerror(MR_ENOSYS);
-    mr_strerror(MR_ETIMEDOUT);
-    mr_strerror(MR_ECANCELED);
-    mr_strerror(-99999);
-}
-
 MR_TEST(string, strcmp_strncmp) {
     const char a[] = "abc";
     const char b[] = "abd";
@@ -383,42 +374,6 @@ MR_TEST(string, strchr_find) {
     MR_TEST_ASSERT_EQ_PTR(mr_strchr(s, 's'), s + 2);
     MR_TEST_ASSERT_EQ_PTR(mr_strchr(s, 't'), s);
     MR_TEST_ASSERT_EQ_PTR(mr_strchr(s, 'X'), MR_NULL);
-}
-
-MR_TEST(string, ffs32_basic) {
-    /* Check ffs32 */
-    MR_TEST_ASSERT_EQ_INT(mr_ffs32(0), 0);
-    MR_TEST_ASSERT_EQ_INT(mr_ffs32(1), 1);
-    MR_TEST_ASSERT_EQ_INT(mr_ffs32(0x80000000U), 32);
-    MR_TEST_ASSERT_EQ_INT(mr_ffs32(0x00010000U), 17);
-    MR_TEST_ASSERT_EQ_INT(mr_ffs32(0x000000FFU), 1);
-}
-
-MR_TEST(string, ffs64_basic) {
-    /* Check ffs64 */
-    MR_TEST_ASSERT_EQ_INT(mr_ffs64(0), 0);
-    MR_TEST_ASSERT_EQ_INT(mr_ffs64(1ULL), 1);
-    MR_TEST_ASSERT_EQ_INT(mr_ffs64(0x8000000000000000ULL), 64);
-    MR_TEST_ASSERT_EQ_INT(mr_ffs64(0x0000000100000000ULL), 33);
-    MR_TEST_ASSERT_EQ_INT(mr_ffs64(0x00000000000000FFULL), 1);
-}
-
-MR_TEST(string, fls32_basic) {
-    /* Check fls32 */
-    MR_TEST_ASSERT_EQ_INT(mr_fls32(0), 0);
-    MR_TEST_ASSERT_EQ_INT(mr_fls32(1), 1);
-    MR_TEST_ASSERT_EQ_INT(mr_fls32(0x80000000U), 32);
-    MR_TEST_ASSERT_EQ_INT(mr_fls32(0x00010000U), 17);
-    MR_TEST_ASSERT_EQ_INT(mr_fls32(0x000000FFU), 8);
-}
-
-MR_TEST(string, fls64_basic) {
-    /* Check fls64 */
-    MR_TEST_ASSERT_EQ_INT(mr_fls64(0), 0);
-    MR_TEST_ASSERT_EQ_INT(mr_fls64(1ULL), 1);
-    MR_TEST_ASSERT_EQ_INT(mr_fls64(0x8000000000000000ULL), 64);
-    MR_TEST_ASSERT_EQ_INT(mr_fls64(0x0000000100000000ULL), 33);
-    MR_TEST_ASSERT_EQ_INT(mr_fls64(0x00000000000000FFULL), 8);
 }
 
 MR_TEST(string, zero_size) {
@@ -592,27 +547,54 @@ MR_TEST(string, empty_and_terminator) {
 }
 
 MR_TEST(string, strerror_text) {
-    /* Check strerror text */
-    MR_TEST_ASSERT_NE_PTR(mr_strerror(0), MR_NULL);
-    MR_TEST_ASSERT_NE_PTR(mr_strerror(MR_EPERM), MR_NULL);
-    MR_TEST_ASSERT_NE_PTR(mr_strerror(MR_ELOOP), MR_NULL);
-    MR_TEST_ASSERT_NE_PTR(mr_strerror(MR_ECANCELED), MR_NULL);
-    MR_TEST_ASSERT_NE_PTR(mr_strerror(-99999), MR_NULL);
-    MR_TEST_ASSERT_GT_UINT(mr_strlen(mr_strerror(0)), 0);
-    MR_TEST_ASSERT_GT_UINT(mr_strlen(mr_strerror(-99999)), 0);
-#if !defined(MR_USE_STRING_STD)
-    /* Check data contents */
-    MR_TEST_ASSERT_EQ_INT(mr_strcmp(mr_strerror(0), "Success"), 0);
-    MR_TEST_ASSERT_EQ_INT(
-        mr_strcmp(mr_strerror(MR_ECANCELED), "Operation canceled"), 0);
-    MR_TEST_ASSERT_EQ_INT(mr_strcmp(mr_strerror(-99999), "Unknown error"), 0);
-#endif /* !defined(MR_USE_STRING_STD) */
+    static const struct {
+        int code;
+        const char *message;
+    } cases[] = {
+        {              0,                           "Success"},
+        {       MR_EPERM,           "Operation not permitted"},
+        {      MR_ENOENT,         "No such file or directory"},
+        {         MR_EIO,                         "I/O error"},
+        {       MR_EBADF,               "Bad file descriptor"},
+        {      MR_EAGAIN,  "Resource temporarily unavailable"},
+        {      MR_ENOMEM,                     "Out of memory"},
+        {       MR_EBUSY,           "Device or resource busy"},
+        {      MR_EEXIST,                       "File exists"},
+        {       MR_EXDEV,                 "Cross-device link"},
+        {      MR_ENODEV,                    "No such device"},
+        {     MR_ENOTDIR,                   "Not a directory"},
+        {      MR_EISDIR,                    "Is a directory"},
+        {      MR_EINVAL,                  "Invalid argument"},
+        {      MR_EMFILE,               "Too many open files"},
+        {      MR_ESPIPE,                      "Illegal seek"},
+        {      MR_ERANGE,                  "Result too large"},
+        {MR_ENAMETOOLONG,                "File name too long"},
+        {   MR_ENOTEMPTY,               "Directory not empty"},
+        {      MR_ENOSYS,          "Function not implemented"},
+        {       MR_ELOOP, "Too many levels of symbolic links"},
+        {   MR_ETIMEDOUT,              "Connection timed out"},
+        {   MR_ECANCELED,                "Operation canceled"},
+        {          99999,                     "Unknown error"},
+    };
+    mr_size_t i;
+
+    for (i = 0; i < MR_ARRAY_SIZE(cases); i++) {
+        const char *text = mr_strerror(cases[i].code);
+        MR_TEST_ASSERT_NE_PTR(text, MR_NULL);
+        MR_TEST_EXPECT_EQ_INT(mr_strcmp(text, cases[i].message), 0);
+        text = mr_strerror(-cases[i].code);
+        MR_TEST_ASSERT_NE_PTR(text, MR_NULL);
+        MR_TEST_EXPECT_EQ_INT(mr_strcmp(text, cases[i].message), 0);
+    }
 }
 
 MR_TEST(string, ffs_fls_all_bits) {
     int i;
 
-    /* Check ffs fls all bits */
+    MR_TEST_ASSERT_EQ_INT(mr_ffs32(0), 0);
+    MR_TEST_ASSERT_EQ_INT(mr_fls32(0), 0);
+    MR_TEST_ASSERT_EQ_INT(mr_ffs64(0), 0);
+    MR_TEST_ASSERT_EQ_INT(mr_fls64(0), 0);
     for (i = 0; i < 32; i++) {
         MR_TEST_ASSERT_EQ_INT(mr_ffs32(1U << i), i + 1);
         MR_TEST_ASSERT_EQ_INT(mr_fls32(1U << i), i + 1);
@@ -625,6 +607,8 @@ MR_TEST(string, ffs_fls_all_bits) {
     MR_TEST_ASSERT_EQ_INT(mr_fls32(0x12U), 5);
     MR_TEST_ASSERT_EQ_INT(mr_ffs64(0x12ULL), 2);
     MR_TEST_ASSERT_EQ_INT(mr_fls64(0x12ULL), 5);
+    MR_TEST_ASSERT_EQ_INT(mr_ffs64(0x8000000000000002ULL), 2);
+    MR_TEST_ASSERT_EQ_INT(mr_fls64(0x8000000000000002ULL), 64);
 }
 
 static int bytes_first_diff(const char *actual, const char *expected,
@@ -784,8 +768,15 @@ MR_TEST(string, memmove_self_abut_overlap) {
         mr_size_t dst_off;
         mr_size_t src_off;
         mr_size_t size;
-    } cases[] = {{16, 16, 32}, {40, 8, 24}, {32, 8, 24}, {31, 8, 24},
-                 {16, 8, 24},  {40, 8, 40}, {44, 4, 20}};
+    } cases[] = {
+        {16, 16, 32},
+        {40,  8, 24},
+        {32,  8, 24},
+        {31,  8, 24},
+        {16,  8, 24},
+        {40,  8, 40},
+        {44,  4, 20}
+    };
     union {
         mr_uintptr_t align;
         mr_uint8_t bytes[BUFFER_SIZE];
@@ -1002,16 +993,6 @@ MR_TEST(string, strchr_positions) {
     MR_TEST_EXPECT_EQ_PTR(mr_strchr(text, (char)0x80), text + 1);
     MR_TEST_EXPECT_EQ_PTR(mr_strchr(text, '\0'), text + 3);
     MR_TEST_EXPECT_EQ_PTR(mr_strchr(text, 'z'), MR_NULL);
-}
-
-MR_TEST(string, strerror_negative_and_extended) {
-    /* Check data contents */
-    MR_TEST_EXPECT_EQ_INT(
-        mr_strcmp(mr_strerror(-MR_EINVAL), "Invalid argument"), 0);
-    MR_TEST_EXPECT_EQ_INT(
-        mr_strcmp(mr_strerror(MR_EBADF), "Bad file descriptor"), 0);
-    MR_TEST_EXPECT_EQ_INT(
-        mr_strcmp(mr_strerror(-MR_ERANGE), "Result too large"), 0);
 }
 
 MR_TEST(string, memcpy_same_unaligned_offset) {

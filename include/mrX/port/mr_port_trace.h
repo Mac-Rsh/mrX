@@ -30,7 +30,7 @@ extern "C" {
  * @param args The argument array.
  * @param argc The number of arguments.
  *
- * @note Platform implementation.
+ * @note The default platform implementation may be weak and overridden by the application.
  */
 extern void mr_port_trace(mr_uint64_t timestamp, mr_uint32_t type,
                           const char *tag, const char *name,

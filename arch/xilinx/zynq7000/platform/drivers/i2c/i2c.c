@@ -42,7 +42,8 @@ typedef struct i2c_priv {
     mr_i2c_config_t config;
 } i2c_priv_t;
 
-static mr_err_t i2c_wait(UINTPTR base, mr_bool_t rx) {
+static mr_err_t i2c_wait(UINTPTR base, mr_bool_t wait_rx, mr_bool_t is_rx,
+                         mr_size_t len) {
     mr_uint32_t i, status;
 
     /* Poll transfer status */
@@ -55,11 +56,18 @@ static mr_err_t i2c_wait(UINTPTR base, mr_bool_t rx) {
             return -MR_ETIMEDOUT;
         }
         if (status
-            & (XIICPS_IXR_NACK_MASK | XIICPS_IXR_RX_UNF_MASK
-               | XIICPS_IXR_RX_OVR_MASK | XIICPS_IXR_TX_OVR_MASK)) {
+            & (XIICPS_IXR_RX_UNF_MASK | XIICPS_IXR_RX_OVR_MASK
+               | XIICPS_IXR_TX_OVR_MASK)) {
             return -MR_EIO;
         }
-        if (rx) {
+        if (status & XIICPS_IXR_NACK_MASK) {
+            /* A payload write cannot reliably identify the NACK phase */
+            if (is_rx || (len == 0U)) {
+                return -MR_ENOENT;
+            }
+            return -MR_EIO;
+        }
+        if (wait_rx) {
             if (XIicPs_ReadReg(base, XIICPS_SR_OFFSET) & XIICPS_SR_RXDV_MASK) {
                 return 0;
             }
@@ -166,6 +174,7 @@ static mr_err_t i2c_message(const i2c_priv_t *priv, const mr_i2c_msg_t *msg,
     if (rx) {
         XIicPs_WriteReg(priv->base, XIICPS_TRANS_SIZE_OFFSET, msg->len);
     } else {
+        /* A probe leaves the TX FIFO empty after CLR_FIFO */
         for (i = 0U; i < msg->len; i++) {
             XIicPs_WriteReg(priv->base, XIICPS_DATA_OFFSET, msg->buf[i]);
         }
@@ -190,7 +199,7 @@ static mr_err_t i2c_message(const i2c_priv_t *priv, const mr_i2c_msg_t *msg,
     /* Transfer receive data */
     if (rx) {
         for (i = 0U; i < msg->len; i++) {
-            ret = i2c_wait(priv->base, MR_TRUE);
+            ret = i2c_wait(priv->base, MR_TRUE, MR_TRUE, msg->len);
             if (ret != 0) {
                 return ret;
             }
@@ -200,7 +209,7 @@ static mr_err_t i2c_message(const i2c_priv_t *priv, const mr_i2c_msg_t *msg,
     }
 
     /* Wait for transfer completion */
-    ret = i2c_wait(priv->base, MR_FALSE);
+    ret = i2c_wait(priv->base, MR_FALSE, rx, msg->len);
     if ((ret != 0) || hold) {
         return ret;
     }
@@ -237,7 +246,11 @@ static mr_err_t i2c_validate(const mr_i2c_msg_t *msgs, mr_size_t num) {
         /* Zynq-7000 cannot complete a read while retaining HOLD for restart */
         hold = (i + 1U < num) && (!(flags & MR_I2C_MSG_STOP));
         if (((i + 1U == num) && (flags & MR_I2C_MSG_NOSTOP))
-            || ((flags & MR_I2C_MSG_READ) && hold) || (msg->len == 0U)
+            || ((flags & MR_I2C_MSG_READ) && (hold || (msg->len == 0U)))
+            || ((msg->len == 0U)
+                && (hold
+                    || ((i != 0U)
+                        && (!(msgs[i - 1U].flags & MR_I2C_MSG_STOP)))))
             || (msg->len > XIICPS_FIFO_DEPTH)) {
             return -MR_ENOSYS;
         }

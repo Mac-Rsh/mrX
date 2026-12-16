@@ -1,0 +1,67 @@
+compatible = "wch,ch32-uart"
+description = "WCH CH32 UART/USART controller"
+include = ["wch,ch32-common"]
+bus = "uart"
+
+[properties."wch,uartx"]
+type = "ident"
+required = true
+description = "CH32 USART peripheral identifier (e.g. USART1)"
+
+[properties.tx]
+type = "tuple"
+elements = [
+    { type = "ref", target-bus = "gpio" },
+    { type = "int", min = 0, max = 15 },
+]
+description = "Optional TX GPIO specifier <&gpio pin>"
+
+[properties.rx]
+type = "tuple"
+elements = [
+    { type = "ref", target-bus = "gpio" },
+    { type = "int", min = 0, max = 15 },
+]
+description = "Optional RX GPIO specifier <&gpio pin>"
+
+[properties.rts]
+type = "tuple"
+elements = [
+    { type = "ref", target-bus = "gpio" },
+    { type = "int", min = 0, max = 15 },
+]
+description = "Optional RTS GPIO specifier <&gpio pin>"
+
+[properties.cts]
+type = "tuple"
+elements = [
+    { type = "ref", target-bus = "gpio" },
+    { type = "int", min = 0, max = 15 },
+]
+description = "Optional CTS GPIO specifier <&gpio pin>"
+
+[properties.rx-dma]
+type = "tuple"
+elements = [
+    { type = "ref", target-bus = "dma" },
+    { type = "int", min = 0 },
+]
+description = "Optional RX DMA specifier <&dma channel>"
+
+[properties.tx-dma]
+type = "tuple"
+elements = [
+    { type = "ref", target-bus = "dma" },
+    { type = "int", min = 0 },
+]
+description = "Optional TX DMA specifier <&dma channel>"
+
+[properties."wch,irqn"]
+type = "ident"
+requires = ["wch,irq-handler"]
+description = "Optional UART IRQn identifier"
+
+[properties."wch,irq-handler"]
+type = "ident"
+requires = ["wch,irqn"]
+description = "Optional UART IRQ handler function name"

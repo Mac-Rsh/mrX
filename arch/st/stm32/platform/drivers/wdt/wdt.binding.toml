@@ -1,0 +1,24 @@
+compatible = "st,stm32-wdt"
+description = "STM32 Independent Watchdog (IWDG)"
+bus = "wdt"
+
+[properties."st,iwdgx"]
+type = "ident"
+required = true
+description = "CMSIS IWDG peripheral identifier (e.g. IWDG)"
+
+[properties."st,irqn"]
+type = "ident"
+requires = ["st,irq-handler"]
+description = "Optional EWI IRQn identifier"
+
+[properties."st,irq-handler"]
+type = "ident"
+requires = ["st,irqn"]
+description = "Optional EWI IRQ handler function name"
+
+[properties."st,irq-priority"]
+type = "int"
+min = 0
+max = 15
+description = "Optional EWI NVIC preempt priority"

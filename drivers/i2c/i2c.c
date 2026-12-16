@@ -67,13 +67,26 @@ static mr_err_t i2c_init(const mr_driver_t *drv) {
 }
 
 static mr_err_t i2c_deinit(const mr_driver_t *drv) {
+    const mr_i2c_ops_t *i2c_ops;
     mr_i2c_data_t *i2c_data;
+    mr_i2c_config_t config;
+    mr_err_t ret;
 
     /* Check parameter */
     MR_ASSERT(MR_DRIVER_DATA(drv) != MR_NULL);
+    MR_ASSERT(MR_DRIVER_OPS(drv) != MR_NULL);
 
-    /* Get I2C data */
+    /* Get I2C operations and data */
+    i2c_ops = (const mr_i2c_ops_t *)MR_DRIVER_OPS(drv);
     i2c_data = (mr_i2c_data_t *)MR_DRIVER_DATA(drv);
+    MR_ASSERT(i2c_ops->configure != MR_NULL);
+
+    /* Disable I2C controller */
+    config = (mr_i2c_config_t){0};
+    ret = i2c_ops->configure(drv, &config);
+    if ((ret != 0) && (!MR_DRIVER_IS_DYING(drv))) {
+        return ret;
+    }
 
     /* Deinit I2C event */
     mr_waitable_del(&i2c_data->event);

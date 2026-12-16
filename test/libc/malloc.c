@@ -602,6 +602,47 @@ MR_TEST(malloc, realloc_grow_shrink_prefix) {
     mr_free(r);
 }
 
+MR_TEST(malloc, realloc_grow_in_place) {
+    mr_heap_info_t before, after;
+    mr_size_t sizes[] = {32, 32 + MR_HEAP_ALIGN_SIZE, 0};
+    mr_size_t i;
+    void *p, *q;
+
+    /* Allocate the largest aligned block */
+    before = mr_heap_information(MR_FALSE);
+    sizes[2] = before.max_free_bytes & ~((mr_size_t)MR_HEAP_ALIGN_SIZE - 1);
+    if (sizes[2] < 256) {
+        MR_TEST_EXPECT_GE_UINT(sizes[2], 256);
+        return;
+    }
+    p = mr_malloc(sizes[2]);
+    if (!p) {
+        MR_TEST_EXPECT_NE_PTR(p, MR_NULL);
+        return;
+    }
+    deep_fill(p, 32, 0x21);
+
+    /* Shrink the block, then reclaim the tail in two steps */
+    for (i = 0; i < 3; i++) {
+        q = mr_realloc(p, sizes[i]);
+        MR_TEST_EXPECT_EQ_PTR(q, p);
+        if (!q) {
+            break;
+        }
+        p = q;
+        MR_TEST_EXPECT_EQ_INT(deep_verify(p, 32, 0x21), 1);
+        MR_TEST_EXPECT_GE_UINT(mr_malloc_usable_size(p), sizes[i]);
+    }
+    mr_free(p);
+
+    /* Check heap information */
+    after = mr_heap_information(MR_FALSE);
+    MR_TEST_EXPECT_EQ_UINT(after.used_bytes, before.used_bytes);
+    MR_TEST_EXPECT_EQ_UINT(after.free_bytes, before.free_bytes);
+    MR_TEST_EXPECT_EQ_UINT(after.frag_num, before.frag_num);
+    MR_TEST_EXPECT_EQ_UINT(after.max_free_bytes, before.max_free_bytes);
+}
+
 MR_TEST(malloc, realloc_chain_growth) {
     mr_size_t size, old, i, k;
     void *p, *q;

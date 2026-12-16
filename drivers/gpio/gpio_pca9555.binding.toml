@@ -1,0 +1,19 @@
+compatible = ["gpio_pca9555", "gpio,pca9555"]
+description = "NXP PCA9555 16-bit I2C GPIO expander"
+include = ["mrx,gpio-controller"]
+
+[properties.i2c]
+type = "ref"
+required = true
+target-bus = "i2c"
+description = "Parent I2C bus controller reference"
+
+[properties.addr]
+type = "int"
+required = true
+min = 0x20
+max = 0x27
+description = "7-bit I2C slave address (0x20..0x27)"
+
+[properties.exist-mask]
+max = 0xffff

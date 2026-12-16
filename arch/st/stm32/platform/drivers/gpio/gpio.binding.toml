@@ -1,0 +1,28 @@
+compatible = "st,stm32-gpio"
+description = "STM32 GPIO port controller"
+include = ["st,stm32-common", "mrx,gpio-controller"]
+
+[properties."st,gpiox"]
+type = "ident"
+required = true
+description = "CMSIS GPIO port base identifier (e.g. GPIOA)"
+
+[properties."st,exti-mask"]
+type = "int"
+min = 0
+max = 0xffff
+description = "Bitmask of pins enabled for EXTI events"
+
+[properties.exist-mask]
+max = 0xffff
+
+[properties.invert-mask]
+max = 0xffff
+
+[pattern-properties."^st,irqn-([0-9]|1[0-5])$"]
+type = "ident"
+description = "EXTI IRQn identifier for pin 0..15"
+
+[pattern-properties."^st,irq-handler-([0-9]|1[0-5])$"]
+type = "ident"
+description = "EXTI IRQ handler function name for pin 0..15"

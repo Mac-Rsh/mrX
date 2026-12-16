@@ -95,13 +95,31 @@ static mr_err_t spi_init(const mr_driver_t *drv) {
 }
 
 static mr_err_t spi_deinit(const mr_driver_t *drv) {
+    const mr_spi_ops_t *spi_ops;
     mr_spi_data_t *spi_data;
+#if defined(MR_USE_DRIVER_SPI_STREAM)
+    mr_err_t ret;
+#endif /* defined(MR_USE_DRIVER_SPI_STREAM) */
 
     /* Check parameter */
     MR_ASSERT(MR_DRIVER_DATA(drv) != MR_NULL);
+    MR_ASSERT(MR_DRIVER_OPS(drv) != MR_NULL);
 
-    /* Get SPI data */
+    /* Get SPI operations and data */
+    spi_ops = (const mr_spi_ops_t *)MR_DRIVER_OPS(drv);
     spi_data = (mr_spi_data_t *)MR_DRIVER_DATA(drv);
+
+#if defined(MR_USE_DRIVER_SPI_STREAM)
+    /* Stop the stream */
+    if (spi_ops->stream_stop) {
+        ret = spi_ops->stream_stop(drv);
+        if ((ret != 0) && (!MR_DRIVER_IS_DYING(drv))) {
+            return ret;
+        }
+    }
+#else
+    MR_IGNORE(spi_ops);
+#endif /* defined(MR_USE_DRIVER_SPI_STREAM) */
 
     /* Deinit SPI event */
     mr_waitable_del(&spi_data->event);

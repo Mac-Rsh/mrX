@@ -1,0 +1,58 @@
+compatible = "wch,ch32-spi"
+description = "WCH CH32 SPI controller"
+bus = "spi"
+
+[properties."wch,spix"]
+type = "ident"
+required = true
+description = "CH32 SPI peripheral identifier (e.g. SPI1)"
+
+[properties."wch,prepare"]
+type = "ident"
+required = true
+description = "Board SPI clock/pin preparation callback"
+
+[properties.cs]
+type = "tuple-array"
+required = true
+min-items = 1
+elements = [
+    { type = "ref", target-bus = "gpio" },
+    { type = "int", min = 0, max = 15 },
+]
+description = "Chip-select GPIO specifiers <&gpio pin>, ..."
+
+[properties."wch,timeout-us"]
+type = "int"
+min = 1
+description = "Optional transfer timeout in microseconds"
+
+[properties."wch,slave"]
+type = "bool"
+description = "Enable SPI slave mode support"
+
+[properties."wch,slave-rx-fifo"]
+type = "int"
+min = 1
+description = "Optional slave RX FIFO capacity in frames"
+
+[properties."wch,slave-tx-fifo"]
+type = "int"
+min = 1
+description = "Optional slave TX FIFO capacity in frames"
+
+[properties."wch,irqn"]
+type = "ident"
+requires = ["wch,irq-handler"]
+description = "Optional SPI IRQn identifier"
+
+[properties."wch,irq-handler"]
+type = "ident"
+requires = ["wch,irqn"]
+description = "Optional SPI IRQ handler function name"
+
+[properties."wch,irq-priority"]
+type = "int"
+min = 0
+max = 255
+description = "PFIC interrupt priority value"

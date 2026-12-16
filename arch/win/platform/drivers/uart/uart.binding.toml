@@ -1,0 +1,17 @@
+compatible = "win,uart"
+description = "Windows simulated UART controller (STDIO / memory / TCP)"
+bus = "uart"
+
+[properties."win,mode"]
+type = ["int", "ident"]
+description = "Simulation backend mode (MR_SIM_UART_MODE_*)"
+
+[properties."win,host"]
+type = "string"
+description = "TCP bind host address"
+
+[properties."win,port"]
+type = "int"
+min = 0
+max = 65535
+description = "TCP bind port (0 disables TCP unless mode is explicit)"

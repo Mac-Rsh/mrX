@@ -18,7 +18,6 @@ document/
 ├── libc/              # C 基础库（含目录入口 README.md）
 ├── drivers/           # 设备驱动（含目录入口 README.md：<driver>.md + porting.md + 扩展芯片）
 ├── fs/                # 文件系统（含目录入口 README.md：VFS、RamFS、RootFS）
-├── modules/           # 上层组件（含目录入口 README.md：Xboot、Crypto、Xrpc、XTrace、XBus、XHealth、XMux、XFSM、XStore、XVM）
 ├── platform/          # 平台移植层与端口契约（含目录入口 README.md）
 ├── arch/              # 厂商级适配规范（含目录入口 README.md；芯片具体说明在 mrX/arch/<vendor>/<target>/README.md）
 ├── scripts/           # 主机端 CLI 工具（含目录入口 README.md）
@@ -61,8 +60,7 @@ document/
 
 不同类别的文档按实际需要选择对应结构，不强行凑齐空白章节。
 
-### 4.1 固件模块文档（`kernel/`、`libc/`、`drivers/<drv>/<drv>.md`、`fs/`、
-`modules/`）
+### 4.1 固件模块文档（`kernel/`、`libc/`、`drivers/<drv>/<drv>.md`、`fs/`）
 
 ```markdown
 # 模块中文名（EnglishName）
@@ -73,7 +71,7 @@ document/
 |---|---|
 | 功能宏 | `MR_USE_XXX`（无则写“无，始终编译”） |
 | 头文件 | `<mrX/.../mr_xxx.h>` |
-| 依赖 | [依赖模块](../path/module.md) |
+| 依赖 | 对应依赖模块文档（如 `../kernel/object.md`，无则省略） |
 | 测试 | `test/.../xxx.c`（无则省略） |
 
 ## 配置

@@ -1,0 +1,87 @@
+compatible = "st,stm32-i2c"
+description = "STM32 I2C controller"
+include = ["st,stm32-common"]
+bus = "i2c"
+
+[properties."st,i2cx"]
+type = "ident"
+required = true
+description = "CMSIS I2C peripheral identifier (e.g. I2C1)"
+
+[properties."st,scl"]
+type = "tuple"
+elements = [
+    { type = "ref", target-bus = "gpio" },
+    { type = "int", min = 0, max = 15 },
+]
+description = "SCL GPIO specifier <&gpio pin>"
+
+[properties."st,sda"]
+type = "tuple"
+elements = [
+    { type = "ref", target-bus = "gpio" },
+    { type = "int", min = 0, max = 15 },
+]
+description = "SDA GPIO specifier <&gpio pin>"
+
+[properties."st,scl-af"]
+type = "int"
+min = 0
+max = 15
+description = "Alternate function index for SCL pin"
+
+[properties."st,sda-af"]
+type = "int"
+min = 0
+max = 15
+description = "Alternate function index for SDA pin"
+
+[properties."st,irqn"]
+type = "ident"
+requires = ["st,irq-handler"]
+description = "Combined I2C NVIC IRQn identifier"
+
+[properties."st,irq-handler"]
+type = "ident"
+requires = ["st,irqn"]
+description = "Combined I2C IRQ handler function name"
+
+[properties."st,ev-irqn"]
+type = "ident"
+requires = ["st,ev-irq-handler"]
+description = "I2C event NVIC IRQn identifier"
+
+[properties."st,ev-irq-handler"]
+type = "ident"
+requires = ["st,ev-irqn"]
+description = "I2C event IRQ handler function name"
+
+[properties."st,er-irqn"]
+type = "ident"
+requires = ["st,er-irq-handler"]
+description = "I2C error NVIC IRQn identifier"
+
+[properties."st,er-irq-handler"]
+type = "ident"
+requires = ["st,er-irqn"]
+description = "I2C error IRQ handler function name"
+
+[properties."st,timing"]
+type = "int"
+min = 0
+description = "Optional I2Cv2 TIMINGR register override"
+
+[properties."st,timeout-ms"]
+type = "int"
+min = 1
+description = "Optional transfer timeout in milliseconds"
+
+[properties."st,slave-rx-fifo"]
+type = "int"
+min = 1
+description = "Optional slave RX FIFO capacity in bytes"
+
+[properties."st,slave-tx-fifo"]
+type = "int"
+min = 1
+description = "Optional slave TX FIFO capacity in bytes"

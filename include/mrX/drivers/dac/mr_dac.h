@@ -554,11 +554,13 @@ MR_INLINE mr_bool_t mr_dac_put(mr_driver_t *drv) {
  * @param _ops The DAC operations.
  */
 #define MR_HT_DAC_INSTALL(_id, _priv, _ops)                                    \
-    static mr_dac_data_t MR_CAT(__mr_dac_data_, _id) = MR_DAC_DATA_INIT(       \
-        MR_HT_DRIVER_PROP_OR(_id, ref_internal, 3300),                         \
-        MR_HT_DRIVER_PROP_OR(_id, exist_mask, 0xffffffffU));                   \
+    static mr_dac_data_t MR_CAT(__mr_dac_data_, MR_HT_DRIVER_NAME(_id))        \
+        = MR_DAC_DATA_INIT(                                                    \
+            MR_HT_DRIVER_PROP_OR(_id, ref_internal, 3300),                     \
+            MR_HT_DRIVER_PROP_OR(_id, exist_mask, 0xffffffffU));               \
     MR_HT_DRIVER_INSTALL(_id, MR_DRIVER_CLAZZES_STATIK(dac),                   \
-                         MR_DRIVER_TYPE_DAC, &MR_CAT(__mr_dac_data_, _id),     \
+                         MR_DRIVER_TYPE_DAC,                                   \
+                         &MR_CAT(__mr_dac_data_, MR_HT_DRIVER_NAME(_id)),      \
                          _priv, _ops)
 
 /* DAC hardtree specification type */

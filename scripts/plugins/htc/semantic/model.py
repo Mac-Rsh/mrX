@@ -12,7 +12,7 @@ backend stages.
 @license SPDX-License-Identifier: Apache-2.0
 """
 
-from ..common import SourceSpan, ValueExpr
+from ..common import ReferenceValue, SourceSpan, STATUS_DISABLED, ValueExpr
 from dataclasses import dataclass, field
 from collections import OrderedDict
 
@@ -41,6 +41,12 @@ class HardNode:
     compatible: list[str] = field(default_factory=list)
     properties: list[NodeProperty] = field(default_factory=list)
     children: list[str] = field(default_factory=list)
+    omit_if_no_ref: bool = False
+
+    @property
+    def enabled(self) -> bool:
+        """Return whether this node may participate in instance indexes."""
+        return self.effective_status != STATUS_DISABLED
 
 
 @dataclass
@@ -51,6 +57,8 @@ class HardTree:
         default_factory=OrderedDict)
     labels: dict[str, str] = field(default_factory=dict)
     aliases: dict[str, str] = field(default_factory=dict)
+    reference_candidates: dict[ReferenceValue, tuple[str, ...]] = field(
+        default_factory=dict)
 
     @property
     def nodes(self) -> list[HardNode]:

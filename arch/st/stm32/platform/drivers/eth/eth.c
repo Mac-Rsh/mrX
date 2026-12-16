@@ -774,10 +774,8 @@ static void eth_stream_return(const mr_driver_t *drv, mr_eth_frame_t *frame,
         event = (status == 0) ? MR_ETH_WAIT_TX_DONE : MR_ETH_WAIT_TX_ERROR;
     }
 
-    /* Notify waiters while the driver is alive */
-    if (!MR_DRIVER_IS_DYING(drv)) {
-        mr_eth_event_raise((mr_driver_t *)drv, event, frame);
-    }
+    /* Return frame ownership */
+    mr_eth_event_raise((mr_driver_t *)drv, event, frame);
 }
 
 static void eth_stream_quiesce(const mr_driver_t *drv, mr_err_t status,

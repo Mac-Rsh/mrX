@@ -1,0 +1,12 @@
+/dts-v1/;
+
+/ {
+    compatible = "ci,consumer-board";
+
+    soc {
+        led0: led@0 {
+            compatible = "ci,led";
+            status = "okay";
+        };
+    };
+};

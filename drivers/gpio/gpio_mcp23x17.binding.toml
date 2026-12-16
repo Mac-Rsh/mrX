@@ -1,0 +1,26 @@
+compatible = ["gpio_mcp23x17", "gpio,mcp23x17"]
+description = "Microchip MCP23017 (I2C) / MCP23S17 (SPI) 16-bit GPIO expander"
+include = ["mrx,gpio-controller"]
+one-of = [["i2c", "spi"]]
+
+[properties.i2c]
+type = "ref"
+target-bus = "i2c"
+description = "Parent I2C bus controller reference (MCP23017)"
+
+[properties.spi]
+type = "tuple"
+elements = [
+    { type = "ref", target-bus = "spi" },
+    { type = "int", min = 0 },
+]
+description = "SPI bus and chip-select specifier <&spi cs> (MCP23S17)"
+
+[properties.addr]
+type = "int"
+required = true
+range-when = { i2c = { min = 0x20, max = 0x27 }, spi = { min = 0, max = 7 } }
+description = "I2C 7-bit address (0x20..0x27) or SPI hardware address (0..7)"
+
+[properties.exist-mask]
+max = 0xffff

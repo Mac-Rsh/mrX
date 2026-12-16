@@ -1,0 +1,92 @@
+compatible = "wch,ch32-pwm"
+description = "WCH CH32 Timer PWM controller"
+include = ["wch,ch32-common", "mrx,pwm-controller"]
+
+[properties."wch,timx"]
+type = "ident"
+required = true
+description = "CH32 TIM peripheral identifier (e.g. TIM1)"
+
+[properties."wch,ch1"]
+type = "tuple"
+elements = [
+    { type = "ref", target-bus = "gpio" },
+    { type = "int", min = 0, max = 15 },
+]
+description = "Optional CH1 output GPIO specifier <&gpio pin>"
+
+[properties."wch,ch2"]
+type = "tuple"
+elements = [
+    { type = "ref", target-bus = "gpio" },
+    { type = "int", min = 0, max = 15 },
+]
+description = "Optional CH2 output GPIO specifier <&gpio pin>"
+
+[properties."wch,ch3"]
+type = "tuple"
+elements = [
+    { type = "ref", target-bus = "gpio" },
+    { type = "int", min = 0, max = 15 },
+]
+description = "Optional CH3 output GPIO specifier <&gpio pin>"
+
+[properties."wch,ch4"]
+type = "tuple"
+elements = [
+    { type = "ref", target-bus = "gpio" },
+    { type = "int", min = 0, max = 15 },
+]
+description = "Optional CH4 output GPIO specifier <&gpio pin>"
+
+[properties."wch,ch1n"]
+type = "tuple"
+elements = [
+    { type = "ref", target-bus = "gpio" },
+    { type = "int", min = 0, max = 15 },
+]
+description = "Optional CH1N complementary output GPIO specifier <&gpio pin>"
+
+[properties."wch,ch2n"]
+type = "tuple"
+elements = [
+    { type = "ref", target-bus = "gpio" },
+    { type = "int", min = 0, max = 15 },
+]
+description = "Optional CH2N complementary output GPIO specifier <&gpio pin>"
+
+[properties."wch,ch3n"]
+type = "tuple"
+elements = [
+    { type = "ref", target-bus = "gpio" },
+    { type = "int", min = 0, max = 15 },
+]
+description = "Optional CH3N complementary output GPIO specifier <&gpio pin>"
+
+[properties."wch,bkin"]
+type = "tuple"
+elements = [
+    { type = "ref", target-bus = "gpio" },
+    { type = "int", min = 0, max = 15 },
+]
+description = "Optional break input GPIO specifier <&gpio pin>"
+
+[properties."wch,irqn"]
+type = "ident"
+requires = ["wch,irq-handler"]
+description = "Optional PWM update IRQn identifier"
+
+[properties."wch,irq-handler"]
+type = "ident"
+requires = ["wch,irqn"]
+description = "Optional PWM update IRQ handler function name"
+
+[properties."wch,brk-irqn"]
+type = "ident"
+requires = ["wch,brk-irq-handler"]
+description = "Optional PWM break IRQn identifier"
+
+[properties."wch,brk-irq-handler"]
+type = "ident"
+requires = ["wch,brk-irqn"]
+description = "Optional PWM break IRQ handler function name"

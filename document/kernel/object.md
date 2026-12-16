@@ -2,12 +2,12 @@
 
 为内核组件提供统一的类型描述（`clazz`）、引用计数、单继承派生与双通道（静态/动态）生命周期管理。
 
-| 项目   | 说明                                                |
-|--------|-----------------------------------------------------|
-| 功能宏 | 无，始终编译                                        |
-| 头文件 | `<mrX/kernel/mr_object.h>`                          |
-| 依赖   | 无                                                  |
-| 测试   | `test/kernel/object.c`                             |
+| 项目   | 说明                       |
+|--------|----------------------------|
+| 功能宏 | 无，始终编译               |
+| 头文件 | `<mrX/kernel/mr_object.h>` |
+| 依赖   | 无                         |
+| 测试   | `test/kernel/object.c`     |
 
 ## 配置
 
@@ -87,7 +87,7 @@ void demo_usage(void) {
 | `mr_err_t mr_object_init(mr_object_t *obj, const mr_clazz_t *clazz)`   | 运行时初始化对象；`obj == MR_NULL` 返回 `-MR_EINVAL`（允许 `clazz == MR_NULL`） |
 | `mr_err_t mr_object_derive(mr_object_t *obj, const mr_clazz_t *clazz)` | 派生到子 `clazz`；未初始化或空参返回 `-MR_EINVAL`，非子类返回 `-MR_EPERM`       |
 | `void mr_object_del(mr_object_t *obj)`                                 | 归还一次引用（对 `MR_NULL` 或未初始化对象安全无操作）                           |
-| `mr_object_t *mr_object_get(mr_object_t *obj)`                         | 引用计数加一；对象无效或已释放则返回 `MR_NULL`                                  |
+| `mr_object_t *mr_object_get(mr_object_t *obj)`                         | 引用计数加一；对象无效或已释放时返回 `MR_NULL`。计数已满时触发断言，关闭断言时返回 `MR_NULL` |
 | `mr_bool_t mr_object_put(mr_object_t *obj)`                            | 引用计数减一；归零触发释放或对象无效时返回 `MR_TRUE`，否则返回 `MR_FALSE`       |
 | `MR_OBJECT_IS_INITED(_obj)`                                            | 判断对象是否已初始化且未进入释放终点                                            |
 | `MR_OBJECT_CLAZZ(_obj)`                                                | 读取对象当前 `const mr_clazz_t *`                                               |

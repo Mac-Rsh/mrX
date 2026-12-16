@@ -224,8 +224,8 @@ static mr_err_t uart_make_init(const mr_uart_config_t *config,
     if (config->flow_ctrl != MR_UART_FLOW_CTRL_NONE) {
         return -MR_ENOSYS;
     }
-    if ((config->data_bits < MR_UART_DATA_BITS_7)
-        || (config->data_bits > MR_UART_DATA_BITS_8)) {
+    if ((config->data_bits != MR_UART_DATA_BITS_7)
+        && (config->data_bits != MR_UART_DATA_BITS_8)) {
         return -MR_ENOSYS;
     }
 
@@ -350,43 +350,36 @@ static mr_err_t uart_pin_check(const uart_pin_t *pin) {
     return 0;
 }
 
-static mr_err_t uart_gpio_configure(uart_priv_t *priv, mr_uint8_t mode,
-                                    mr_bool_t reconfigure) {
+static mr_err_t uart_gpio_release(uart_priv_t *priv, uint32_t pins) {
+    mr_err_t ret = 0;
+
+    if (pins & UART_MODE_TX) {
+        ret = mr_stm32_gpio_pin_release(&priv->tx.spec);
+    }
+    if (pins & UART_MODE_RX) {
+        mr_err_t rx_ret = mr_stm32_gpio_pin_release(&priv->rx.spec);
+
+        return (ret != 0) ? ret : rx_ret;
+    }
+    return ret;
+}
+
+static mr_err_t uart_gpio_configure(uart_priv_t *priv, uint32_t pins) {
     mr_err_t ret;
 
-    /* Release unused pins */
-    if (reconfigure && (priv->config.mode != MR_UART_MODE_RX)
-        && (mode == MR_UART_MODE_RX)) {
-        ret = mr_stm32_gpio_pin_release(&priv->tx.spec);
+    if (pins & UART_MODE_TX) {
+        ret = mr_stm32_gpio_pin_alternate(&priv->tx.spec, priv->tx.alternate,
+                                          MR_GPIO_PULL_NONE, MR_GPIO_OTYPE_PP);
         if (ret != 0) {
             return ret;
         }
     }
-    if (reconfigure && (priv->config.mode != MR_UART_MODE_TX)
-        && (mode == MR_UART_MODE_TX)) {
-        ret = mr_stm32_gpio_pin_release(&priv->rx.spec);
+    if (pins & UART_MODE_RX) {
+        ret = mr_stm32_gpio_pin_alternate(&priv->rx.spec, priv->rx.alternate,
+                                          MR_GPIO_PULL_NONE, MR_GPIO_OTYPE_PP);
         if (ret != 0) {
+            uart_gpio_release(priv, pins & UART_MODE_TX);
             return ret;
-        }
-    }
-
-    /* Configure UART pins */
-    if ((!reconfigure) || (priv->config.mode != mode)) {
-        if (mode != MR_UART_MODE_RX) {
-            ret = mr_stm32_gpio_pin_alternate(
-                &priv->tx.spec, priv->tx.alternate, MR_GPIO_PULL_NONE,
-                MR_GPIO_OTYPE_PP);
-            if (ret != 0) {
-                return ret;
-            }
-        }
-        if (mode != MR_UART_MODE_TX) {
-            ret = mr_stm32_gpio_pin_alternate(
-                &priv->rx.spec, priv->rx.alternate, MR_GPIO_PULL_NONE,
-                MR_GPIO_OTYPE_PP);
-            if (ret != 0) {
-                return ret;
-            }
         }
     }
     return 0;
@@ -395,13 +388,45 @@ static mr_err_t uart_gpio_configure(uart_priv_t *priv, mr_uint8_t mode,
 static mr_err_t uart_configure(const mr_driver_t *drv,
                                const mr_uart_config_t *config) {
     uart_priv_t *priv = MR_DRIVER_PRIV(drv);
-    UART_InitTypeDef init;
-    mr_bool_t reconfigure;
+    UART_InitTypeDef init, old_init;
+    uint32_t old_pins, added_pins;
     mr_err_t ret;
 
     /* Check UART resources */
     if ((priv->handle.Instance == MR_NULL) || (priv->clk_enable == MR_NULL)) {
         return -MR_EINVAL;
+    }
+
+    /* Stop controller when baud_rate == 0 */
+    if (config->baud_rate == 0U) {
+#if defined(UART_USE_STREAM)
+        if ((priv->rx_stream.active || priv->tx_stream.active)
+            && (!MR_DRIVER_IS_DYING(drv))) {
+            return -MR_EBUSY;
+        }
+#endif /* defined(UART_USE_STREAM) */
+        if (priv->initialized && (priv->config.mode != MR_UART_MODE_RX)
+            && (__HAL_UART_GET_FLAG(&priv->handle, UART_FLAG_TC) == 0U)
+            && (!MR_DRIVER_IS_DYING(drv))) {
+            return -MR_EBUSY;
+        }
+        if (priv->initialized) {
+            HAL_NVIC_DisableIRQ(priv->irqn);
+            ret = mr_stm32_hal_status(HAL_UART_DeInit(&priv->handle));
+            if ((ret != 0) && (!MR_DRIVER_IS_DYING(drv))) {
+                HAL_NVIC_EnableIRQ(priv->irqn);
+                return ret;
+            }
+            uart_gpio_release(priv, __uart_mode[priv->config.mode]);
+            priv->initialized = MR_FALSE;
+        }
+        priv->driver = MR_NULL;
+        priv->event_mask = 0U;
+#if !defined(STM32_UART_HAS_ICR)
+        priv->rx_pending = MR_FALSE;
+#endif /* !defined(STM32_UART_HAS_ICR) */
+        priv->config = *config;
+        return 0;
     }
 
     /* Check UART state */
@@ -436,25 +461,28 @@ static mr_err_t uart_configure(const mr_driver_t *drv,
         }
     }
 
-    /* Get UART state */
-    reconfigure = priv->initialized;
+    /* Keep the old pins until the new configuration is ready. */
+    old_init = priv->handle.Init;
+    old_pins = priv->initialized ? old_init.Mode : 0U;
+    added_pins = init.Mode & ~old_pins;
+    ret = uart_gpio_configure(priv, added_pins);
+    if (ret != 0) {
+        return ret;
+    }
 
     /* Enable UART clock */
     priv->clk_enable();
 
     /* Stop UART */
     if (priv->initialized) {
+        HAL_NVIC_DisableIRQ(priv->irqn);
         ret = mr_stm32_hal_status(HAL_UART_DeInit(&priv->handle));
         if (ret != 0) {
+            uart_gpio_release(priv, added_pins);
+            HAL_NVIC_EnableIRQ(priv->irqn);
             return ret;
         }
         priv->initialized = MR_FALSE;
-    }
-
-    /* Configure GPIO */
-    ret = uart_gpio_configure(priv, config->mode, reconfigure);
-    if (ret != 0) {
-        return ret;
     }
 
     /* Init UART */
@@ -466,9 +494,12 @@ static mr_err_t uart_configure(const mr_driver_t *drv,
     priv->handle.FifoMode = UART_FIFOMODE_DISABLE;
 #endif /* defined(UART_FIFOMODE_DISABLE) */
     ret = mr_stm32_hal_status(HAL_UART_Init(&priv->handle));
+    if (ret == 0) {
+        /* A running mode change drops at most one pin. */
+        ret = uart_gpio_release(priv, old_pins & ~init.Mode);
+    }
     if (ret != 0) {
-        priv->initialized = MR_FALSE;
-        return ret;
+        goto _rollback;
     }
 
     /* Update UART state */
@@ -480,14 +511,37 @@ static mr_err_t uart_configure(const mr_driver_t *drv,
     priv->initialized = MR_TRUE;
 
     /* Init UART IRQ */
-    if (!reconfigure) {
+    if (old_pins == 0U) {
         HAL_NVIC_SetPriority(priv->irqn, priv->irq_priority, 0U);
-        HAL_NVIC_EnableIRQ(priv->irqn);
     }
-
-    /* Update UART interrupt */
     uart_interrupts_update(priv);
+    HAL_NVIC_EnableIRQ(priv->irqn);
     return 0;
+
+_rollback:
+    /* Undo partial initialization and preserve the original error. */
+    HAL_UART_DeInit(&priv->handle);
+    uart_gpio_release(priv, added_pins);
+    priv->handle.Init = old_init;
+    if (old_pins != 0U) {
+        if (HAL_UART_Init(&priv->handle) == HAL_OK) {
+            priv->initialized = MR_TRUE;
+            uart_interrupts_update(priv);
+            HAL_NVIC_EnableIRQ(priv->irqn);
+            return ret;
+        }
+
+        /* Restoration failed; leave the controller stopped. */
+        HAL_UART_DeInit(&priv->handle);
+        uart_gpio_release(priv, old_pins);
+        priv->driver = MR_NULL;
+        priv->event_mask = 0U;
+#if !defined(STM32_UART_HAS_ICR)
+        priv->rx_pending = MR_FALSE;
+#endif /* !defined(STM32_UART_HAS_ICR) */
+        priv->config = (mr_uart_config_t){0};
+    }
+    return ret;
 }
 
 static mr_err_t uart_configuration(const mr_driver_t *drv,

@@ -1,0 +1,37 @@
+compatible = "wch,ch32-eth"
+description = "WCH CH32 Ethernet controller"
+include = ["mrx,eth-controller"]
+
+[properties."wch,prepare"]
+type = "ident"
+required = true
+description = "Board Ethernet clock/pin preparation callback"
+
+[properties."wch,unprepare"]
+type = "ident"
+description = "Optional board Ethernet teardown callback"
+
+[properties."wch,phy-address"]
+type = "int"
+min = 0
+max = 31
+description = "PHY MDIO address (0..31)"
+
+[properties."wch,irq-priority"]
+type = "int"
+min = 0
+max = 255
+description = "PFIC interrupt priority value"
+
+[properties."wch,internal-phy"]
+type = "int"
+enum = [0, 1]
+description = "Select internal PHY (1) or external PHY (0)"
+
+[properties."wch,internal-rmii-phy"]
+type = "bool"
+description = "Enable CH32V30x internal RMII PHY mode"
+
+[properties."wch,mdio-div"]
+type = ["int", "ident"]
+description = "MDIO clock divider selection"

@@ -275,8 +275,9 @@ static void dma_apply_events(dma_channel_t *channel) {
 
 #if defined(DMA_USE_DCACHE)
     /* Keep TC for circular cache ownership rollover */
-    completion_required |= channel->circular && half_required
-                        && (channel->config.direction != MR_DMA_DIR_M2P);
+    if (channel->circular) {
+        completion_required |= half_required || (channel->cache_count != 0U);
+    }
 #endif /* defined(DMA_USE_DCACHE) */
 #endif /* defined(MR_USE_WAIT) */
 
@@ -301,7 +302,7 @@ static void dma_apply_events(dma_channel_t *channel) {
     }
 }
 
-static mr_bool_t dma_hw_busy(const dma_channel_t *channel) {
+static mr_bool_t dma_hw_busy(dma_channel_t *channel) {
     HAL_DMA_StateTypeDef state;
 
     /* Read HAL state */
@@ -371,6 +372,8 @@ static mr_err_t dma_request(const dma_priv_t *priv, mr_uint32_t channel,
         *request = DMA_REQUEST_MEM2MEM;
         return 0;
     }
+#else
+    MR_IGNORE(direction);
 #endif /* defined(STM32_DMA_GPDMA) */
 
     /* Resolve peripheral request from board routing */
@@ -592,6 +595,8 @@ static mr_err_t dma_transfer_count(const dma_channel_t *channel,
     }
     *hw_count = (uint32_t)(count * src_size);
 #else
+    MR_IGNORE(channel);
+
     /* Classic NDTR/CNDTR count transfer items */
 #if defined(IS_DMA_BUFFER_SIZE)
     if (!IS_DMA_BUFFER_SIZE(count)) {
@@ -774,11 +779,6 @@ static mr_err_t dma_cache_clean_src(dma_channel_t *channel, mr_size_t start,
 static mr_err_t dma_cache_complete(dma_channel_t *channel, mr_size_t count) {
     mr_err_t ret;
 
-    /* Skip transfers without destination memory */
-    if (channel->config.direction == MR_DMA_DIR_M2P) {
-        return 0;
-    }
-
     /* Check completed item range */
     if (count <= channel->cache_count) {
         return 0;
@@ -790,7 +790,7 @@ static mr_err_t dma_cache_complete(dma_channel_t *channel, mr_size_t count) {
         return ret;
     }
 
-    /* Advance destination cache ownership */
+    /* Track completed items for both source and destination maintenance */
     channel->cache_count = count;
     return 0;
 }
@@ -811,7 +811,7 @@ static void dma_raise_event(dma_channel_t *channel, mr_wait_event_t event) {
 static void dma_transfer_complete(DMA_HandleTypeDef *handle) {
     dma_channel_t *channel;
 #if defined(DMA_USE_DCACHE) && defined(MR_USE_WAIT)
-    mr_size_t half;
+    mr_size_t start;
 #endif /* defined(DMA_USE_DCACHE) && defined(MR_USE_WAIT) */
 #if defined(DMA_USE_DCACHE)
     mr_err_t ret;
@@ -819,12 +819,6 @@ static void dma_transfer_complete(DMA_HandleTypeDef *handle) {
 
     /* Get callback state */
     channel = handle->Parent;
-#if defined(DMA_USE_DCACHE)
-    ret = 0;
-#if defined(MR_USE_WAIT)
-    half = channel->half_count;
-#endif /* defined(MR_USE_WAIT) */
-#endif /* defined(DMA_USE_DCACHE) */
 
     if (!channel->circular) {
         /* Save completed source-side byte progress */
@@ -850,17 +844,23 @@ static void dma_transfer_complete(DMA_HandleTypeDef *handle) {
     }
 
 #if defined(MR_USE_WAIT)
+#if defined(DMA_USE_DCACHE)
+    /* Reset cache ownership at circular wrap */
+    start = channel->cache_count;
+    channel->cache_count = 0U;
+    if ((channel->event_mask & (MR_DMA_WAIT_HALF | MR_DMA_WAIT_DONE)) == 0U) {
+        __HAL_DMA_DISABLE_IT(handle, DMA_IT_TC);
+    }
+#endif /* defined(DMA_USE_DCACHE) */
+
     /* Handle circular block completion */
     if ((channel->event_mask & MR_DMA_WAIT_DONE) != 0U) {
 #if defined(DMA_USE_DCACHE)
-        /* Return second destination half before DONE */
-        if (channel->config.direction != MR_DMA_DIR_M2P) {
-            ret = dma_cache_invalidate_dst(channel, half, channel->count);
-            if (ret != 0) {
-                dma_raise_event(channel, MR_DMA_WAIT_ERROR);
-                channel->cache_count = 0U;
-                return;
-            }
+        /* Return the whole block if HALF was not handled this cycle */
+        ret = dma_cache_invalidate_dst(channel, start, channel->count);
+        if (ret != 0) {
+            dma_raise_event(channel, MR_DMA_WAIT_ERROR);
+            return;
         }
 #endif /* defined(DMA_USE_DCACHE) */
 
@@ -868,21 +868,14 @@ static void dma_transfer_complete(DMA_HandleTypeDef *handle) {
         dma_raise_event(channel, MR_DMA_WAIT_DONE);
 
 #if defined(DMA_USE_DCACHE)
-        /* Publish second source half before DMA reuse */
-        if (channel->config.direction != MR_DMA_DIR_P2M) {
-            ret = dma_cache_clean_src(channel, half, channel->count);
-            if (ret != 0) {
-                dma_raise_event(channel, MR_DMA_WAIT_ERROR);
-            }
+        /* Publish the updated source range before DMA reuse */
+        ret = dma_cache_clean_src(channel, start, channel->count);
+        if (ret != 0) {
+            dma_raise_event(channel, MR_DMA_WAIT_ERROR);
         }
 #endif /* defined(DMA_USE_DCACHE) */
     }
 #endif /* defined(MR_USE_WAIT) */
-
-#if defined(DMA_USE_DCACHE)
-    /* Reset destination ownership at circular wrap */
-    channel->cache_count = 0U;
-#endif /* defined(DMA_USE_DCACHE) */
 }
 
 static void dma_half_complete(DMA_HandleTypeDef *handle) {

@@ -79,13 +79,32 @@ static mr_err_t tmr_init(const mr_driver_t *drv) {
 }
 
 static mr_err_t tmr_deinit(const mr_driver_t *drv) {
+    const mr_tmr_ops_t *hw_ops;
     mr_tmr_data_t *hw_data;
+    mr_bool_t busy;
+    mr_err_t ret;
 
     /* Check parameter */
     MR_ASSERT(MR_DRIVER_DATA(drv) != MR_NULL);
+    MR_ASSERT(MR_DRIVER_OPS(drv) != MR_NULL);
 
-    /* Get TMR data */
+    /* Get TMR operations and data */
+    hw_ops = (const mr_tmr_ops_t *)MR_DRIVER_OPS(drv);
     hw_data = (mr_tmr_data_t *)MR_DRIVER_DATA(drv);
+    MR_ASSERT(hw_ops->stop != MR_NULL);
+    MR_ASSERT(hw_ops->is_busy != MR_NULL);
+
+    /* Stop running TMR */
+    ret = hw_ops->is_busy(drv, &busy);
+    if ((ret != 0) && (!MR_DRIVER_IS_DYING(drv))) {
+        return ret;
+    }
+    if ((ret == 0) && busy) {
+        ret = hw_ops->stop(drv);
+        if ((ret != 0) && (!MR_DRIVER_IS_DYING(drv))) {
+            return ret;
+        }
+    }
 
     /* Deinit TMR event */
     mr_waitable_del(&hw_data->event);

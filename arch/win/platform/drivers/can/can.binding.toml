@@ -1,0 +1,3 @@
+compatible = "win,can"
+description = "Windows simulated CAN controller"
+bus = "can"

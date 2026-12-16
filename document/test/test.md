@@ -8,7 +8,7 @@
 | 功能宏   | `MR_USE_TEST`（默认 `n`，自动选中 `MR_USE_PRINTF`）                |
 | 头文件   | `<mrX/test/mr_test.h>`、`<mrX/test/mr_check.h>`                    |
 | 依赖     | [格式化输出](../kernel/printf.md)、链接器段收集（`mr_testcase.*`） |
-| 测试用例 | `mrX/test/`（kernel / libc / drivers / fs / modules）              |
+| 测试用例 | `mrX/test/`（kernel / libc / drivers / fs）                        |
 
 ## 配置
 

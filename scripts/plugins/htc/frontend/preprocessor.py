@@ -24,6 +24,7 @@ from .directives import (
     IncludeDirective,
     UndefDirective,
     UnsupportedDirective,
+    source_lines,
 )
 from pathlib import Path
 
@@ -37,11 +38,10 @@ class Preprocessor:
     def __init__(self, include_dirs: list[str],
                  diagnostics: Diagnostics) -> None:
         """Initialize include search paths and shared diagnostics."""
-        self.include_dirs = [Path(directory).resolve() for directory in
-                             include_dirs]
         self.diagnostics = diagnostics
         self.directive_parser = DirectiveParser()
         self.resolver = SourceResolver(include_dirs, diagnostics)
+        self.include_dirs = self.resolver.include_dirs
         self.macro_expander = MacroExpander(diagnostics)
 
     def process(self, entry_file: str) -> CompilationUnit:
@@ -50,8 +50,10 @@ class Preprocessor:
         output_lines: list[str] = []
         line_map: list[tuple[str, int]] = []
         seen_paths: set[str] = set()
-        self._scan(entry_path, output_lines, line_map, seen_paths,
-                   active_stack=[], macros={})
+        resolved_path = self.resolver.require_file(entry_path)
+        if resolved_path is not None:
+            self._scan(resolved_path, output_lines, line_map, seen_paths,
+                       active_stack=[], macros={})
         source_file = SourceFile(
             path=entry_path,
             text="".join(output_lines),
@@ -61,7 +63,7 @@ class Preprocessor:
 
     def _scan(
             self,
-            file_path: str,
+            resolved_path: Path,
             output_lines: list[str],
             line_map: list[tuple[str, int]],
             seen_paths: set[str],
@@ -69,12 +71,7 @@ class Preprocessor:
             macros: dict[str, str],
             included_from: IncludeSite | None = None,
     ) -> None:
-        """Scan one file, apply directives, and inline it into the output."""
-        # Resolve the input path first so all later bookkeeping uses one form
-        resolved_path = self.resolver.require_file(file_path)
-        if resolved_path is None:
-            return
-
+        """Scan a resolved entry or include and inline it into the output."""
         normalized_path = str(resolved_path)
 
         # Circular include detection runs before file IO
@@ -114,8 +111,7 @@ class Preprocessor:
         next_stack = [*active_stack, normalized_path]
         in_block_comment = False
 
-        for line_number, line in enumerate(raw_text.splitlines(keepends=True),
-                                           start=1):
+        for line_number, line, _ in source_lines(raw_text):
             if in_block_comment:
                 if not conditional_stack.is_skipping():
                     output_lines.append(line)
@@ -135,6 +131,8 @@ class Preprocessor:
     @staticmethod
     def _update_block_comment_state(line: str, in_block_comment: bool) -> bool:
         """Track multi-line `/* ... */` comment state across physical lines."""
+        if not in_block_comment and "/*" not in line:
+            return False
         index = 0
         length = len(line)
         in_string = False
@@ -242,9 +240,10 @@ class Preprocessor:
             return
 
         # Ordinary source lines participate in macro expansion and line mapping
-        expanded = self.macro_expander.expand_line(
-            line, macros, file_path=file_path, line_number=line_number)
-        output_lines.append(expanded.rstrip("\n") + "\n")
+        if macros:
+            line = self.macro_expander.expand_line(
+                line, macros, file_path=file_path, line_number=line_number)
+        output_lines.append(line.rstrip("\n") + "\n")
         line_map.append((file_path, line_number))
 
     def _has_circular_include(self, normalized_path: str,
@@ -264,7 +263,7 @@ class Preprocessor:
         """Read one resolved source file as UTF-8 text."""
         try:
             return resolved_path.read_text(encoding="utf-8")
-        except OSError as exc:
+        except (OSError, UnicodeError) as exc:
             self.diagnostics.error(
                 ErrorCode.FILE_READ_ERROR,
                 f"failed to read file '{resolved_path}': {exc}",
@@ -286,19 +285,10 @@ class Preprocessor:
     ) -> None:
         """Resolve and recursively scan one include directive."""
         path_column = self._column_of(line, directive.path)
-        if directive.path.startswith("/"):
+        if not self.resolver.is_relative_include(directive.path):
             self._report_line_error(
                 ErrorCode.INCLUDE_ERROR,
-                f"absolute includes are not allowed: '{directive.path}'",
-                file_path,
-                line_number,
-                path_column,
-            )
-            return
-        if ".." in Path(directive.path).parts:
-            self._report_line_error(
-                ErrorCode.INCLUDE_ERROR,
-                f"path traversal detected in include: '{directive.path}'",
+                f"include requires a relative path without '..': '{directive.path}'",
                 file_path,
                 line_number,
                 path_column,
@@ -318,7 +308,7 @@ class Preprocessor:
             )
             return
         self._scan(
-            str(child_path),
+            child_path,
             output_lines,
             line_map,
             seen_paths,

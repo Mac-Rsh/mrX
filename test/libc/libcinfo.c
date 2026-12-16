@@ -9,28 +9,24 @@
 #include <mrX/test/mr_test.h>
 #if defined(MR_USE_TEST)
 
-#if defined(MR_USE_ASSERT)
 #include <mrX/libc/mr_assert.h>
+#include <mrX/libc/mr_types.h>
 
 /* Compile-time static assert checks, a false expression fails the build */
 MR_STATIC_ASSERT(sizeof(int) == 4);
-MR_STATIC_ASSERT(sizeof(void *) >= 2);
+MR_STATIC_ASSERT(sizeof(mr_intptr_t) == sizeof(void *));
+MR_STATIC_ASSERT(sizeof(mr_uintptr_t) == sizeof(void *));
 
+#if defined(MR_USE_ASSERT)
 MR_TEST(libcinfo, assert_success_path) {
-    volatile int value;
-
-    value = 5;
-
-    /* A failing assert prints and exits on the host, only test true paths */
-    MR_ASSERT(value == 5);
-    MR_ASSERT(value < 6);
-    MR_ASSERT(1);
-    MR_TEST_ASSERT_EQ_INT(value, 5);
+    volatile int evaluations = 0;
+    MR_ASSERT(++evaluations == 1);
+    MR_TEST_EXPECT_EQ_INT(evaluations, 1);
 }
 
 #endif /* defined(MR_USE_ASSERT) */
 
-#if defined(MR_USE_ERRNO)
+#if defined(MR_USE_ERRNO) || defined(MR_USE_ERRNO_STD)
 #include <mrX/libc/mr_errno.h>
 
 static const int errno_codes[]
@@ -39,54 +35,35 @@ static const int errno_codes[]
        MR_ETIMEDOUT, MR_ECANCELED, MR_EBADF,        MR_ENOTDIR, MR_EISDIR,
        MR_ENOTEMPTY, MR_EMFILE,    MR_ENAMETOOLONG, MR_EXDEV,   MR_ERANGE,
        MR_ELOOP,     MR_ESPIPE};
-static const mr_size_t errno_count
-    = sizeof(errno_codes) / sizeof(errno_codes[0]);
 
 MR_TEST(libcinfo, errno_codes_unique) {
     mr_size_t i;
     mr_size_t j;
 
-    /* Check unique error codes */
-    for (i = 0; i < errno_count; i++) {
-        for (j = i + 1; j < errno_count; j++) {
+    /* Public APIs negate these codes to signal failure. */
+    for (i = 0; i < MR_ARRAY_SIZE(errno_codes); i++) {
+        MR_TEST_EXPECT_GT_INT(errno_codes[i], 0);
+        for (j = i + 1; j < MR_ARRAY_SIZE(errno_codes); j++) {
             MR_TEST_EXPECT_NE_INT(errno_codes[i], errno_codes[j]);
         }
     }
 }
 
-MR_TEST(libcinfo, errno_codes_nonzero) {
-    mr_size_t i;
-
-    /* Check nonzero error codes */
-    for (i = 0; i < errno_count; i++) {
-        MR_TEST_EXPECT_NE_INT(errno_codes[i], 0);
-    }
-}
-
-MR_TEST(libcinfo, errno_einval_posix_value) {
-    /* Holds for the built-in table and for POSIX based host errnos */
+#if defined(MR_USE_ERRNO)
+MR_TEST(libcinfo, errno_values) {
     MR_TEST_EXPECT_EQ_INT(MR_EINVAL, 22);
-}
-
-MR_TEST(libcinfo, errno_erange_posix_value) {
-    /* Check ERANGE value */
     MR_TEST_EXPECT_EQ_INT(MR_ERANGE, 34);
 }
-
 #endif /* defined(MR_USE_ERRNO) */
 
-#if defined(MR_USE_TYPES)
-#include <mrX/libc/mr_types.h>
+#endif /* defined(MR_USE_ERRNO) || defined(MR_USE_ERRNO_STD) */
 
-MR_TEST(libcinfo, types_signed_sizes) {
+MR_TEST(libcinfo, types_fixed_sizes) {
     /* Check signed type sizes */
     MR_TEST_ASSERT_EQ_UINT(sizeof(mr_int8_t), 1);
     MR_TEST_ASSERT_EQ_UINT(sizeof(mr_int16_t), 2);
     MR_TEST_ASSERT_EQ_UINT(sizeof(mr_int32_t), 4);
     MR_TEST_ASSERT_EQ_UINT(sizeof(mr_int64_t), 8);
-}
-
-MR_TEST(libcinfo, types_unsigned_sizes) {
     /* Check unsigned type sizes */
     MR_TEST_ASSERT_EQ_UINT(sizeof(mr_uint8_t), 1);
     MR_TEST_ASSERT_EQ_UINT(sizeof(mr_uint16_t), 2);
@@ -95,16 +72,9 @@ MR_TEST(libcinfo, types_unsigned_sizes) {
 }
 
 MR_TEST(libcinfo, types_size_ssize) {
-#if defined(MR_USE_ARCH_64B)
-    /* Check size type widths */
-    MR_TEST_ASSERT_EQ_UINT(sizeof(mr_size_t), 8);
-    MR_TEST_ASSERT_EQ_UINT(sizeof(mr_ssize_t), 8);
+    MR_TEST_ASSERT_EQ_UINT(sizeof(mr_size_t), sizeof(void *));
+    MR_TEST_ASSERT_EQ_UINT(sizeof(mr_ssize_t), sizeof(mr_size_t));
     MR_TEST_ASSERT_EQ_UINT((mr_size_t)MR_SIZE_MAX, (mr_size_t)-1);
-#else
-    MR_TEST_ASSERT_EQ_UINT(sizeof(mr_size_t), 4);
-    MR_TEST_ASSERT_EQ_UINT(sizeof(mr_ssize_t), 4);
-    MR_TEST_ASSERT_EQ_UINT((mr_size_t)MR_SIZE_MAX, (mr_size_t)-1);
-#endif /* defined(MR_USE_ARCH_64B) */
 }
 
 MR_TEST(libcinfo, types_pointer_float_sizes) {
@@ -141,7 +111,6 @@ MR_TEST(libcinfo, types_bool_values) {
     /* Check boolean values */
     MR_TEST_ASSERT_EQ_INT((int)MR_FALSE, 0);
     MR_TEST_ASSERT_EQ_INT((int)MR_TRUE, 1);
-    MR_TEST_ASSERT_EQ_UINT(sizeof(mr_bool_t) >= 1, 1);
 }
 
 MR_TEST(libcinfo, types_unsigned_wrap) {
@@ -149,6 +118,6 @@ MR_TEST(libcinfo, types_unsigned_wrap) {
     MR_TEST_ASSERT_EQ_UINT((mr_uint8_t)(MR_UINT8_MAX + 1), 0);
     MR_TEST_ASSERT_EQ_UINT((mr_uint16_t)(MR_UINT16_MAX + 1), 0);
     MR_TEST_ASSERT_EQ_UINT((mr_uint32_t)((mr_uint32_t)MR_UINT32_MAX + 1U), 0);
+    MR_TEST_ASSERT_EQ_UINT((mr_uint64_t)(MR_UINT64_MAX + 1ULL), 0);
 }
-#endif /* defined(MR_USE_TYPES) */
 #endif /* defined(MR_USE_TEST) */

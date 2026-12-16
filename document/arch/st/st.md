@@ -4,12 +4,12 @@
 变体探测原则；具体芯片外设的运行期行为与能力限制见 [STM32 平台适配](../../../arch/st/stm32/README.md)
 ，内核通用 `port` 契约见 [平台移植层](../../platform/platform.md)。
 
-| 项目         | 说明                                                                                                                                                                                   |
-|--------------|----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
-| 源码目录     | `mrX/arch/st/stm32/`                                                                                                                                                                   |
-| 平台名称     | `st,stm32`                                                                                                                                                                             |
-| 平台 Kconfig | `MR_USE_STM32`、`MR_CFG_STM32_HAL_HEADER`、`MR_USE_DCACHE`、`MR_USE_ICACHE`、`MR_CFG_STM32_CLOCK_IRQ_PRIORITY`、`MR_CFG_STM32_XTRACE_RTT_UP_SIZE`、`MR_CFG_STM32_XTRACE_RTT_DOWN_SIZE` |
-| 运行期文档   | [STM32 平台适配](../../../arch/st/stm32/README.md)                                                                                                                                     |
+| 项目         | 说明                                                                                                           |
+|--------------|----------------------------------------------------------------------------------------------------------------|
+| 源码目录     | `mrX/arch/st/stm32/`                                                                                           |
+| 平台名称     | `st,stm32`                                                                                                     |
+| 平台 Kconfig | `MR_USE_STM32`、`MR_CFG_STM32_HAL_HEADER`、`MR_USE_DCACHE`、`MR_USE_ICACHE`、`MR_CFG_STM32_CLOCK_IRQ_PRIORITY` |
+| 运行期文档   | [STM32 平台适配](../../../arch/st/stm32/README.md)                                                             |
 
 ## 目录结构与接入
 

@@ -95,6 +95,7 @@ static void waiter_remove_locked(mr_waiter_t *wait) {
     }
 
     /* Remove waiter from waiting list */
+    MR_TRACE_EVENT("cancel", wait->able, wait);
     mr_list_del(&wait->list);
     wait->able = MR_NULL;
 }
@@ -177,9 +178,9 @@ static void waitable_handle(mr_waitable_t *able, mr_wait_event_t event,
         mr_spinlock_unlock_irqrestore(&__wait_lock, mask);
 
         /* Call waiter entry */
-        MR_TRACE_BEGIN("notify", able, waiter, entry, event_edge);
+        MR_TRACE_BEGIN("notify", able, waiter, entry, param, event_edge, data);
         entry(waiter, param, event_edge, data);
-        MR_TRACE_END("notify", able, waiter, entry);
+        MR_TRACE_END("notify", able, waiter, entry, param);
 
         /* Lock */
         mask = mr_spinlock_lock_irqsave(&__wait_lock);
@@ -200,7 +201,7 @@ mr_err_t mr_waitable_raise(mr_waitable_t *able, mr_wait_event_t event,
     MR_ASSERT(MR_OBJECT_IS_CLAZZES(able, waitable));
 
     /* Trace waitable raise */
-    MR_TRACE_EVENT("raise", able, event);
+    MR_TRACE_EVENT("raise", able, event, data);
 
     /* Raise waitable event */
     waitable_handle(able, event, data);
@@ -351,15 +352,12 @@ mr_err_t mr_waiter_wait(mr_waiter_t *wait, mr_waitable_t *able) {
     wait->able = able;
     wait->last = 0;
     mr_list_add(&able->list, &wait->list);
+    MR_TRACE_EVENT("wait", able, wait, wait->entry, wait->param, wait->event);
     ret = 0;
 _exit:
     /* Unlock */
     mr_spinlock_unlock_irqrestore(&__wait_lock, mask);
 
-    /* Trace waiter wait */
-    if (ret == 0) {
-        MR_TRACE_EVENT("wait", able, wait, wait->event);
-    }
     return ret;
 }
 
@@ -371,8 +369,6 @@ mr_err_t mr_waiter_cancel(mr_waiter_t *wait) {
     /* Remove waiter */
     waiter_remove(wait);
 
-    /* Trace waiter cancel */
-    MR_TRACE_EVENT("cancel", wait);
     return 0;
 }
 

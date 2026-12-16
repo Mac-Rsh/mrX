@@ -1,0 +1,19 @@
+compatible = "st,stm32-tmr"
+description = "STM32 hardware timer controller"
+include = ["st,stm32-common"]
+bus = "tmr"
+
+[properties."st,timx"]
+type = "ident"
+required = true
+description = "CMSIS TIM peripheral identifier (e.g. TIM2)"
+
+[properties."st,irqn"]
+type = "ident"
+required = true
+description = "Timer NVIC IRQn identifier"
+
+[properties."st,irq-handler"]
+type = "ident"
+required = true
+description = "Timer IRQ handler function name"

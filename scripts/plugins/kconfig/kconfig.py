@@ -4,21 +4,15 @@
 """
 Kconfig command - Process Kconfig files and generate a C header.
 
-Loads a `Kconfig` tree and `.config` file, optionally launches `menuconfig`,
-then writes normalized configuration output and an exported header file.
-
 @copyright (c) 2024-2026, MacRsh
 
 @license SPDX-License-Identifier: Apache-2.0
 """
 
 from argparse import ArgumentParser, Namespace
-from collections.abc import Mapping
-from datetime import datetime
 from pathlib import Path
 import subprocess
-
-import kconfiglib
+import sys
 
 from framework.command import Command, CommandResult, CommandSpec
 from framework.completion import FILE_COMPLETION, attach_path_completion
@@ -35,7 +29,7 @@ class KconfigCommand(Command):
     spec = CommandSpec(
         name="kconfig",
         description="Process Kconfig and generate a C header",
-        version="1.0.0",
+        version="1.1.0",
     )
 
     def configure(self, parser: ArgumentParser) -> None:
@@ -59,187 +53,108 @@ class KconfigCommand(Command):
             help=("Output header file path "
                   f"(default: {self.DEFAULT_OUTPUT_PATH})"),
         ), FILE_COMPLETION)
+        attach_path_completion(parser.add_argument(
+            "-r",
+            "--requires",
+            action="append",
+            default=[],
+            help="Module requirement TOML file path (can be repeated)",
+        ), FILE_COMPLETION)
         parser.add_argument(
             "--no-ui",
             action="store_true",
             help="Disable menuconfig UI",
         )
+        parser.add_argument(
+            "--defaults",
+            action="store_true",
+            help="Create a new config and header from Kconfig defaults without opening the UI",
+        )
 
     def execute(self, context: CommandContext,
                 arguments: Namespace) -> CommandResult:
-        """Execute the Kconfig processing workflow."""
+        """Run menuconfig if requested, then normalize and export the config."""
         kconfig_path = context.resolve_optional_path(
             arguments.kconfig, self.DEFAULT_KCONFIG_PATH)
-        if not kconfig_path.exists():
-            return CommandResult.failure(
-                "Kconfig file not found: "
-                f"{arguments.kconfig or self.DEFAULT_KCONFIG_PATH}"
-            )
-
         config_path = context.resolve_optional_path(
             arguments.config, self.DEFAULT_CONFIG_PATH)
         output_path = context.resolve_optional_path(
             arguments.output, self.DEFAULT_OUTPUT_PATH)
-
-        if not arguments.no_ui:
-            try:
-                self._show_ui(
-                    context.project_root,
-                    kconfig_path,
-                    config_path,
-                    context.environment,
-                )
-            except RuntimeError as exc:
-                return CommandResult.failure(str(exc))
-
-        if not config_path.exists():
+        requires_paths = list(dict.fromkeys(
+            context.resolve_path(path) for path in arguments.requires
+        ))
+        if not kconfig_path.is_file():
+            return CommandResult.failure(f"Kconfig file not found: {kconfig_path}")
+        if len({kconfig_path, config_path, output_path}) != 3:
             return CommandResult.failure(
-                "Config file not found: "
-                f"{arguments.config or self.DEFAULT_CONFIG_PATH}"
-            )
+                "Kconfig, config, and output must be different files")
+        for req_path in requires_paths:
+            if not req_path.is_file():
+                return CommandResult.failure(
+                    f"Requirement file not found: {req_path}")
+            if req_path in (config_path, output_path):
+                return CommandResult.failure(
+                    f"Requirement file cannot be overwritten: {req_path}")
+        if arguments.defaults and config_path.exists():
+            return CommandResult.failure(
+                f"Config already exists: {config_path}. Use --no-ui to export it "
+                "or pass a new path with --config.")
 
-        error = self._export_config(kconfig_path, config_path, output_path)
-        if error is not None:
-            return CommandResult.failure(f"Failed to export Kconfig: {error}")
+        # Kconfiglib reads cwd and environment when resolving `source` and
+        # expanding variables. Use the same process settings for both stages.
+        environment = dict(context.environment, KCONFIG_CONFIG=str(config_path))
+        export_script = str(Path(__file__).with_name("export.py"))
+        command = [sys.executable, export_script,
+                   str(kconfig_path), str(config_path), str(output_path)]
+        for req_path in requires_paths:
+            command.extend(["--requires", str(req_path)])
 
-        header_text = self._wrap_output(output_path)
-        if not self._write_output(output_path, header_text):
-            return CommandResult.failure("Failed to rewrite header file")
+        interactive = not (arguments.no_ui or arguments.defaults)
+        if interactive:
+            if requires_paths:
+                prep_error = self._run_export(
+                    [*command, "--prepare-only"],
+                    context.project_root, environment,
+                )
+                if prep_error is not None:
+                    return CommandResult.failure(prep_error)
+            try:
+                subprocess.run(
+                    [sys.executable, "-m", "menuconfig", str(kconfig_path)],
+                    check=True, cwd=context.project_root, env=environment,
+                )
+            except (OSError, subprocess.CalledProcessError) as exc:
+                return CommandResult.failure(f"Showing menuconfig failed: {exc}")
+
+        if not arguments.defaults and not config_path.is_file():
+            return CommandResult.failure(
+                f"Config file not found: {config_path}. Use --defaults to create it "
+                "or save a configuration in menuconfig.")
+
+        if arguments.defaults:
+            command.append("--defaults")
+        if interactive and requires_paths:
+            command.append("--validate-only")
+
+        export_error = self._run_export(command, context.project_root, environment)
+        if export_error is not None:
+            return CommandResult.failure(export_error)
 
         context.console.write(f"Build: {output_path}")
         return CommandResult.success()
 
     @staticmethod
-    def _show_ui(
-            project_root: Path,
-            kconfig_path: Path,
-            config_path: Path,
-            environment: Mapping[str, str],
-    ) -> None:
-        """Show the menuconfig user interface.
-
-        Raises:
-            RuntimeError: `menuconfig` failed to launch successfully.
-        """
-        process_environment = dict(environment)
-        process_environment["KCONFIG_CONFIG"] = str(config_path)
+    def _run_export(command: list[str], cwd: Path,
+                    environment: dict[str, str]) -> str | None:
         try:
             subprocess.run(
-                ["menuconfig", str(kconfig_path)],
-                check=True,
-                cwd=str(project_root),
-                env=process_environment,
+                command,
+                check=True, cwd=cwd, env=environment,
+                stderr=subprocess.PIPE, text=True, errors="replace",
             )
-        except FileNotFoundError as exc:
-            raise RuntimeError(
-                "Showing menuconfig failed. Please make sure menuconfig "
-                "is installed."
-            ) from exc
         except subprocess.CalledProcessError as exc:
-            raise RuntimeError(f"Showing menuconfig failed: {exc}") from exc
-
-    @staticmethod
-    def _export_config(
-            kconfig_path: Path,
-            config_path: Path,
-            output_path: Path,
-    ) -> str | None:
-        """Load Kconfig, write `.config`, and export the autoconf header.
-
-        Arguments:
-            kconfig_path: Resolved `Kconfig` file path.
-            config_path: Resolved `.config` file path.
-            output_path: Resolved generated header output path.
-
-        Returns:
-            `None` on success, otherwise an error message.
-        """
-        try:
-            output_path.parent.mkdir(parents=True, exist_ok=True)
-            kconf = kconfiglib.Kconfig(
-                str(kconfig_path),
-                warn=False,
-                warn_to_stderr=False,
-            )
-            kconf.load_config(str(config_path))
-            kconf.write_config(str(config_path))
-            kconf.write_autoconf(str(output_path))
-        except Exception as exc:
-            return str(exc)
+            return (exc.stderr.strip()
+                    or f"Kconfig export exited with code {exc.returncode}")
+        except OSError as exc:
+            return f"Failed to start Kconfig export: {exc}"
         return None
-
-    @classmethod
-    def _wrap_output(cls, output_path: Path) -> str:
-        """Wrap generated autoconf output in the project header template.
-
-        Arguments:
-            output_path: Resolved generated header file path.
-
-        Returns:
-            Header text ready to replace the autoconf file.
-        """
-        content = output_path.read_text(encoding="utf-8")
-        content = content.replace("#define CONFIG_", "#define ")
-        guard = cls._build_header_guard(output_path)
-        timestamp = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-        lines = [
-            f"#ifndef {guard}",
-            f"#define {guard}",
-            "",
-            f"/* Generated at: {timestamp} */",
-            "",
-            "#ifdef __cplusplus",
-            'extern "C" {',
-            "#endif /* __cplusplus */",
-            "",
-        ]
-        body = content.strip()
-        if body:
-            lines.extend([body, ""])
-        lines.extend([
-            "#ifdef __cplusplus",
-            "}",
-            "#endif /* __cplusplus */",
-            "",
-            f"#endif /* {guard} */",
-            "",
-        ])
-        return "\n".join(lines)
-
-    @staticmethod
-    def _build_header_guard(output_path: Path) -> str:
-        """Build an include guard macro name from the output file name.
-
-        Arguments:
-            output_path: Resolved output header file path.
-
-        Returns:
-            Include guard macro derived from the output file name.
-        """
-        name = output_path.name.upper()
-        guard = []
-        for char in name:
-            guard.append(char if char.isalnum() else "_")
-        return f"__{''.join(guard)}__"
-
-    @staticmethod
-    def _write_output(
-            output_path: Path,
-            header_text: str,
-    ) -> bool:
-        """Write compiled header text to the requested output path.
-
-        Arguments:
-            output_path: Resolved output header file path.
-            header_text: Rendered header text.
-
-        Returns:
-            `True` when the output file is written successfully, else `False`.
-        """
-        try:
-            output_path.parent.mkdir(parents=True, exist_ok=True)
-            output_path.write_text(header_text, encoding="utf-8")
-        except OSError:
-            return False
-
-        return True

@@ -4,6 +4,7 @@
  * @license SPDX-License-Identifier: Apache-2.0
  *
  * @date 2024-09-06        MacRsh        Split from drivers_deep.c (port cases)
+
  */
 
 #include <mrX/test/mr_test.h>
@@ -11,6 +12,7 @@
 #include <mrX/port/mr_port_irq.h>
 #include <mrX/port/mr_port_output.h>
 #if defined(MR_USE_CLOCK_HIRES)
+#include <mrX/kernel/mr_clock.h>
 #include <mrX/port/mr_port_clock.h>
 #endif /* defined(MR_USE_CLOCK_HIRES) */
 
@@ -55,21 +57,23 @@ MR_TEST(port, clock_hires_monotonic_and_busy_wait) {
     mr_uint64_t t1, t2, t3, t4, t5;
     mr_int64_t delta;
 
-    /* The host port initializes the hires clock to unix time in microseconds
-     * at boot, so the tick must already be far beyond the epoch start */
     t1 = mr_port_clock_hires_tick();
-    MR_TEST_EXPECT_GT_UINT(t1, 1000000000000ULL);
+#if defined(MR_USE_WIN)
+    /* The Windows port initializes from Unix time, in configured ticks. */
+    MR_TEST_EXPECT_GT_UINT(t1, 1000000000ULL * MR_CFG_HIRES_TICK_PER_SECOND);
+#endif
 
     /* A zero length busy wait must return immediately */
     mr_port_clock_busy_wait(0);
     t2 = mr_port_clock_hires_tick();
     MR_TEST_EXPECT_GE_UINT(t2, t1);
 
-    /* The hires tick must advance by at least the busy wait duration */
+    /* Allow one tick of quantization at the configured resolution. */
     mr_port_clock_busy_wait(2000);
     t3 = mr_port_clock_hires_tick();
     delta = (mr_int64_t)(t3 - t2);
-    MR_TEST_EXPECT_GE_INT(delta, 1000);
+    MR_TEST_EXPECT_GE_INT(delta, (2000ULL * MR_CFG_HIRES_TICK_PER_SECOND)
+                                     / 1000000ULL);
 
     /* Setting the tick moves the base, the clock must stay monotonic */
     t4 = mr_port_clock_hires_tick();

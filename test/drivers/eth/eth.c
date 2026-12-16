@@ -403,6 +403,11 @@ static void eth_test_event(mr_waiter_t *waiter, void *param,
     events->frame[index] = frame;
     events->event[index] = event;
     events->status[index] = frame->status;
+
+    /* Handle frame resubmission */
+    if (events->drv == MR_NULL) {
+        return;
+    }
     if (event == MR_ETH_WAIT_RX_ERROR) {
         events->resubmit[index]
             = mr_eth_rx_stream_submit(events->drv, (mr_eth_frame_t *)frame);
@@ -531,6 +536,62 @@ MR_TEST(eth, consecutive_rx_completions) {
     MR_TEST_EXPECT_EQ_INT(mr_waiter_del(&waiter), 0);
     MR_TEST_EXPECT_EQ_INT(mr_driver_shutdown(&drv), 0);
     MR_TEST_EXPECT_EQ_INT(mr_eth_del(&drv), 0);
+}
+
+MR_TEST(eth, return_frames_on_final_put) {
+    mr_uint8_t rx_buf[MR_ETH_FRAME_MIN] = {0};
+    mr_uint8_t tx_buf[MR_ETH_FRAME_MIN] = {0};
+    eth_test_events_t events = {0};
+    eth_test_port_t port = {.link_up = MR_TRUE};
+    mr_eth_frame_t rx = {.buf = rx_buf, .capacity = sizeof(rx_buf)};
+    mr_eth_frame_t tx = {
+        .buf = tx_buf,
+        .capacity = sizeof(tx_buf),
+        .size = MR_ETH_HEADER_LEN,
+    };
+    mr_eth_ops_t ops = eth_test_ops;
+    mr_eth_data_t data;
+    mr_waiter_t waiter;
+    mr_driver_t drv;
+    mr_driver_t *ref;
+
+    /* Init ETH driver */
+    data = (mr_eth_data_t)MR_ETH_DATA_INIT(46, MR_ETH_SPEED_AUTO,
+                                           {2, 0, 0, 0, 0, 1});
+    MR_TEST_ASSERT_EQ_INT(mr_eth_init(&drv, &data, &port, &ops), 0);
+    MR_TEST_ASSERT_EQ_INT(mr_driver_setup(&drv), 0);
+    MR_TEST_ASSERT_EQ_INT(mr_eth_configure(&drv, &data.config), 0);
+
+    /* Init waiter */
+    MR_TEST_ASSERT_EQ_INT(
+        mr_waiter_init(&waiter, eth_test_event, &events,
+                       MR_ETH_WAIT_RX_ERROR | MR_ETH_WAIT_TX_ERROR),
+        0);
+    MR_TEST_ASSERT_EQ_INT(mr_eth_event_attach(&drv, &waiter), 0);
+
+    /* Submit RX and TX frames */
+    MR_TEST_ASSERT_EQ_INT(mr_eth_rx_stream_start(&drv), 0);
+    MR_TEST_ASSERT_EQ_INT(mr_eth_tx_stream_start(&drv), 0);
+    MR_TEST_ASSERT_EQ_INT(mr_eth_rx_stream_submit(&drv, &rx), 0);
+    MR_TEST_ASSERT_EQ_INT(mr_eth_tx_stream_submit(&drv, &tx), 0);
+
+    /* Check deferred deletion */
+    ref = mr_driver_get(&drv);
+    MR_TEST_ASSERT_NE_PTR(ref, MR_NULL);
+    MR_TEST_EXPECT_EQ_INT(mr_eth_del(&drv), 0);
+    MR_TEST_EXPECT_EQ_UINT(events.count, 0U);
+
+    /* Check returned frames */
+    MR_TEST_EXPECT_EQ_INT(mr_driver_put(ref), MR_TRUE);
+    MR_TEST_EXPECT_EQ_UINT(events.count, 2U);
+    MR_TEST_EXPECT_EQ_PTR(events.frame[0], &rx);
+    MR_TEST_EXPECT_EQ_PTR(events.frame[1], &tx);
+    MR_TEST_EXPECT_EQ_UINT(events.event[0], MR_ETH_WAIT_RX_ERROR);
+    MR_TEST_EXPECT_EQ_UINT(events.event[1], MR_ETH_WAIT_TX_ERROR);
+    MR_TEST_EXPECT_EQ_INT(events.status[0], -MR_EPERM);
+    MR_TEST_EXPECT_EQ_INT(events.status[1], -MR_EPERM);
+    MR_TEST_EXPECT_EQ_PTR(waiter.able, MR_NULL);
+    MR_TEST_EXPECT_EQ_INT(mr_waiter_del(&waiter), 0);
 }
 
 MR_TEST(eth, stream_ownership_and_shutdown_retry) {

@@ -13,6 +13,7 @@
 #include <mrX/mr_config.h>
 #include <mrX/libc/mr_errno.h>
 #if defined(MR_USE_WIN_UART_TCP)
+/* Include Winsock2 before windows.h to avoid the legacy Winsock declarations */
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
 #endif /* WIN32_LEAN_AND_MEAN */
@@ -33,16 +34,10 @@ extern "C" {
  * @{
  */
 
-#if defined(MR_USE_MODULE_XTRACE)
 /**
- * @brief Register the Windows file transport for xtrace.
- *
- * @param[in] path Output file path, or MR_NULL to use the default path.
- *
- * @return 0 on success, otherwise an error code.
+ * @brief This function initializes the Windows platform.
  */
-extern mr_err_t mr_win_xtrace_file_register(const char *path);
-#endif /* defined(MR_USE_MODULE_XTRACE) */
+extern void mr_platform_init(void);
 
 /** @} */
 

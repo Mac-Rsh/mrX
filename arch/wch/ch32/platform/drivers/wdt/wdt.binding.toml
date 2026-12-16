@@ -1,0 +1,3 @@
+compatible = "wch,ch32-iwdg"
+description = "WCH CH32 Independent Watchdog (IWDG)"
+bus = "wdt"

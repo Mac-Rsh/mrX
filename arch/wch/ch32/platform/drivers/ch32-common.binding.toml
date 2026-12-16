@@ -1,0 +1,14 @@
+# Common WCH CH32 peripheral binding template
+name = "wch,ch32-common"
+description = "Shared clock-enable and PFIC interrupt priority properties for WCH CH32 peripherals"
+
+[properties."wch,clken"]
+type = "ident"
+required = true
+description = "Board clock-enable callback symbol"
+
+[properties."wch,irq-priority"]
+type = "int"
+min = 0
+max = 255
+description = "PFIC interrupt priority value"

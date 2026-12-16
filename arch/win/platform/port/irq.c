@@ -8,13 +8,13 @@
  */
 
 #include <mrX/platform/mr_platform.h>
+#include <mrX/port/mr_port_irq.h>
 
 /* IRQ lock spin count */
 #define IRQ_LOCK_SPIN_COUNT             (4000)
 
-/* Global critical section */
+/* IRQ critical section and nesting depth of the owning thread */
 static CRITICAL_SECTION __irq_lock;
-/* IRQ nest count */
 static int __irq_nest = 0;
 
 void mr_win_platform_irq_init(void) {

@@ -16,12 +16,15 @@ from ..common import (
     ArrayMode,
     ArrayValue,
     ByteStringValue,
+    Diagnostics,
     EmptyValue,
+    ErrorCode,
     ExpressionValue,
     FloatValue,
     IdentifierValue,
     NumberValue,
     ReferenceValue,
+    SourceSpan,
     STATUS_DEFER,
     STATUS_DISABLED,
     STATUS_EARLY,
@@ -34,7 +37,39 @@ from ..common import (
     ValueExpr,
 )
 from ..semantic import HardNode, HardTree, ReferenceResolver
+from ..semantic.paths import is_hex_address
 from .names import MacroNames
+
+
+class _MacroOutput:
+    """Collect macro lines and reject two definitions of the same identifier."""
+
+    def __init__(self, diagnostics: Diagnostics | None) -> None:
+        self.lines: list[str] = []
+        self.diagnostics = diagnostics
+        self.origins: dict[str, tuple[str, SourceSpan | None]] = {}
+        self.origin: tuple[str, SourceSpan | None] = ("generated definitions", None)
+
+    def append(self, line: str) -> None:
+        self.lines.append(line)
+
+    def define(self, name: str, value: str) -> None:
+        if name in self.origins:
+            previous, previous_span = self.origins[name]
+            current, current_span = self.origin
+            message = f"generated macro '{name}' collides: {current} and {previous}"
+            if self.diagnostics is None:
+                raise ValueError(message)
+            diagnostic = self.diagnostics.error(ErrorCode.INVALID_PROPERTY, message)
+            if current_span is not None:
+                diagnostic.with_source_span(current_span)
+            if previous_span is not None:
+                diagnostic.add_note(f"first definition: {previous_span}")
+            return
+
+        self.origins[name] = self.origin
+        spacing = max(1, 50 - len(name))
+        self.append(f"#define {name}{' ' * spacing}{value}")
 
 
 class MacroBuilder:
@@ -65,13 +100,16 @@ class MacroBuilder:
         STATUS_DISABLED: "MR_DRIVER_LEVEL_DEFER",
         STATUS_PRIO: "MR_DRIVER_LEVEL_PRIO"
     }
-    DEFAULT_ARRAY_VALUE = "0"
     DEFAULT_FLAG_VALUE = "1"
     DEFAULT_INIT_LEVEL = "MR_DRIVER_LEVEL_NORMAL"
 
-    def build(self, tree: HardTree) -> list[str]:
+    def __init__(self, *, emit_disabled_nodes: bool = False) -> None:
+        self.emit_disabled_nodes = emit_disabled_nodes
+
+    def build(self, tree: HardTree, *,
+              diagnostics: Diagnostics | None = None) -> list[str]:
         """Build all backend macro lines for a semantic hardware tree."""
-        lines: list[str] = []
+        lines = _MacroOutput(diagnostics)
 
         # Skip disabled nodes and synthetic helper nodes
         emitted_nodes = self._iter_emitted_nodes(tree)
@@ -87,15 +125,16 @@ class MacroBuilder:
                            emitted_paths)
 
         # Only compatible nodes participate in driver instance indexes
-        instance_nodes = [node for node in emitted_nodes if node.compatible]
+        instance_nodes = [node for node in emitted_nodes
+                          if node.enabled and node.compatible]
         self._emit_inst(lines, instance_nodes)
-        return lines
+        return lines.lines
 
     def _iter_emitted_nodes(self, tree: HardTree) -> list[HardNode]:
         """Return enabled nodes that should receive node-local macros."""
         return [node for node in tree.nodes if self._should_emit_node(node)]
 
-    def _emit_expanded_array(self, lines: list[str], tree: HardTree,
+    def _emit_expanded_array(self, lines: _MacroOutput, tree: HardTree,
                              base: str, value: ArrayValue) -> None:
         """Emit grouped array macros following HTC backend conventions."""
         if not value.elements:
@@ -103,10 +142,12 @@ class MacroBuilder:
             return
         # Nested expanded arrays: each sub-array forms one E group
         # e.g. <<a b c> <d e f>> → E_0={a,b,c}, E_1={d,e,f}, E_NUM=2
-        if all(isinstance(e, ArrayValue) and e.mode == ArrayMode.EXPANDED
+        if any(isinstance(e, ArrayValue) and e.mode == ArrayMode.EXPANDED
                for e in value.elements):
             for outer_index, sub in enumerate(value.elements):
-                for inner_index, element in enumerate(sub.elements):
+                group = (sub.elements if isinstance(sub, ArrayValue)
+                         and sub.mode == ArrayMode.EXPANDED else [sub])
+                for inner_index, element in enumerate(group):
                     self._emit_array_element(lines, tree, base,
                                              outer_index, inner_index, element)
             self._define(lines, f"{base}_E_NUM", str(len(value.elements)))
@@ -119,7 +160,7 @@ class MacroBuilder:
 
     def _emit_array_element(
             self,
-            lines: list[str],
+            lines: _MacroOutput,
             tree: HardTree,
             base: str,
             outer_index: int,
@@ -134,7 +175,7 @@ class MacroBuilder:
         self._define(lines, element_macro,
                      self._format_expanded_element(tree, value))
 
-    def _emit_symbols(self, lines: list[str], symbols: dict[str, str],
+    def _emit_symbols(self, lines: _MacroOutput, symbols: dict[str, str],
                       section: str, emitted_paths: set[str]) -> None:
         """Emit label or alias symbol tables as backend macros."""
         symbols = {
@@ -145,12 +186,13 @@ class MacroBuilder:
             return
         lines.append(self._section_header(f"/{section}"))
         for name, target_path in sorted(symbols.items()):
+            lines.origin = (f"{section.lower()} '{name}' for '{target_path}'", None)
             macro = self._path_to_macro(f"/{section}/{name}")
             self._define_exist(lines, macro)
             self._define(lines, macro, self._path_to_macro(target_path))
         lines.append("")
 
-    def _emit_inst(self, lines: list[str],
+    def _emit_inst(self, lines: _MacroOutput,
                    instance_nodes: list[HardNode]) -> None:
         """Emit indexes for enabled nodes that declare compatible values."""
         self._emit_inst_group(lines,
@@ -158,16 +200,18 @@ class MacroBuilder:
                               instance_nodes)
         groups: dict[str, list[HardNode]] = {}
         for node in instance_nodes:
-            for compatible in node.compatible:
-                groups.setdefault(self._normalize(compatible), []).append(node)
+            for compatible in dict.fromkeys(
+                    self._normalize(value) for value in node.compatible):
+                groups.setdefault(compatible, []).append(node)
         for compatible, nodes in sorted(groups.items()):
             self._emit_inst_group(lines, f"/{self.SECTION_INST}/{compatible}",
                                   nodes)
 
-    def _emit_inst_group(self, lines: list[str], category: str,
+    def _emit_inst_group(self, lines: _MacroOutput, category: str,
                          nodes: list[HardNode]) -> None:
         """Emit one instance group category and its indexed members."""
         prefix = self._path_to_macro(category)
+        lines.origin = (f"instance index '{category}'", None)
         lines.append(self._section_header(category))
         self._define_exist(lines, prefix)
         self._define(lines, f"{prefix}_NUM", str(len(nodes)))
@@ -209,7 +253,7 @@ class MacroBuilder:
             start = len(self.STATUS_PRIO_PREFIX)
             end = -len(self.STATUS_PRIO_SUFFIX)
             macro = self.STATUS_TO_INIT_LEVEL[self.STATUS_PRIO]
-            return f"{macro}({status[start:end]})"
+            return f'{macro}("{status[start:end]}")'
         return self.STATUS_TO_INIT_LEVEL.get(status, self.DEFAULT_INIT_LEVEL)
 
     @staticmethod
@@ -235,12 +279,20 @@ class MacroBuilder:
             "\v": "\\v",
         }
         parts: list[str] = []
-        for char in value:
+        for index, char in enumerate(value):
             escaped = escapes.get(char)
+            following = value[index + 1:index + 2]
+            if char == "\0" and following and following in "01234567":
+                escaped = "\\000"
             if escaped is not None:
                 parts.append(escaped)
+            elif 0xdc80 <= ord(char) <= 0xdcff:
+                parts.append(f"\\{ord(char) - 0xdc00:03o}")
             elif ord(char) < 0x20 or ord(char) == 0x7F:
-                parts.append(f"\\x{ord(char):02x}")
+                if following and following in "0123456789abcdefABCDEF":
+                    parts.append(f"\\{ord(char):03o}")
+                else:
+                    parts.append(f"\\x{ord(char):02x}")
             else:
                 parts.append(char)
         return "".join(parts)
@@ -251,16 +303,15 @@ class MacroBuilder:
         return "\n".join(lines).rstrip() + "\n"
 
     @staticmethod
-    def _define(lines: list[str], macro: str, value: str) -> None:
-        """Append one aligned `#define` line"""
-        spacing = max(1, 50 - len(macro))
-        lines.append(f"#define {macro}{' ' * spacing}{value}")
+    def _define(lines: _MacroOutput, macro: str, value: str) -> None:
+        """Append one macro definition to the checked output."""
+        lines.define(macro, value)
 
-    def _define_exist(self, lines: list[str], macro: str) -> None:
+    def _define_exist(self, lines: _MacroOutput, macro: str) -> None:
         """Append the paired existence macro for a symbol."""
         self._define(lines, f"{macro}_EXIST", "1")
 
-    def _define_property(self, lines: list[str], node_macro: str,
+    def _define_property(self, lines: _MacroOutput, node_macro: str,
                          prop_name: str, value: str) -> None:
         """Emit a property existence macro and its value macro."""
         prop_macro = f"{node_macro}_P_{prop_name}"
@@ -269,8 +320,7 @@ class MacroBuilder:
 
     def _should_emit_node(self, node: HardNode) -> bool:
         """Return True when a hardware node should be emitted."""
-        return (node.path != "/aliases"
-                and node.effective_status != self.STATUS_DISABLED)
+        return node.path != "/aliases" and (node.enabled or self.emit_disabled_nodes)
 
     def _path_to_macro(self, path: str) -> str:
         """Convert a canonical DTS path into an HTC macro prefix."""
@@ -281,7 +331,7 @@ class MacroBuilder:
         """Normalize user-facing names into macro-safe fragments."""
         return MacroNames.normalize_identifier(identifier)
 
-    def _emit_property(self, lines: list[str], tree: HardTree,
+    def _emit_property(self, lines: _MacroOutput, tree: HardTree,
                        node_macro: str, prop_name: str,
                        value: ValueExpr) -> None:
         """Emit macros for one node property value."""
@@ -297,7 +347,9 @@ class MacroBuilder:
         if isinstance(value, ArrayValue) and value.mode == ArrayMode.EXPANDED:
             self._emit_expanded_array(lines, tree, base, value)
             self._define(lines, f"{base}_LEN", str(len(value.elements)))
-            if len(value.elements) == 1:
+            if len(value.elements) == 1 and not (
+                    isinstance(value.elements[0], ArrayValue)
+                    and value.elements[0].mode == ArrayMode.EXPANDED):
                 self._define(lines, base,
                              self._format_expanded_element(tree,
                                                            value.elements[0]))
@@ -319,7 +371,7 @@ class MacroBuilder:
         # Simple values
         self._define(lines, base, self._format_value(tree, value))
 
-    def _emit_byte_string(self, lines: list[str], base: str,
+    def _emit_byte_string(self, lines: _MacroOutput, base: str,
                           value: ByteStringValue) -> None:
         """Emit a DTS bytestring as an aggregate and indexed byte macros."""
         rendered = ", ".join(f"0x{byte:02x}" for byte in value.values)
@@ -353,9 +405,14 @@ class MacroBuilder:
 
         # References are resolved through label, path, then name
         if isinstance(value, ReferenceValue):
-            target = ReferenceResolver.resolve(tree, value.reference,
-                                               value.is_path)
-            return self._path_to_macro(target or f"/{value.reference}")
+            candidates = tree.reference_candidates.get(value)
+            if candidates is None:
+                target = ReferenceResolver.resolve(tree, value.reference, value.is_path)
+            else:
+                target = candidates[0] if len(candidates) == 1 else None
+            if target is None:
+                raise ValueError(f"cannot emit unresolved node reference '&{value.reference}'")
+            return self._path_to_macro(target)
 
         # DTS bytestrings render as C brace-enclosed values
         if isinstance(value, ByteStringValue):
@@ -366,21 +423,23 @@ class MacroBuilder:
         if isinstance(value, ArrayValue):
             if value.mode == ArrayMode.INLINE:
                 return self._format_inline_array(tree, value)
-            return self.DEFAULT_ARRAY_VALUE
+            raise ValueError("cannot emit expanded array as a scalar value")
         return str(value)
 
     @staticmethod
     def _format_address(address: str) -> str:
-        """Normalize node address text into backend hex form."""
-        if address is None:
-            return "0"
-        return ", ".join(f"0x{part}" for part in address.split(","))
+        """Render hex unit addresses as numbers and bus-specific names as text."""
+        parts = address.split(",")
+        if all(is_hex_address(part) for part in parts):
+            return ", ".join(f"0x{part}" for part in parts)
+        return f'"{address}"'
 
-    def _emit_node(self, lines: list[str], tree: HardTree,
+    def _emit_node(self, lines: _MacroOutput, tree: HardTree,
                    node: HardNode) -> None:
-        """Emit node macros, skipping DTS bus metadata properties."""
+        """Emit node and property query macros."""
         # Section header
         node_macro = self._path_to_macro(node.path)
+        lines.origin = (f"built-in fields of node '{node.path}'", node.span)
         lines.append(self._section_header(node.path))
 
         # EXIST
@@ -411,7 +470,6 @@ class MacroBuilder:
 
         # Properties
         for prop in node.properties:
-            if prop.name.startswith("#"):
-                continue
+            lines.origin = (f"property '{prop.name}' of node '{node.path}'", prop.span)
             self._emit_property(lines, tree, node_macro, prop.name, prop.value)
         lines.append("")

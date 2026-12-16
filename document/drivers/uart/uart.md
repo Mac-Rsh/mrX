@@ -1,7 +1,6 @@
 # UART 驱动（UART）
 
-提供异步串行通信抽象：支持波特率/帧格式/流控配置、无软件 FIFO 的直接字节读写，以及收发双方向独立的可选
-stream 传输与等待事件通知。
+提供异步串行通信抽象：支持波特率/帧格式/流控配置、无软件 FIFO 的直接字节读写，以及收发双方向独立的可选 stream 传输与等待事件通知。
 
 | 项目   | 说明                                                                                                                          |
 |--------|-------------------------------------------------------------------------------------------------------------------------------|
@@ -66,27 +65,11 @@ void uart_event_example(mr_driver_t *drv) {
 
 ## 核心机制与约束
 
-- **配置模型**：`mr_uart_config_t` 包含 `baud_rate`、`data_bits`（`5`/`6`/`7`/`8`）、
-  `stop_bits`（`1`/`1_5`/`2`）、`parity`（`NONE`/`ODD`/`EVEN`）、`flow_ctrl`（`NONE`/
-  `RTS`/`CTS`/`RTS_CTS`）与 `mode`（`RX`/`TX`/`TX_RX`）。公共层直接透传给
-  `ops->configure` / `ops->configuration`，是否支持特定组合由 backend 决定。
-- **无软件 FIFO 直接读写**：`mr_uart_read` / `mr_uart_write` 在 `size == 0` 时直接返回
-  0，其余情况透传 backend 并返回实际读写字节数或负错误码。`mr_uart_getchar` /
-  `mr_uart_putchar` 为单字节封装。阻塞/超时策略及与 stream 的互斥由具体 backend
-  定义。
-- **双方向独立 Stream**（`MR_USE_DRIVER_UART_STREAM`）：RX 和 TX 各自提供 `start`、
-  `stop`、`is_busy`、`offset` 四个可选回调（未实现返回 `-MR_ENOSYS`）。`start` 要求
-  `buf != MR_NULL` 且 `size != 0`；配置结构 `mr_uart_rx_stream_config_t` /
-  `mr_uart_tx_stream_config_t` 仅含 `circular` 字段，循环缓冲、offset 语义与缓冲区所有权归
-  backend 约定。
-- **生命周期与停流**：`setup` 时初始化 `mr_uart_data_t.event`；`shutdown` 时若启用了
-  stream，会先尝试停止已实现的 RX/TX stream，普通 `shutdown` 中任一 `stream_stop`
-  返回错误会中止卸载并返回错误，而 `mr_driver_del`（带 `MR_DRIVER_IS_DYING`
-  标志）会忽略停流错误继续销毁 `event`。
-- **事件机制**：`mr_uart_event_attach` 将 waiter 挂入框架 `waitable`；
-  `event_enable` / `event_disable` 透传事件掩码给 `ops->event_control`（未实现返回
-  `-MR_ENOSYS`）。`mr_uart_event_raise` 以无 payload（`MR_NULL`）同步通知
-  waiter，回调运行在 `raise` 所在上下文。
+- **配置模型**：`mr_uart_config_t` 包含 `baud_rate`（`0` 表示关闭 UART 外设）、`data_bits`（`5`/`6`/`7`/`8`）、`stop_bits`（`1`/`1_5`/`2`）、`parity`（`NONE`/`ODD`/`EVEN`）、`flow_ctrl`（`NONE`/`RTS`/`CTS`/`RTS_CTS`）与 `mode`（`RX`/`TX`/`TX_RX`）。公共层直接透传给 `ops->configure` / `ops->configuration`，是否支持特定非零速率及参数组合由 backend 决定。关闭后非空收发及已实现的 stream 启动返回 `-MR_ENODEV`；重新配置合法的非零波特率可恢复通信，关闭外设不改变驱动对象的 setup 状态。
+- **无软件 FIFO 直接读写**：`mr_uart_read` / `mr_uart_write` 在 `size == 0` 时直接返回 0，其余情况透传 backend 并返回实际读写字节数或负错误码。`mr_uart_getchar` / `mr_uart_putchar` 为单字节封装。阻塞/超时策略及与 stream 的互斥由具体 backend 定义。
+- **双方向独立 Stream**（`MR_USE_DRIVER_UART_STREAM`）：RX 和 TX 各自提供 `start`、`stop`、`is_busy`、`offset` 四个可选回调（未实现返回 `-MR_ENOSYS`）。`start` 要求 `buf != MR_NULL` 且 `size != 0`；配置结构 `mr_uart_rx_stream_config_t` / `mr_uart_tx_stream_config_t` 仅含 `circular` 字段，循环缓冲、offset 语义与缓冲区所有权归 backend 约定。
+- **生命周期与停流**：`setup` 时初始化 `mr_uart_data_t.event`；`shutdown` 时若启用了 stream，会先尝试停止已实现的 RX/TX stream，随后调用 `ops->configure(drv, &(mr_uart_config_t){0})`（即 `baud_rate = 0`）关闭 UART 控制器，最后销毁 `event`。常规 `shutdown` 中若 `stream_stop` 或关闭配置返回错误会中止卸载并透传错误码，而 `mr_driver_del`（带 `MR_DRIVER_IS_DYING` 标志）会忽略停流与关闭配置错误并继续销毁 `event`。
+- **事件机制**：`mr_uart_event_attach` 将 waiter 挂入框架 `waitable`；`event_enable` / `event_disable` 透传事件掩码给 `ops->event_control`（未实现返回 `-MR_ENOSYS`）。`mr_uart_event_raise` 以无 payload（`MR_NULL`）同步通知 waiter，回调运行在 `raise` 所在上下文。
 
 | 事件常量                      | 位值      | 语义             |
 |-------------------------------|-----------|------------------|

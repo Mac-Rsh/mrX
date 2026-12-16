@@ -1,0 +1,24 @@
+name = "mrx,pwm-controller"
+description = "Common mrX PWM controller properties (MR_HT_PWM_INSTALL)"
+bus = "pwm"
+
+[properties."#pwm-cells"]
+type = "int"
+min = 0
+description = "Number of cells in a PWM specifier"
+
+[properties.channel-mask]
+type = "int"
+required = true
+min = 0
+description = "Bitmask of active PWM channels"
+
+[properties.comp-mask]
+type = "int"
+min = 0
+description = "Bitmask of channels with complementary outputs"
+
+[properties.fault-mask]
+type = "int"
+min = 0
+description = "Bitmask of supported fault/break inputs"

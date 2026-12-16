@@ -105,10 +105,10 @@ class CommandContext:
 
 
 def detect_project_root() -> Path:
-    """Locate the mrX repository root that contains `scripts/cli.py`."""
+    """Locate the mrX repository root that contains `scripts/__main__.py`."""
     current = Path(__file__).resolve().parent
     for candidate in (current, *current.parents):
-        if (candidate / "scripts" / "cli.py").is_file() and (
+        if (candidate / "scripts" / "__main__.py").is_file() and (
                 candidate / "Kconfig").is_file():
             return candidate
     return Path(__file__).resolve().parent.parent.parent

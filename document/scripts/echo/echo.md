@@ -9,8 +9,8 @@ CLI 命令的最小参考模板。
 ## 常用命令
 
 ```bash
-python ./scripts/cli.py echo hello mrX
-python ./scripts/cli.py echo "hello world" 123
+python ./scripts echo hello mrX
+python ./scripts echo "hello world" 123
 ```
 
 不提供任何参数时输出一个空行并以退出码 `0` 结束。
@@ -33,6 +33,6 @@ python ./scripts/cli.py echo "hello world" 123
 `BUILTIN_PLUGINS` 列表。注册完成后可通过以下命令验证：
 
 ```bash
-python ./scripts/cli.py list
-python ./scripts/cli.py help <new-command>
+python ./scripts list
+python ./scripts help <new-command>
 ```

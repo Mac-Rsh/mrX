@@ -605,11 +605,13 @@ MR_INLINE mr_bool_t mr_adc_put(mr_driver_t *drv) {
  * @param _ops The ADC operations.
  */
 #define MR_HT_ADC_INSTALL(_id, _priv, _ops)                                    \
-    static mr_adc_data_t MR_CAT(__mr_adc_data_, _id) = MR_ADC_DATA_INIT(       \
-        MR_HT_DRIVER_PROP_OR(_id, ref_internal, 3300),                         \
-        MR_HT_DRIVER_PROP_OR(_id, exist_mask, 0xffffffffU));                   \
+    static mr_adc_data_t MR_CAT(__mr_adc_data_, MR_HT_DRIVER_NAME(_id))        \
+        = MR_ADC_DATA_INIT(                                                    \
+            MR_HT_DRIVER_PROP_OR(_id, ref_internal, 3300),                     \
+            MR_HT_DRIVER_PROP_OR(_id, exist_mask, 0xffffffffU));               \
     MR_HT_DRIVER_INSTALL(_id, MR_DRIVER_CLAZZES_STATIK(adc),                   \
-                         MR_DRIVER_TYPE_ADC, &MR_CAT(__mr_adc_data_, _id),     \
+                         MR_DRIVER_TYPE_ADC,                                   \
+                         &MR_CAT(__mr_adc_data_, MR_HT_DRIVER_NAME(_id)),      \
                          _priv, _ops)
 
 /* ADC hardtree specification type */

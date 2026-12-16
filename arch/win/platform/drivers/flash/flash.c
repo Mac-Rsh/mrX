@@ -16,12 +16,8 @@
 #include <mrX/libc/mr_string.h>
 #include <stdio.h>
 
-#define WIN_FLASH_DEFAULT_PATH          "win_flash.bin"
-#define WIN_FLASH_DEFAULT_SIZE          (256U * 1024U)
-#define WIN_FLASH_DEFAULT_ERASE_SIZE    (4096U)
-#define WIN_FLASH_DEFAULT_PROGRAM_SIZE  (4U)
-#define WIN_FLASH_DEFAULT_PAGE_SIZE     (256U)
-#define WIN_FLASH_CHUNK_SIZE            (256U)
+/* HardTree compatible */
+#define MR_HT_COMPAT                    win_flash
 
 /* Driver FLASH operations */
 static mr_err_t flash_probe(const mr_driver_t *drv, mr_flash_info_t *info);
@@ -33,7 +29,6 @@ static mr_ssize_t flash_program(const mr_driver_t *drv, mr_uint64_t offset,
                                 const mr_uint8_t *buf, mr_size_t size);
 static mr_err_t flash_erase(const mr_driver_t *drv, mr_uint64_t offset,
                             mr_uint64_t size);
-
 static const mr_flash_ops_t __win_flash_ops = {
     .probe = flash_probe,
     .region = flash_region,
@@ -41,6 +36,16 @@ static const mr_flash_ops_t __win_flash_ops = {
     .program = flash_program,
     .erase = flash_erase,
 };
+
+/* FLASH backing file and geometry defaults */
+#define WIN_FLASH_DEFAULT_PATH          "win_flash.bin"
+#define WIN_FLASH_DEFAULT_SIZE          (256U * 1024U)
+#define WIN_FLASH_DEFAULT_ERASE_SIZE    (4096U)
+#define WIN_FLASH_DEFAULT_PROGRAM_SIZE  (4U)
+#define WIN_FLASH_DEFAULT_PAGE_SIZE     (256U)
+
+/* FLASH file I/O chunk size */
+#define WIN_FLASH_CHUNK_SIZE            (256U)
 
 static mr_err_t win_flash_fill_locked(FILE *fp, mr_uint64_t offset,
                                       mr_uint64_t size, mr_uint8_t byte) {
@@ -54,6 +59,7 @@ static mr_err_t win_flash_fill_locked(FILE *fp, mr_uint64_t offset,
         return -MR_EIO;
     }
 
+    /* Fill the file range using a fixed-size scratch buffer */
     mr_memset(chunk, byte, sizeof(chunk));
     while (left > 0U) {
         mr_size_t n = (left > sizeof(chunk)) ? sizeof(chunk) : (mr_size_t)left;
@@ -67,6 +73,7 @@ static mr_err_t win_flash_fill_locked(FILE *fp, mr_uint64_t offset,
 }
 
 static void win_flash_apply_defaults(mr_sim_flash_t *sim) {
+    /* Supply required geometry for omitted or zero-valued fields */
     if ((!sim->cfg.path) || (sim->cfg.path[0] == '\0')) {
         sim->cfg.path = WIN_FLASH_DEFAULT_PATH;
     }
@@ -91,6 +98,7 @@ static mr_err_t win_flash_open_locked(mr_sim_flash_t *sim) {
 
     win_flash_apply_defaults(sim);
 
+    /* Open existing contents or create a new backing file */
     sim->fp = fopen(sim->cfg.path, "r+b");
     if (!sim->fp) {
         sim->fp = fopen(sim->cfg.path, "w+b");
@@ -111,6 +119,7 @@ static mr_err_t win_flash_open_locked(mr_sim_flash_t *sim) {
         return -MR_EIO;
     }
 
+    /* Extend with erased bytes without changing the existing prefix */
     if ((mr_uint64_t)cur_size < sim->cfg.size) {
         ret = win_flash_fill_locked(sim->fp, (mr_uint64_t)cur_size,
                                     sim->cfg.size - (mr_uint64_t)cur_size,
@@ -127,6 +136,7 @@ static mr_err_t win_flash_open_locked(mr_sim_flash_t *sim) {
 static mr_bool_t win_flash_byte_check(mr_uint8_t old_val, mr_uint8_t new_val,
                                       mr_uint8_t erased_byte, mr_bool_t strict,
                                       mr_uint8_t *out_val) {
+    /* Apply the permitted bit direction for uniform erased bits */
     if (erased_byte == 0xFFU) {
         if (strict && ((old_val & new_val) != new_val)) {
             return MR_FALSE;
@@ -141,6 +151,7 @@ static mr_bool_t win_flash_byte_check(mr_uint8_t old_val, mr_uint8_t new_val,
         *out_val = (mr_uint8_t)(old_val | new_val);
         return MR_TRUE;
     }
+    /* For a mixed erase pattern, allow only a fresh write or identical byte */
     if (strict && (old_val != erased_byte) && (old_val != new_val)) {
         return MR_FALSE;
     }
@@ -160,7 +171,7 @@ static mr_err_t win_flash_program_bytes_locked(mr_sim_flash_t *sim,
         return 0;
     }
 
-    /* Pass 1: validate strict NOR programming rules before modifying disk */
+    /* Validate strict NOR programming rules before modifying the file */
     if (sim->cfg.strict) {
         for (done = 0U; done < size; done += n) {
             n = ((size - done) > sizeof(old_chunk)) ? sizeof(old_chunk)
@@ -182,7 +193,7 @@ static mr_err_t win_flash_program_bytes_locked(mr_sim_flash_t *sim,
         }
     }
 
-    /* Pass 2: apply NOR bit transition and commit */
+    /* Apply NOR bit transitions and write each chunk */
     for (done = 0U; done < size; done += n) {
         n = ((size - done) > sizeof(old_chunk)) ? sizeof(old_chunk)
                                                 : (size - done);
@@ -216,6 +227,7 @@ static mr_err_t flash_probe(const mr_driver_t *drv, mr_flash_info_t *info) {
         return -MR_EINVAL;
     }
 
+    /* Open the backing file and report its configured geometry */
     state = mr_spinlock_lock_irqsave(&sim->lock);
     ret = win_flash_open_locked(sim);
     if (ret == 0) {
@@ -240,6 +252,7 @@ static mr_err_t flash_region(const mr_driver_t *drv, mr_uint32_t index,
     }
 
     state = mr_spinlock_lock_irqsave(&sim->lock);
+    /* Report the single uniform erase region */
     region->offset = 0U;
     region->size = sim->cfg.size;
     region->erase_size = sim->cfg.erase_size;
@@ -266,6 +279,7 @@ static mr_ssize_t flash_read(const mr_driver_t *drv, mr_uint64_t offset,
         mr_spinlock_unlock_irqrestore(&sim->lock, state);
         return ret;
     }
+    /* Read the requested range while holding the file lock */
     if ((_fseeki64(sim->fp, (__int64)offset, SEEK_SET) != 0)
         || (fread(buf, 1U, (size_t)size, sim->fp) != (size_t)size)) {
         mr_spinlock_unlock_irqrestore(&sim->lock, state);
@@ -287,6 +301,7 @@ static mr_ssize_t flash_program(const mr_driver_t *drv, mr_uint64_t offset,
     if (!sim) {
         return -MR_EINVAL;
     }
+    /* Check program alignment before applying fault injection */
     if (((offset % sim->cfg.program_size) != 0U)
         || ((size % sim->cfg.program_size) != 0U)) {
         return -MR_EINVAL;
@@ -304,6 +319,7 @@ static mr_ssize_t flash_program(const mr_driver_t *drv, mr_uint64_t offset,
 
     if (sim->power_loss_armed) {
         if (sim->power_loss_countdown == 0U) {
+            /* Attempt only the configured prefix before reporting power loss */
             mr_size_t partial = (sim->power_loss_partial < size)
                                     ? sim->power_loss_partial
                                     : size;
@@ -325,6 +341,7 @@ static mr_ssize_t flash_program(const mr_driver_t *drv, mr_uint64_t offset,
     }
     mr_spinlock_unlock_irqrestore(&sim->lock, state);
 
+    /* Invoke the callback after unlocking so it can simulate a reset */
     if (pl_fired && pl_cb) {
         pl_cb((mr_driver_t *)drv, pl_user);
     }
@@ -343,6 +360,7 @@ static mr_err_t flash_erase(const mr_driver_t *drv, mr_uint64_t offset,
     if (!sim) {
         return -MR_EINVAL;
     }
+    /* Check erase alignment before applying fault injection */
     if (((offset % sim->cfg.erase_size) != 0U)
         || ((size % sim->cfg.erase_size) != 0U)) {
         return -MR_EINVAL;
@@ -360,6 +378,7 @@ static mr_err_t flash_erase(const mr_driver_t *drv, mr_uint64_t offset,
 
     if (sim->power_loss_armed) {
         if (sim->power_loss_countdown == 0U) {
+            /* Attempt a partial erase, which can end inside an erase block */
             mr_uint64_t partial = ((mr_uint64_t)sim->power_loss_partial < size)
                                       ? (mr_uint64_t)sim->power_loss_partial
                                       : size;
@@ -384,14 +403,14 @@ static mr_err_t flash_erase(const mr_driver_t *drv, mr_uint64_t offset,
     }
     mr_spinlock_unlock_irqrestore(&sim->lock, state);
 
+    /* Invoke the callback after unlocking so it can simulate a reset */
     if (pl_fired && pl_cb) {
         pl_cb((mr_driver_t *)drv, pl_user);
     }
     return ret;
 }
 
-/* =========================== Simulation Helpers =========================== */
-
+/* FLASH simulation helpers */
 mr_err_t mr_sim_flash_init(mr_driver_t *drv, mr_sim_flash_t *sim,
                            const mr_sim_flash_config_t *cfg) {
     mr_err_t ret;
@@ -400,6 +419,7 @@ mr_err_t mr_sim_flash_init(mr_driver_t *drv, mr_sim_flash_t *sim,
         return -MR_EINVAL;
     }
 
+    /* Init the simulator and select the backing file configuration */
     mr_memset(sim, 0, sizeof(*sim));
     mr_spinlock_init(&sim->lock);
     if (cfg) {
@@ -415,6 +435,7 @@ mr_err_t mr_sim_flash_init(mr_driver_t *drv, mr_sim_flash_t *sim,
     }
     win_flash_apply_defaults(sim);
 
+    /* Set up the driver, releasing it on setup failure */
     ret = mr_flash_init(drv, &sim->data, sim,
                         (mr_flash_ops_t *)&__win_flash_ops);
     if (ret != 0) {
@@ -439,6 +460,7 @@ mr_err_t mr_sim_flash_deinit(mr_driver_t *drv) {
     sim = (mr_sim_flash_t *)MR_DRIVER_PRIV(drv);
     if (sim) {
         state = mr_spinlock_lock_irqsave(&sim->lock);
+        /* Close the backing file, preserving its contents */
         if (sim->fp) {
             fflush(sim->fp);
             fclose(sim->fp);
@@ -467,6 +489,7 @@ mr_err_t mr_sim_flash_reset(mr_driver_t *drv) {
     state = mr_spinlock_lock_irqsave(&sim->lock);
     ret = win_flash_open_locked(sim);
     if (ret == 0) {
+        /* Erase the entire simulated area and clear fault injection state */
         ret = win_flash_fill_locked(sim->fp, 0U, sim->cfg.size,
                                     sim->cfg.erased_byte);
         sim->power_loss_armed = MR_FALSE;
@@ -496,6 +519,7 @@ mr_err_t mr_sim_flash_power_loss_arm(mr_driver_t *drv, mr_uint32_t op_countdown,
     }
 
     state = mr_spinlock_lock_irqsave(&sim->lock);
+    /* Arm a new one-shot fault and clear the previous trigger status */
     sim->power_loss_armed = MR_TRUE;
     sim->power_loss_triggered = MR_FALSE;
     sim->power_loss_countdown = op_countdown;
@@ -519,6 +543,7 @@ void mr_sim_flash_power_loss_disarm(mr_driver_t *drv) {
     }
 
     state = mr_spinlock_lock_irqsave(&sim->lock);
+    /* Cancel the pending fault without clearing the latched status */
     sim->power_loss_armed = MR_FALSE;
     mr_spinlock_unlock_irqrestore(&sim->lock, state);
 }
@@ -542,9 +567,8 @@ mr_bool_t mr_sim_flash_power_loss_triggered(mr_driver_t *drv) {
     return triggered;
 }
 
-/* ============================ HardTree Install ============================ */
-#define MR_HT_COMPAT                    win_flash
 #if MR_HT_HAS_DRIVER()
+/* HardTree driver install */
 #define WIN_HT_FLASH_INSTALL(_id, _ops)                                        \
     static mr_sim_flash_t MR_CAT(__win_flash_priv_, _id) = {                   \
         .cfg = {                                                               \

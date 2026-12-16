@@ -1,0 +1,41 @@
+name = "mrx,eth-controller"
+description = "Common mrX Ethernet controller properties (MR_HT_ETH_INSTALL)"
+bus = "eth"
+
+[properties.mac]
+type = "bytes"
+required = true
+length = 6
+description = "6-byte MAC address"
+
+[properties.loopback]
+type = ["int", "ident"]
+description = "Loopback mode (MR_ETH_LOOPBACK_*)"
+
+[properties.duplex]
+type = ["int", "ident"]
+description = "Duplex mode (MR_ETH_DUPLEX_*)"
+
+[properties.speed]
+type = ["int", "ident"]
+description = "Link speed (MR_ETH_SPEED_*)"
+
+[properties.flow-rx]
+type = ["int", "ident"]
+description = "Enable RX flow control"
+
+[properties.flow-tx]
+type = ["int", "ident"]
+description = "Enable TX flow control"
+
+[properties.csum-rx]
+type = ["int", "ident"]
+description = "Enable RX hardware checksum offload"
+
+[properties.csum-tx]
+type = ["int", "ident"]
+description = "Enable TX hardware checksum offload"
+
+[properties.mtu]
+type = ["int", "ident"]
+description = "Maximum transmission unit in bytes"
