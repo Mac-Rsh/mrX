@@ -154,21 +154,12 @@ static mr_err_t ramfs_inode_create(mr_inode_t *dir, const char *name,
     return ramfs_inode_alloc(type, out);
 }
 
-static mr_err_t ramfs_node_try_lock(ramfs_node_t *node) {
-    /* Try to lock node data once */
-    return mr_spinlock_try_lock(&node->lock) ? 0 : -MR_EBUSY;
-}
-
-static void ramfs_node_unlock(ramfs_node_t *node) {
-    /* Unlock node data */
-    mr_spinlock_unlock(&node->lock);
-}
-
 static mr_err_t ramfs_regular_reserve(ramfs_node_t *node, mr_size_t size) {
-    mr_size_t capacity = node->data.regular.capacity;
+    mr_size_t capacity;
     mr_uint8_t *data;
 
     /* Check available capacity */
+    capacity = node->data.regular.capacity;
     if (size <= capacity) {
         return 0;
     }
@@ -195,7 +186,7 @@ static mr_err_t ramfs_regular_reserve(ramfs_node_t *node, mr_size_t size) {
 
 static mr_err_t ramfs_inode_truncate(mr_inode_t *inode, mr_file_t *file,
                                      mr_int64_t length) {
-    ramfs_node_t *node = inode->priv;
+    ramfs_node_t *node;
     mr_uint8_t *data;
     mr_err_t ret;
 
@@ -207,13 +198,14 @@ static mr_err_t ramfs_inode_truncate(mr_inode_t *inode, mr_file_t *file,
     }
 
     /* Lock node data */
-    ret = ramfs_node_try_lock(node);
-    if (ret != 0) {
-        return ret;
+    node = (ramfs_node_t *)inode->priv;
+    if (!mr_spinlock_try_lock(&node->lock)) {
+        return -MR_EBUSY;
     }
 
     /* No need to change */
     if (length == inode->size) {
+        ret = 0;
         goto _exit;
     }
 
@@ -248,20 +240,22 @@ static mr_err_t ramfs_inode_truncate(mr_inode_t *inode, mr_file_t *file,
         if (node->data.regular.data) {
             mr_free(node->data.regular.data);
             node->data.regular.data = MR_NULL;
-            node->data.regular.capacity = 0;
+            node->data.regular.capacity = 0U;
         }
     }
     inode->size = length;
+    ret = 0;
 _exit:
     /* Unlock node data */
-    ramfs_node_unlock(node);
+    mr_spinlock_unlock(&node->lock);
     return ret;
 }
 
 static void ramfs_inode_destroy(mr_inode_t *inode) {
-    ramfs_node_t *node = inode->priv;
+    ramfs_node_t *node;
 
     /* Check parameter */
+    node = (ramfs_node_t *)inode->priv;
     if (!node) {
         return;
     }
@@ -284,19 +278,18 @@ static void ramfs_inode_destroy(mr_inode_t *inode) {
 
 static mr_ssize_t ramfs_regular_read(mr_file_t *file, void *buf,
                                      mr_size_t size) {
-    ramfs_node_t *node = file->inode->priv;
+    ramfs_node_t *node;
     mr_int64_t avail;
-    mr_err_t ret;
 
     /* Check parameter */
-    if (size == 0) {
+    if (size == 0U) {
         return 0;
     }
 
     /* Lock node data */
-    ret = ramfs_node_try_lock(node);
-    if (ret != 0) {
-        return (mr_ssize_t)ret;
+    node = (ramfs_node_t *)file->inode->priv;
+    if (!mr_spinlock_try_lock(&node->lock)) {
+        return -MR_EBUSY;
     }
 
     /* Read data */
@@ -308,45 +301,45 @@ static mr_ssize_t ramfs_regular_read(mr_file_t *file, void *buf,
         mr_memcpy(buf, node->data.regular.data + file->pos, size);
         file->pos += (mr_int64_t)size;
     } else {
-        size = 0;
+        size = 0U;
     }
 
     /* Unlock node data */
-    ramfs_node_unlock(node);
+    mr_spinlock_unlock(&node->lock);
     return (mr_ssize_t)size;
 }
 
 static mr_ssize_t ramfs_regular_write(mr_file_t *file, const void *buf,
                                       mr_size_t size) {
-    ramfs_node_t *node = file->inode->priv;
-    mr_int64_t previous_pos, end;
+    mr_int64_t pos, end;
+    ramfs_node_t *node;
     mr_ssize_t ret;
 
     /* Zero-length writes leave the position unchanged, including O_APPEND */
-    if (size == 0) {
+    if (size == 0U) {
         return 0;
     }
 
     /* Lock node data */
-    ret = (mr_ssize_t)ramfs_node_try_lock(node);
-    if (ret != 0) {
-        return ret;
+    node = (ramfs_node_t *)file->inode->priv;
+    if (!mr_spinlock_try_lock(&node->lock)) {
+        return -MR_EBUSY;
     }
 
     /* Select EOF under the same lock as the write */
-    previous_pos = file->pos;
-    mr_file_apply_append(file);
+    if ((file->flags & MR_O_APPEND) != 0) {
+        pos = file->inode->size;
+    } else {
+        pos = file->pos;
+    }
 
-    /* Check position range after append has updated the handle */
-    if (((mr_uint64_t)size > (mr_uint64_t)(MR_INT64_MAX - file->pos))
-        || (file->pos < 0)) {
-        file->pos = previous_pos;
+    /* Check position range */
+    if ((pos < 0) || ((mr_uint64_t)size > (mr_uint64_t)(MR_INT64_MAX - pos))) {
         ret = -MR_ERANGE;
         goto _exit;
     }
-    end = file->pos + (mr_int64_t)size;
+    end = pos + (mr_int64_t)size;
     if ((mr_uint64_t)end > (mr_uint64_t)MR_SIZE_MAX) {
-        file->pos = previous_pos;
         ret = -MR_ENOMEM;
         goto _exit;
     }
@@ -355,19 +348,18 @@ static mr_ssize_t ramfs_regular_write(mr_file_t *file, const void *buf,
     if (end > file->inode->size) {
         ret = (mr_ssize_t)ramfs_regular_reserve(node, (mr_size_t)end);
         if (ret != 0) {
-            file->pos = previous_pos;
             goto _exit;
         }
 
         /* Zero-fill hole between old size and write position */
-        if (file->pos > file->inode->size) {
+        if (pos > file->inode->size) {
             mr_memset(node->data.regular.data + file->inode->size, 0,
-                      (mr_size_t)(file->pos - file->inode->size));
+                      (mr_size_t)(pos - file->inode->size));
         }
     }
 
     /* Write data */
-    mr_memcpy(node->data.regular.data + file->pos, buf, size);
+    mr_memcpy(node->data.regular.data + pos, buf, size);
     file->pos = end;
     if (end > file->inode->size) {
         file->inode->size = end;
@@ -375,25 +367,25 @@ static mr_ssize_t ramfs_regular_write(mr_file_t *file, const void *buf,
     ret = (mr_ssize_t)size;
 _exit:
     /* Unlock node data */
-    ramfs_node_unlock(node);
+    mr_spinlock_unlock(&node->lock);
     return ret;
 }
 
 #if defined(MR_USE_FS_RAMFS_FIFO)
 static mr_ssize_t ramfs_fifo_read(mr_file_t *file, void *buf, mr_size_t size) {
-    ramfs_node_t *node = file->inode->priv;
+    ramfs_node_t *node;
     mr_ssize_t ret;
     mr_size_t n;
 
     /* Zero-length reads succeed without touching the queue */
-    if (size == 0) {
+    if (size == 0U) {
         return 0;
     }
 
     /* Lock node data so "check length, then drain" is one transaction */
-    ret = (mr_ssize_t)ramfs_node_try_lock(node);
-    if (ret != 0) {
-        return ret;
+    node = (ramfs_node_t *)file->inode->priv;
+    if (!mr_spinlock_try_lock(&node->lock)) {
+        return -MR_EBUSY;
     }
 
     /* Read as many bytes as currently available */
@@ -401,30 +393,32 @@ static mr_ssize_t ramfs_fifo_read(mr_file_t *file, void *buf, mr_size_t size) {
     if (n > (mr_size_t)MR_SSIZE_MAX) {
         n = (mr_size_t)MR_SSIZE_MAX;
     }
-    if (n > 0) {
+    if (n > 0U) {
         ret = (mr_ssize_t)mr_fifo_read(&node->data.fifo, buf, (mr_uint32_t)n);
+    } else {
+        ret = 0;
     }
 
     /* Unlock node data */
-    ramfs_node_unlock(node);
+    mr_spinlock_unlock(&node->lock);
     return ret;
 }
 
 static mr_ssize_t ramfs_fifo_write(mr_file_t *file, const void *buf,
                                    mr_size_t size) {
-    ramfs_node_t *node = file->inode->priv;
+    ramfs_node_t *node;
     mr_ssize_t ret;
     mr_size_t n;
 
     /* Zero-length writes succeed without touching the queue */
-    if (size == 0) {
+    if (size == 0U) {
         return 0;
     }
 
     /* Lock node data so "check space, then fill" is one transaction */
-    ret = (mr_ssize_t)ramfs_node_try_lock(node);
-    if (ret != 0) {
-        return ret;
+    node = (ramfs_node_t *)file->inode->priv;
+    if (!mr_spinlock_try_lock(&node->lock)) {
+        return -MR_EBUSY;
     }
 
     /* Write as many bytes as currently fit */
@@ -432,12 +426,14 @@ static mr_ssize_t ramfs_fifo_write(mr_file_t *file, const void *buf,
     if (n > (mr_size_t)MR_SSIZE_MAX) {
         n = (mr_size_t)MR_SSIZE_MAX;
     }
-    if (n > 0) {
+    if (n > 0U) {
         ret = (mr_ssize_t)mr_fifo_write(&node->data.fifo, buf, (mr_uint32_t)n);
+    } else {
+        ret = 0;
     }
 
     /* Unlock node data */
-    ramfs_node_unlock(node);
+    mr_spinlock_unlock(&node->lock);
     return ret;
 }
 

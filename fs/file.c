@@ -343,7 +343,6 @@ mr_err_t mr_fs_mount_root(const char *source, const char *fstype, int flags,
     mr_file_system_t *fs;
     mr_dentry_t *root;
 
-    /* Initialization-only: does not retarget live structure root/cwd */
     /* Check parameter */
     MR_ASSERT((fstype != MR_NULL) && (fstype[0] != '\0'));
 

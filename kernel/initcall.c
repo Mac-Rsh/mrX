@@ -21,12 +21,12 @@ static volatile mr_bool_t __initcall_ustatus = MR_FALSE;
 static void start(void) {
     /* User init start */
 }
-MR_INIT_EXPORT(start, "0.end");
+MR_INIT_EXPORT(start, "00.end");
 
 static void end(void) {
     /* User init end */
 }
-MR_INIT_EXPORT(end, "9.end");
+MR_INIT_EXPORT(end, "99.end");
 
 static void kernel_extensions_init(void) {
 #if defined(MR_USE_FS)

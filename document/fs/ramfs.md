@@ -53,7 +53,7 @@ static int ramfs_demo(void) {
 
 - **普通文件**：写入超过当前长度时通过 `mr_realloc` 自动扩展，文件末尾与写入位置之间的空洞自动补零。读取在
   EOF 处截断。`mr_fs_ftruncate` 支持扩展（补零）与收缩（收缩至 `0` 时释放堆缓冲区）。
-  `MR_O_APPEND` 在节点数据锁内调用 `mr_file_apply_append` 定位到文件末尾；失败或零长写不改变原位置。
+  `MR_O_APPEND` 在节点数据锁内选取当前文件末尾作为写入位置；失败或零长写不改变原位置。
 - **FIFO 节点**：通过 `mr_fs_mkfifo` 或
   `mr_fs_mknod(path, MR_INODE_FIFO, MR_NULL)` 创建，容量由编译期配置
   `MR_CFG_FS_RAMFS_FIFO_SIZE` 固定。读写均 **非阻塞**：队空读出 `0` 字节，队满写入

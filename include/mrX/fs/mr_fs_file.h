@@ -97,24 +97,6 @@ MR_INLINE mr_bool_t mr_file_is_open(const mr_file_t *file) {
 }
 
 /**
- * @brief This function selects the current end-of-file for an append write.
- *
- * @param file The open file.
- *
- * @note Call this from a write callback after the file-system holds its data
- * lock. VFS does not reposition the handle. A failed write must restore the
- * previous position; a zero-length write should not call this helper.
- */
-MR_INLINE void mr_file_apply_append(mr_file_t *file) {
-    MR_ASSERT((file != MR_NULL) && (file->inode != MR_NULL));
-
-    /* Select EOF only for append handles */
-    if ((file->flags & MR_O_APPEND) != 0) {
-        file->pos = file->inode->size;
-    }
-}
-
-/**
  * @brief This function mounts a file-system at the global FS root.
  *
  * @param source The mount source.

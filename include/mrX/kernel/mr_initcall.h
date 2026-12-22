@@ -21,11 +21,11 @@ extern "C" {
  */
 
 /* Initcall level definition */
-#define MR_INIT_LEVEL_IRQ               "1.0"
-#define MR_INIT_LEVEL_FS                "1.1"
-#define MR_INIT_LEVEL_DRIVER            "1.2"
-#define MR_INIT_LEVEL_MODULE            "1.3"
-#define MR_INIT_LEVEL_USER(_level)      "8."_level
+#define MR_INIT_LEVEL_IRQ               "01.00"
+#define MR_INIT_LEVEL_FS                "01.01"
+#define MR_INIT_LEVEL_DRIVER            "01.02"
+#define MR_INIT_LEVEL_MODULE            "01.03"
+#define MR_INIT_LEVEL_USER(_level)      "08."_level
 
 /* Initcall entry type */
 typedef void(mr_initcall_entry_t)(void);

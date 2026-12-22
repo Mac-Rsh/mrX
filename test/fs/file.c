@@ -1956,20 +1956,11 @@ MR_TEST(fs, file_helpers) {
     /* Binding an inode makes the handle report open */
     ret = mr_inode_init(&inode, MR_INODE_REG, MR_NULL, MR_NULL, MR_NULL);
     FS_EXPECT_EQ_INT("inode init", ret, 0);
-    inode.size = 7;
     file.inode = &inode;
     FS_EXPECT_EQ_INT("bound file open", mr_file_is_open(&file), MR_TRUE);
 
-    /* The append selector only moves to EOF for append handles */
-    file.pos = 1;
-    file.flags = 0;
-    mr_file_apply_append(&file);
-    FS_EXPECT_EQ_INT("non-append position kept", file.pos, 1);
-    file.flags = MR_O_APPEND;
-    mr_file_apply_append(&file);
-    FS_EXPECT_EQ_INT("append position at EOF", file.pos, 7);
-
     /* Reinit clears the binding and the position */
+    file.pos = 1;
     mr_file_init(&file);
     FS_EXPECT_EQ_INT("reinit file closed", mr_file_is_open(&file), MR_FALSE);
     FS_EXPECT_EQ_INT("reinit position", file.pos, 0);

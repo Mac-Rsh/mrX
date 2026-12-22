@@ -127,7 +127,6 @@ static int fs_demo(void) {
 | `MR_FILE_SYSTEM_INIT(name, mount, unmount)`               | 静态初始化 `mr_file_system_t` 描述符                |
 | `mr_err_t mr_file_system_register(mr_file_system_t *fs)`  | 注册文件系统（重名返回 `-MR_EEXIST`）               |
 | `mr_file_system_t *mr_file_system_find(const char *name)` | 按名字查找已注册文件系统                            |
-| `void mr_file_apply_append(mr_file_t *file)`              | 供写回调在自身数据锁内为 `MR_O_APPEND` 句柄定位 EOF |
 
 **补充语义**：
 
