@@ -259,9 +259,18 @@ jobs:
         uses: ./.github/actions/setup-ci-python
 
       - name: Install cross toolchain
+        timeout-minutes: 10
         run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends ${{ matrix.apt_packages }}
+          sudo apt-get \
+            -o Acquire::http::Timeout=30 \
+            -o Acquire::https::Timeout=30 \
+            -o Acquire::Retries=5 \
+            update
+          sudo apt-get \
+            -o Acquire::http::Timeout=30 \
+            -o Acquire::https::Timeout=30 \
+            -o Acquire::Retries=5 \
+            install -y --no-install-recommends ${{ matrix.apt_packages }}
           dpkg-query -W ${{ matrix.apt_packages }}
 
       - name: Cross-compile mrX core & tests
@@ -297,9 +306,18 @@ jobs:
         uses: ./.github/actions/setup-ci-python
 
       - name: Install cross toolchain
+        timeout-minutes: 10
         run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends gcc-arm-none-eabi libnewlib-arm-none-eabi
+          sudo apt-get \
+            -o Acquire::http::Timeout=30 \
+            -o Acquire::https::Timeout=30 \
+            -o Acquire::Retries=5 \
+            update
+          sudo apt-get \
+            -o Acquire::http::Timeout=30 \
+            -o Acquire::https::Timeout=30 \
+            -o Acquire::Retries=5 \
+            install -y --no-install-recommends gcc-arm-none-eabi libnewlib-arm-none-eabi
           dpkg-query -W gcc-arm-none-eabi libnewlib-arm-none-eabi
 
       - name: Compile against official STM32Cube headers
@@ -355,9 +373,18 @@ jobs:
         uses: ./.github/actions/setup-ci-python
 
       - name: Install cross toolchain
+        timeout-minutes: 10
         run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends gcc-arm-none-eabi libnewlib-arm-none-eabi
+          sudo apt-get \
+            -o Acquire::http::Timeout=30 \
+            -o Acquire::https::Timeout=30 \
+            -o Acquire::Retries=5 \
+            update
+          sudo apt-get \
+            -o Acquire::http::Timeout=30 \
+            -o Acquire::https::Timeout=30 \
+            -o Acquire::Retries=5 \
+            install -y --no-install-recommends gcc-arm-none-eabi libnewlib-arm-none-eabi
           dpkg-query -W gcc-arm-none-eabi libnewlib-arm-none-eabi
 
       - name: Compile against official ZedBoard classic BSP headers
